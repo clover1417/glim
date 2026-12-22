@@ -30,5 +30,5 @@ class Reader {
 };
 QRect subtitleArea(QSize window);
 QRect searchArea(QSize window, QPoint point);
-quint64 signature(const QImage& image, bool desktop = false);
+quint64 signature(const QImage& image);
 } // namespace glim

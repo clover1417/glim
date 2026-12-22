@@ -209,10 +209,12 @@ Block readDocument(tesseract::TessBaseAPI& api, const Frame& f) {
         const auto area = QRect(line.topLeft() / scale, line.size() / scale)
                               .adjusted(-4, -3, 4, 3)
                               .intersected(gray.rect());
-        auto reading = recognize(api, gray, area, scale);
+        // A review reads at another size, so an accidental spelling does not repeat.
+        const int size = scale + std::min(f.review, 2);
+        auto reading = recognize(api, gray, area, size);
         // A second size settles most unfamiliar spellings, such as an l read as an exclamation mark.
         if (reading.unknown)
-            if (auto second = recognize(api, gray, area, scale + 1); second.betterThan(reading))
+            if (auto second = recognize(api, gray, area, size + 1); second.betterThan(reading))
                 reading = second;
         unfamiliar |= reading.unknown > 0;
         for (auto& word : run(reading.words, point.x())) {
