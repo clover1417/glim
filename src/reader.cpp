@@ -249,10 +249,8 @@ void splitHeading(Block& block, QPoint point) {
             part.append(words[i]);
     block = std::move(part);
 }
-int ink(QRgb c, bool light, bool desktop) {
+int ink(QRgb c) {
     int r = qRed(c), g = qGreen(c), b = qBlue(c);
-    if (desktop)
-        return light ? 255 - qGray(c) : qGray(c);
     if (std::max({r, g, b}) - std::min({r, g, b}) > 55)
         return 0;
     return (r + g + b) / 3;
@@ -261,24 +259,14 @@ Region findLines(const Frame& f) {
     auto& im = f.image;
     int w = im.width(), h = im.height();
     QPoint p = f.point - f.origin;
-    bool light = false;
-    if (f.desktop) {
-        int sum = 0, n = 0;
-        for (int y = std::max(0, p.y() - 14); y < std::min(h, p.y() + 14); y += 2)
-            for (int x = std::max(0, p.x() - 100); x < std::min(w, p.x() + 100); x += 3) {
-                sum += qGray(im.pixel(x, y));
-                ++n;
-            }
-        light = n && sum / n > 139;
-    }
     Region result{QImage(w, h, QImage::Format_Grayscale8), {}};
     QVector<int> rows(h);
-    const int threshold = f.desktop ? 122 : 164;
+    constexpr int threshold = 164;
     for (int y = 0; y < h; ++y) {
         auto* src = reinterpret_cast<const QRgb*>(im.constScanLine(y));
         auto* out = result.mask.scanLine(y);
         for (int x = 0; x < w; ++x) {
-            int lum = ink(src[x], light, f.desktop);
+            int lum = ink(src[x]);
             int v = std::clamp((lum - threshold + 52) * 3, 0, 255);
             out[x] = 255 - v;
             if (lum >= threshold && (f.subtitle || std::abs(x - p.x()) < std::max(190, w / 4)))
@@ -396,13 +384,13 @@ QVector<QRect> choose(const Region& region, const Frame& f) {
     return group;
 }
 } // namespace
-quint64 signature(const QImage& image, bool desktop) {
+quint64 signature(const QImage& image) {
     quint64 value = 1469598103934665603ULL;
     int count = 0;
     for (int y = 1; y < image.height(); y += 3) {
         const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
         for (int x = 1; x < image.width(); x += 4) {
-            if (ink(row[x], false, desktop) < (desktop ? 124 : 182))
+            if (ink(row[x]) < 182)
                 continue;
             value = (value ^ quint64(y * image.width() + x)) * 1099511628211ULL;
             ++count;
@@ -419,10 +407,13 @@ Block Reader::read(const Frame& f) {
         if (secret || !block.words.isEmpty())
             return block;
     }
-    // A review needs a second opinion, so it goes through the pixel segmentation below.
-    if (f.desktop && !f.review)
-        if (auto block = readDocument(*api, f); !block.words.isEmpty())
-            return block;
+    // Pictures and videos inside an application read like a game.
+    Block flat;
+    if (f.desktop) {
+        flat = readDocument(*api, f);
+        if (!f.fallback || (!flat.words.isEmpty() && flat.quality >= 76))
+            return flat;
+    }
     auto unfamiliar = [&](const Token& word) {
         auto key = word.key();
         return key.size() >= 3 && word.text != word.text.toUpper() &&
@@ -641,7 +632,7 @@ Block Reader::read(const Frame& f) {
         if (!expanded.words.isEmpty())
             return expanded;
     }
-    Block best;
+    Block best = std::move(flat);
     bool triedLocal = false;
     // Later contrast passes can report a high-confidence suffix of an
     // occluded word. Retain the extent seen in the original image.
@@ -724,32 +715,30 @@ Block Reader::read(const Frame& f) {
             best = std::move(option);
         }
     };
-    if (!f.desktop) {
-        OutlinedText letters(f.image, point);
-        if (letters.ink) {
-            for (auto mode : {Projection::Core, Projection::Outline, Projection::HighContrast}) {
-                auto filtered = letters.project(f.image, mode);
-                auto candidate = recognize(textLines(filtered, point), filtered);
-                consider(candidate);
-                if (!best.words.empty() && best.quality >= 90)
-                    return best;
-            }
-        }
-        if (!letters.ink) {
-            triedLocal = true;
-            consider(recognize(textLines(f.image, point)));
-            recoverBand();
-            if (!best.words.empty() && best.quality >= 80)
-                return best;
-        }
-        auto cleaned = isolateInk(f.image, point);
-        if (!cleaned.isNull()) {
-            consider(recognize(textLines(cleaned, point)));
-            if (!best.words.empty() && best.quality >= 86)
+    OutlinedText letters(f.image, point);
+    if (letters.ink) {
+        for (auto mode : {Projection::Core, Projection::Outline, Projection::HighContrast}) {
+            auto filtered = letters.project(f.image, mode);
+            auto candidate = recognize(textLines(filtered, point), filtered);
+            consider(candidate);
+            if (!best.words.empty() && best.quality >= 90)
                 return best;
         }
     }
-    if (!triedLocal && (f.desktop || best.words.empty() || best.quality < 80)) {
+    if (!letters.ink) {
+        triedLocal = true;
+        consider(recognize(textLines(f.image, point)));
+        recoverBand();
+        if (!best.words.empty() && best.quality >= 80)
+            return best;
+    }
+    auto cleaned = isolateInk(f.image, point);
+    if (!cleaned.isNull()) {
+        consider(recognize(textLines(cleaned, point)));
+        if (!best.words.empty() && best.quality >= 86)
+            return best;
+    }
+    if (!triedLocal && (best.words.empty() || best.quality < 80)) {
         consider(recognize(textLines(f.image, point)));
         recoverBand();
     }
@@ -762,11 +751,9 @@ Block Reader::read(const Frame& f) {
                 break;
         }
     }
-    if (f.fallback && (best.words.isEmpty() || best.quality < 76)) {
-        auto other = f;
-        other.desktop = !f.desktop;
-        consider(recognize(findLines(other)));
-    }
+    // Menus inside a game read like a document.
+    if (f.fallback && !f.desktop && (best.words.isEmpty() || best.quality < 76))
+        consider(readDocument(*api, f));
     return best;
 }
 } // namespace glim
