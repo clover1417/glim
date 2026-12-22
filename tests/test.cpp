@@ -360,22 +360,6 @@ int main(int argc, char** argv) {
     check(Card::render(narrow, longGloss, false) == Card::render(narrow, last, false) &&
               Card::render(narrow, longGloss, true) != Card::render(narrow, last, true),
           "wrapped English keeps its final word in detail");
-    {
-        auto occluded = line("generated entikely within");
-        auto earlier = line("generated entifely within");
-        const auto center = occluded.words[1].box.center();
-        occluded.words[1].obscured = 3;
-        earlier.words[1].obscured = 4;
-        check(repairObstruction(occluded, earlier, center) && occluded.words[1].text == "entirely" &&
-                  occluded.text == "generated entirely within",
-              "a caret on a character boundary can split OCR boxes differently at two scales");
-        auto ambiguous = line("a letxer here");
-        ambiguous.words[1].obscured = 3;
-        auto similar = ambiguous;
-        similar.words[1].obscured = 1;
-        check(!repairObstruction(ambiguous, similar, ambiguous.words[1].box.center()),
-              "do not guess when the caret evidence disagrees");
-    }
     auto prior = line("noise the scene with mist");
     auto current = line("other the scene with haze");
     auto agreed = current.confirmedBy(prior, current.words[2].box.center());

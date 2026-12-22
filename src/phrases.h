@@ -9,5 +9,6 @@ struct Cue {
     QString key() const;
 };
 bool taggerReady();
+bool commonWord(const QString& key);
 QVector<Cue> phrases(const Block& block);
 } // namespace glim

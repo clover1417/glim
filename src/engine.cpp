@@ -483,8 +483,6 @@ void Engine::prepare(bool band, bool automatic) {
             bool agrees =
                 !b.words.empty() && s->pending.text == b.text && s->pending.bounds.intersects(b.bounds);
             if (!automatic && !band && !visible && s->block.words.empty()) {
-                if (review.attempt >= 2 && repairObstruction(b, s->pending, pointer.pos))
-                    agrees = true;
                 const auto risk = readRisk(b, hit);
                 // A stationary obstruction gives the same wrong spelling on
                 // consecutive frames. Re-segment before accepting agreement.
@@ -497,10 +495,7 @@ void Engine::prepare(bool band, bool automatic) {
                         requestReview();
                         return;
                     }
-                    const int previousHit = s->pending.indexAt(pointer.pos);
-                    const bool blocked =
-                        previousHit >= 0 && s->pending.words[previousHit].obscured >= 0;
-                    if (risk == ReadRisk::Clipped || hit < 0 || !agrees || blocked) {
+                    if (risk == ReadRisk::Clipped || hit < 0 || !agrees) {
                         auto box = hit >= 0 ? b.words[hit].box : QRect(pt, QSize(1, 1));
                         int pad = std::max(24, box.height() * 2);
                         review.area = box.adjusted(-pad, -pad, pad, pad).intersected(area);

@@ -182,7 +182,6 @@ void Block::append(const QString& word, const QRect& box) {
 void Block::append(const Token& token) {
     append(token.text, token.box);
     words.back().confidence = token.confidence;
-    words.back().obscured = token.obscured;
     words.back().continuation = token.continuation;
     bounds |= token.continuation;
 }

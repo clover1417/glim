@@ -1,0 +1,97 @@
+// Hovers words on a page rendered by Chrome and compares the reading with the DOM.
+// Each .tsv row holds a word, its box in CSS pixels and the index of its element.
+#include "reader.h"
+#include <QApplication>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QSet>
+#include <QTextStream>
+#include <algorithm>
+using namespace glim;
+namespace {
+struct Word {
+    QString text;
+    QRectF box;
+    int element;
+};
+QString letters(const QString& text) {
+    QString result;
+    for (auto c : text.toLower())
+        if (c.isLetterOrNumber())
+            result += c;
+    return result;
+}
+} // namespace
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+    QTextStream out(stdout);
+    const auto args = app.arguments();
+    const auto path = args.value(1);
+    const int step = args.contains("--all") ? 1 : 3;
+    QFile file(path + ".tsv");
+    if (!file.open(QIODevice::ReadOnly))
+        return 1;
+    QVector<Word> words;
+    while (!file.atEnd()) {
+        const auto cells = QString::fromUtf8(file.readLine()).trimmed().split('\t');
+        if (cells.size() == 6)
+            words.append({cells[0],
+                          {cells[1].toDouble(), cells[2].toDouble(), cells[3].toDouble(),
+                           cells[4].toDouble()},
+                          cells[5].toInt()});
+    }
+    // Glim receives Wayland captures in logical pixels.
+    const auto image = QImage(path + ".png")
+                           .scaled(1536, 864, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                           .convertToFormat(QImage::Format_RGB32);
+    auto row = [&](const Word& word) {
+        QString text;
+        for (const auto& other : words)
+            if (other.element == word.element &&
+                std::abs(other.box.center().y() - word.box.center().y()) < 5)
+                text += letters(other.text);
+        return text;
+    };
+    Reader reader;
+    int count = 0, exact = 0, complete = 0, mixed = 0;
+    QVector<double> times;
+    for (int i = 0; i < words.size(); i += step) {
+        const auto& word = words[i];
+        if (letters(word.text).isEmpty())
+            continue;
+        const auto point = word.box.center().toPoint();
+        const auto area = searchArea(image.size(), point);
+        QElapsedTimer clock;
+        clock.start();
+        const auto block = reader.read({image.copy(area), area.topLeft(), point, false, true, true});
+        times << clock.nsecsElapsed() / 1e6;
+        const int hit = block.indexAt(point);
+        const auto read = hit < 0 ? QString{} : block.words[hit].text;
+        const auto text = letters(block.text);
+        ++count;
+        const bool right = letters(read) == letters(word.text), whole = text.contains(row(word));
+        exact += right;
+        complete += whole;
+        QSet<int> seen{word.element};
+        for (const auto& other : words) {
+            if (seen.contains(other.element) ||
+                std::abs(other.box.center().y() - point.y()) > area.height() / 2)
+                continue;
+            seen << other.element;
+            if (const auto foreign = row(other); foreign.size() > 5 && text.contains(foreign)) {
+                ++mixed;
+                if (args.contains("--verbose"))
+                    out << "mixed " << word.text << " with " << other.text << Qt::endl;
+                break;
+            }
+        }
+        if (args.contains("--verbose") && !(right && whole))
+            out << (right ? "line  " : "word  ") << word.text << " -> " << read << " | " << block.text
+                << Qt::endl;
+    }
+    std::sort(times.begin(), times.end());
+    out << "words " << exact << "/" << count << ", full lines " << complete << "/" << count
+        << ", mixed with other elements " << mixed << ", median " << times[times.size() / 2] << " ms"
+        << Qt::endl;
+    return exact * 100 >= count * 97 && complete * 100 >= count * 95 && mixed * 100 <= count * 4 ? 0 : 1;
+}
