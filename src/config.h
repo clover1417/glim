@@ -17,13 +17,14 @@ struct Profile {
     bool enabled = true;
     QString mode = "auto";
     QString screenshot = "F8";
+    // Milliseconds the keys must stay down before anything is read.
+    int delay = 0;
     bool operator==(const Profile&) const = default;
 };
 struct Config {
     Style style;
     Profile silver;
-    Profile standard{"Alt", "F6", false};
-    bool motion = true;
+    Profile standard{.right = false, .delay = 150};
     bool native = true;
     QHash<QString, Profile> apps;
     bool prefetch = true;

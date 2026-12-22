@@ -1,9 +1,10 @@
 #include "preferences.h"
 #include "card.h"
 #include "commands.h"
+#include "lexicon.h"
 #include <QApplication>
-#include <QColorDialog>
 #include <QDesktopServices>
+#include <QFileSystemWatcher>
 #include <QFontDatabase>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -13,61 +14,80 @@
 #include <QQuickImageProvider>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 namespace glim {
+namespace {
 class Preview : public QQuickImageProvider {
   public:
     Preview() : QQuickImageProvider(Image) {}
     Style style;
-    QImage requestImage(const QString&, QSize* size, const QSize&) override {
-        static const auto example = sample();
-        auto image = Card::render(style, example, false, {}, 2);
+    QImage requestImage(const QString& id, QSize* size, const QSize&) override {
+        static const auto gloss = sample();
+        static const auto entry = localEntry(gloss.word.chopped(1));
+        auto image = Card::render(style, gloss, id.startsWith("details"), entry, 2);
         image.setDevicePixelRatio(1);
         *size = image.size();
         return image;
     }
 };
+} // namespace
 
+// Every change is validated and written at once. The running reader follows the file.
 class Editor final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap values READ values NOTIFY changed)
     Q_PROPERTY(QStringList profiles READ sections NOTIFY changed)
-    Q_PROPERTY(QStringList apps READ apps NOTIFY refreshed)
-    Q_PROPERTY(QStringList fonts READ fonts CONSTANT)
-    Q_PROPERTY(QVariantMap runtime READ runtime NOTIFY refreshed)
-    Q_PROPERTY(bool dirty READ dirty NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(int revision READ revision NOTIFY changed)
+    Q_PROPERTY(QStringList apps READ apps NOTIFY appsChanged)
+    Q_PROPERTY(QStringList fonts READ fonts CONSTANT)
+    Q_PROPERTY(QVariantMap runtime READ runtime NOTIFY runtimeChanged)
     Preview* preview;
     Config cfg;
-    QString saved, working, problem;
+    QString text, problem;
     QStringList names;
     QJsonObject state;
+    QFileSystemWatcher file;
     int number = 0;
-    bool update(const QString& candidate) {
+    bool apply(const QString& candidate) {
         problem.clear();
-        auto parsed = parseConfig(candidate, problem);
-        if (!parsed) {
-            emit changed();
-            return false;
+        if (auto parsed = parseConfig(candidate, problem); parsed && commit(text, candidate, problem)) {
+            cfg = *parsed;
+            text = candidate;
+            preview->style = cfg.style;
         }
-        cfg = *parsed;
-        working = candidate;
-        preview->style = cfg.style;
+        problem.remove(QRegularExpression("^glim\\.conf:\\d+: "));
         ++number;
         emit changed();
-        return true;
+        return problem.isEmpty();
+    }
+    void load() {
+        if (!file.files().contains(configPath()))
+            file.addPath(configPath());
+        const auto current = configText();
+        if (current == text)
+            return;
+        problem.clear();
+        if (auto parsed = parseConfig(current, problem)) {
+            cfg = *parsed;
+            preview->style = cfg.style;
+        }
+        text = current;
+        ++number;
+        emit changed();
     }
 
   public:
     explicit Editor(Preview* provider) : preview(provider) {
-        reset();
+        load();
         refresh();
+        connect(&file, &QFileSystemWatcher::fileChanged, this, &Editor::load);
     }
     QStringList sections() const {
-        return profiles(cfg);
+        return glim::profiles(cfg);
     }
     QStringList apps() const {
         return names;
@@ -81,17 +101,13 @@ class Editor final : public QObject {
     QString error() const {
         return problem;
     }
-    bool dirty() const {
-        return working != saved;
-    }
     int revision() const {
         return number;
     }
     QVariantMap values() const {
-        auto& s = cfg.style;
+        const auto& s = cfg.style;
         QVariantMap map{{"widget/font", s.font},
                         {"widget/size", s.size},
-                        {"widget/scale", s.scale},
                         {"widget/width", s.width},
                         {"widget/margin", s.margin},
                         {"widget/position", s.position},
@@ -99,74 +115,45 @@ class Editor final : public QObject {
                         {"widget/background", s.background.name()},
                         {"widget/accent", s.accent.name()},
                         {"widget/muted", s.muted.name()},
-                        {"silver/prefetch", cfg.prefetch},
-                        {"silver/interval_ms", cfg.interval},
-                        {"general/motion", cfg.motion},
-                        {"general/wayland", cfg.native}};
+                        {"silver/prefetch", cfg.prefetch}};
         for (const auto& id : sections()) {
-            auto p = id == "default"  ? cfg.standard
-                     : id == "silver" ? cfg.silver
-                                      : cfg.apps.value(id.mid(4));
+            const auto p = id == "default"  ? cfg.standard
+                           : id == "silver" ? cfg.silver
+                                            : cfg.apps.value(id.mid(4));
             map[id + "/enabled"] = p.enabled;
             map[id + "/mode"] = p.mode;
             map[id + "/right_click"] = p.right;
             map[id + "/hold"] = p.hold;
             map[id + "/expand"] = p.expand;
             map[id + "/screenshot"] = p.screenshot;
+            map[id + "/delay_ms"] = p.delay;
         }
         return map;
     }
-    Q_INVOKABLE bool edit(QString key, QString value) {
-        if (!values().contains(key) || value.contains('\n') || value.contains('\r'))
-            return false;
-        return update(replaceFields(working, {{key, value}}));
+    Q_INVOKABLE QString label(const QString& id) const {
+        return id == "silver" ? QStringLiteral("Silver Palace") : id.mid(4);
     }
-    Q_INVOKABLE bool add(QString name) {
-        if (!validName(name) || cfg.apps.contains(name)) {
-            problem = "Choose a new application ID.";
-            emit changed();
-            return false;
-        }
-        return update(replaceFields(working, profileFields(cfg.standard, "app:" + name)));
+    Q_INVOKABLE bool set(const QString& key, const QString& value) {
+        return values().contains(key) && !value.contains('\n') && !value.contains('\r') &&
+               apply(replaceFields(text, {{key, value}}));
     }
-    Q_INVOKABLE void remove(QString id) {
+    Q_INVOKABLE bool add(const QString& name) {
+        return validName(name) && !cfg.apps.contains(name) &&
+               apply(replaceFields(text, profileFields(cfg.standard, "app:" + name)));
+    }
+    Q_INVOKABLE void remove(const QString& id) {
         if (id.startsWith("app:") && cfg.apps.contains(id.mid(4)))
-            update(removeSection(working, id));
-    }
-    Q_INVOKABLE void color(QString name) {
-        auto key = "widget/" + name;
-        auto dlg = new QColorDialog(QColor(values()[key].toString()));
-        dlg->setAttribute(Qt::WA_DeleteOnClose);
-        dlg->setOption(QColorDialog::DontUseNativeDialog);
-        dlg->setWindowTitle("Glim  /  " + name);
-        connect(dlg, &QColorDialog::colorSelected, this,
-                [this, key](QColor c) { edit(key, c.name()); });
-        dlg->open();
-    }
-    Q_INVOKABLE void reset() {
-        saved = configText();
-        update(saved);
-    }
-    Q_INVOKABLE bool save() {
-        problem.clear();
-        if (!commit(saved, working, problem)) {
-            emit changed();
-            return false;
-        }
-        saved = working;
-        emit changed();
-        return true;
+            apply(removeSection(text, id));
     }
     Q_INVOKABLE void refresh() {
-        auto next = command("status");
-        if (state != next) {
+        if (auto next = command("status"); state != next) {
             state = next;
-            emit refreshed();
+            emit runtimeChanged();
         }
     }
     Q_INVOKABLE void listApps() {
         names = applications();
-        emit refreshed();
+        emit appsChanged();
     }
     Q_INVOKABLE void toggle() {
         command(state["enabled"].toBool() ? "off" : "on");
@@ -177,7 +164,8 @@ class Editor final : public QObject {
     }
   signals:
     void changed();
-    void refreshed();
+    void appsChanged();
+    void runtimeChanged();
 };
 
 int preferences() {
@@ -196,12 +184,12 @@ int preferences() {
     QLocalServer::removeServer(address);
     if (!server.listen(address))
         return 1;
-    QQuickStyle::setStyle("Basic");
+    QQuickStyle::setStyle("org.kde.desktop");
     QApplication::setWindowIcon(QIcon(":/assets/glim.svg"));
     auto* provider = new Preview;
     Editor editor(provider);
     QQmlApplicationEngine engine;
-    engine.addImageProvider("glim", provider);
+    engine.addImageProvider("card", provider);
     engine.rootContext()->setContextProperty("editor", &editor);
     engine.load(QUrl("qrc:/ui/Main.qml"));
     if (engine.rootObjects().isEmpty())
