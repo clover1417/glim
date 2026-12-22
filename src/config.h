@@ -1,0 +1,44 @@
+#pragma once
+#include <QColor>
+#include <QHash>
+#include <optional>
+namespace glim {
+struct Style {
+    QString font = "Noto Sans";
+    int size = 16, width = 360, margin = 18;
+    double scale = 1;
+    QColor background{"#17212A"}, foreground{"#F5F3EE"}, accent{"#96E4C6"}, muted{"#B7C4CC"};
+    QString position = "auto";
+};
+struct Profile {
+    QString hold = "Alt";
+    QString expand = "F6";
+    bool right = true;
+    bool enabled = true;
+    QString mode = "auto";
+    QString screenshot = "F8";
+    bool operator==(const Profile&) const = default;
+};
+struct Config {
+    Style style;
+    Profile silver;
+    Profile standard{"Alt", "F6", false};
+    bool motion = true;
+    bool native = true;
+    QHash<QString, Profile> apps;
+    bool prefetch = true;
+    int interval = 320;
+};
+bool validName(const QString& name);
+bool validHold(const QString& text);
+QString modifiersOf(const QString& text);
+QString triggerOf(const QString& text);
+QString removeSection(const QString& text, const QString& section);
+QString configPath();
+QString templateText();
+QString configText();
+bool saveText(const QString& text, QString& error);
+std::optional<Config> parseConfig(QString text, QString& error);
+QString replaceFields(QString text, const QHash<QString, QString>& fields);
+double contrast(QColor a, QColor b);
+} // namespace glim

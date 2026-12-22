@@ -1,0 +1,96 @@
+#pragma once
+#include "card.h"
+#include "reader.h"
+#include "screen.h"
+#include "texttrack.h"
+#include "translation.h"
+#include <QElapsedTimer>
+#include <QFileSystemWatcher>
+#include <QFutureWatcher>
+#include <QJsonObject>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QThreadPool>
+#include <QTimer>
+#include <array>
+namespace glim {
+class Engine : public QObject {
+    struct Slot {
+        Block block;
+        Page page, preview;
+        quint64 signature = 0;
+        QRect region;
+        qint64 retry = 0;
+        TextTrack track;
+        qint64 used = 0, uncertainSince = 0, reviewed = 0, settleUntil = 0;
+        Block pending;
+        int checkedWord = -1;
+    };
+    struct WordReview {
+        QPoint point;
+        int attempt = 0;
+        QRect area;
+        QImage pixels;
+    } review;
+    Config config;
+    Screen screen;
+    Translation web;
+    Reader reader;
+    Card card;
+    QThreadPool pool;
+    QFutureWatcher<Block> task;
+    QTimer tick, debounce;
+    QElapsedTimer clock;
+    QFileSystemWatcher files;
+    Target target;
+    Pointer pointer;
+    Slot subtitle;
+    std::array<Slot, 6> hovers;
+    Slot* visible = nullptr;
+    int selected = -1;
+    Definition detail;
+    QString detailKey;
+    bool expanded = false, enabled = true, busy = false, early = false;
+    qint64 nextPrefetch = 0, nextVerify = 0, nextHover = 0;
+    quint64 generation = 0, scans = 0;
+    double lastPrep = 0, lastPaint = 0;
+    qint64 heldAt = 0;
+    bool timing = false, firstMeaning = false;
+    double firstPaint = 0;
+    QString warning, shotError;
+    qint64 keepUntil = 0;
+    int copies = 0;
+    qint64 reportDue = -1;
+    bool retryReport = false;
+    std::unique_ptr<QTemporaryDir> selection;
+    QProcess selector;
+    void copyShot(const QImage& image);
+    void report(Shot type);
+    void clear();
+    void dismiss();
+    void step();
+    void draw();
+    void expand();
+    void showAtPointer(Slot* fresh = nullptr);
+    void prepare(bool band, bool automatic = false);
+    void prefetch();
+    void prepareGameText();
+    bool logOpen = false;
+    quint64 headerStamp = 0;
+    qint64 lastMove = 0;
+    Slot* at(QPoint position);
+    Slot& nextSlot();
+    Change check(const Slot& slot);
+    void requestReview();
+    bool holdThroughGap(Slot& slot, Change change);
+    void translate(Slot& slot);
+
+  public:
+    explicit Engine(Config cfg);
+    ~Engine() override;
+    QString reload();
+    void setEnabled(bool value);
+    QJsonObject status() const;
+    QStringList apps() const;
+};
+} // namespace glim
