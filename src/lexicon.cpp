@@ -3,6 +3,8 @@
 #include <QCache>
 #include <QCoreApplication>
 #include <QFile>
+#include <QRegularExpression>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QThread>
@@ -29,9 +31,17 @@ bool dictionaryReady() {
     return lexicon().isOpen();
 }
 bool knownWord(const QString& key) {
-    // The dictionary has no function words. The tagger lists the frequent ones.
-    if (commonWord(key) || !dictionaryReady())
+    // The dictionary has no function words. The tagger lists the frequent ones with a
+    // single role, and these are the others. English does not gain new ones.
+    static const QSet<QString> function{
+        "that",    "what",     "her",       "hers",    "theirs", "yours", "myself",
+        "herself", "yourself", "ourselves", "ought",   "beside", "onto",  "towards",
+        "unto",    "upon",     "because",   "whereas", "can't",  "won't", "shan't"};
+    static const QRegularExpression contraction("(n't|'(s|re|ve|ll|d|m))$");
+    if (commonWord(key) || function.contains(key) || !dictionaryReady())
         return true;
+    if (const auto ending = contraction.match(key); ending.hasMatch())
+        return knownWord(key.left(ending.capturedStart()));
     QSqlQuery row(lexicon());
     row.prepare("SELECT 1 FROM forms WHERE word = ? LIMIT 1");
     row.addBindValue(key);
@@ -51,8 +61,7 @@ ReadRisk readRisk(const Block& block, int index) {
     const auto& token = block.words[index];
     const auto key = token.key();
     if (key.size() < 3 || token.text != key || !token.continuation.isEmpty() ||
-        !std::all_of(key.cbegin(), key.cend(), [](QChar c) { return c.isLower(); }) ||
-        !dictionaryReady())
+        !std::all_of(key.cbegin(), key.cend(), [](QChar c) { return c.isLower(); }) || knownWord(key))
         return ReadRisk::Normal;
     // Tesseract's dictionary accepts some incomplete prefixes as words.
     // A single indexed seek distinguishes an exact form from a longer word.

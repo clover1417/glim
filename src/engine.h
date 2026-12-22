@@ -7,13 +7,14 @@
 #include "translation.h"
 #include <QElapsedTimer>
 #include <QFileSystemWatcher>
-#include <QFutureWatcher>
 #include <QJsonObject>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QThreadPool>
 #include <QTimer>
 #include <array>
+#include <atomic>
+#include <optional>
 namespace glim {
 class Engine : public QObject {
     struct Slot {
@@ -23,9 +24,30 @@ class Engine : public QObject {
         QRect region;
         qint64 retry = 0;
         TextTrack track;
-        qint64 used = 0, uncertainSince = 0, reviewed = 0, settleUntil = 0;
+        qint64 used = 0, uncertainSince = 0, reviewed = 0, settleUntil = 0, confirmed = -1;
         Block pending;
         int checkedWord = -1;
+    };
+    // One look at the screen. The reader thread captures, compares and reads.
+    struct Look {
+        enum class Outcome { Nothing, Kept, Blank, Read };
+        bool band = false, automatic = false, game = false;
+        bool tracking = false, settling = false, recent = false;
+        Frame frame;
+        QRect area;
+        TextTrack known;
+        std::optional<quint64> seen;
+        QRect covered;
+        QImage cover;
+        quint64 generation = 0;
+
+        Outcome outcome = Outcome::Nothing;
+        bool uncovered = false;
+        Change change = Change::Gone, state = Change::Stable;
+        quint64 hash = 0;
+        QImage image;
+        Block block;
+        TextTrack track;
     };
     struct WordReview {
         QPoint point;
@@ -38,8 +60,7 @@ class Engine : public QObject {
     Translation web;
     Reader reader;
     Card card;
-    QThreadPool pool;
-    QFutureWatcher<Block> task;
+    QThreadPool pool, glance;
     QTimer tick, debounce;
     QElapsedTimer clock;
     QFileSystemWatcher files;
@@ -55,9 +76,12 @@ class Engine : public QObject {
     int selected = -1;
     Definition detail;
     QString detailKey;
-    bool expanded = false, enabled = true, busy = false, early = false;
+    bool expanded = false, enabled = true, busy = false, verifying = false, early = false;
     qint64 nextPrefetch = 0, nextVerify = 0, nextHover = 0;
-    quint64 generation = 0, scans = 0;
+    quint64 generation = 0;
+    std::atomic<quint64> scans = 0;
+    qint64 alertUntil = 0;
+    QDateTime terms;
     double lastPrep = 0, lastPaint = 0;
     qint64 heldAt = 0;
     bool timing = false, firstMeaning = false;
@@ -73,7 +97,10 @@ class Engine : public QObject {
     void report(Shot type);
     void clear();
     void dismiss();
-    void step();
+    int step();
+    int idle() const;
+    void wake();
+    QDateTime watchFiles();
     void draw();
     void remember();
     void expand();
@@ -86,7 +113,10 @@ class Engine : public QObject {
     qint64 lastMove = 0, pressedAt = -1;
     Slot* at(QPoint position);
     Slot& nextSlot();
-    Change check(const Slot& slot);
+    Look inspect(Look look, const Camera& camera);
+    void finish(Slot& slot, const Look& look);
+    void accept(Slot& slot, const Look& look);
+    void verify(Slot& slot);
     void requestReview();
     bool holdThroughGap(Slot& slot, Change change);
     void translate(Slot& slot);

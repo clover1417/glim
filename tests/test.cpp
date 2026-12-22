@@ -171,6 +171,10 @@ int main(int argc, char** argv) {
     check(buildPhrase.part == "v" &&
               localEntry("build", buildPhrase.part).original.startsWith("xây dựng"),
           "prefer the local verb sense when build is a verb");
+    for (const auto& word :
+         QStringLiteral("that what because don't can't it's they're we'll").split(' '))
+        check(knownWord(word), "function words and contractions are not misreadings");
+    check(!knownWord("thaf") && !knownWord("bookkeeplng"), "misread words stay suspicious");
     check(dictionaryReady() && localEntry("laboratories").original == "phòng thí nghiệm" &&
               localEntry("unpacked").original.contains("hành lý") &&
               localEntry("watertight").original == "kín nước",

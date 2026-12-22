@@ -13,9 +13,10 @@ class Plasma : public QObject, protected QDBusContext {
     bool script(QString name, bool start);
     bool bind(QAction& action, const QString& shortcut, bool optional = false);
     void track(bool active);
+    void syncPointer();
 
   public:
-    Plasma();
+    explicit Plasma(std::function<void()> changed);
     ~Plasma() override;
     bool available() const;
     Target target(const Config& config);
@@ -27,7 +28,9 @@ class Plasma : public QObject, protected QDBusContext {
     void reports(const Target* app);
     Shot takeShot();
     static QImage screenshot(QString& error);
-    QImage capture(QRect region);
+    Camera camera() const;
+    bool reportsKeys() const;
+    QString trouble() const;
     QStringList apps;
     QString issue;
   public slots:
