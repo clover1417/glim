@@ -1,6 +1,8 @@
 #include "engine.h"
+#include "meaning.h"
 #include <QApplication>
 #include <QClipboard>
+#include <QMutex>
 #include <QPainter>
 #include <QTextStream>
 #include <QThread>
@@ -57,17 +59,35 @@ void draw(bool complete) {
 } // namespace
 // Link-time screen and translation doubles: no X server, game input, network or screenshot files.
 struct glim::Screen::Connection {};
-Screen::Screen() = default;
+Screen* screen = nullptr;
+bool announces = false;
+int polls = 0;
+// The engine captures on its own threads, so they get a copy taken between two events.
+QMutex lock;
+QImage presented;
+Screen::Screen() {
+    screen = this;
+}
 Screen::~Screen() = default;
 Target Screen::active(const Config& cfg) {
     return {1, "Replay", true, frame.size(), cfg.silver, false, true};
 }
 Pointer Screen::poll(const Target&) {
+    ++polls;
+    QMutexLocker guard(&lock);
+    presented = frame;
     return std::exchange(pointer, {pointer.pos, pointer.held, false});
 }
-QImage Screen::capture(quint32, QRect area) {
-    return frame.copy(area);
+Camera Screen::camera(const Target&) const {
+    return [](QRect area) {
+        QMutexLocker guard(&lock);
+        return presented.copy(area);
+    };
 }
+bool Screen::eventful() const {
+    return announces;
+}
+void Screen::rebind() {}
 QImage Screen::screenshot(QPoint, QString& error) {
     if (std::exchange(transientFailure, false)) {
         error = "Temporary capture failure";
@@ -86,8 +106,9 @@ void Translation::translate(const Block& b, std::function<void(const Page&)> don
     ++sent;
     prepared = b.text;
     done(interpret(b,
-                   "Nó phải được xác định trên một bàn thí nghiệm thích hợp. Than ôi, phòng khám khiêm "
-                   "tốn này của tôi không được trang bị cho nhiệm vụ này.",
+                   Rendering::read("Nó phải được xác định trên một bàn thí nghiệm thích hợp. Than ôi, "
+                                   "phòng khám khiêm tốn này của tôi không được trang bị cho nhiệm vụ "
+                                   "này."),
                    {{"humble", "khiêm tốn"},
                     {"clinic", "phòng khám"},
                     {"task", "nhiệm vụ"},
@@ -116,8 +137,11 @@ int main(int argc, char** argv) {
           "F8 copies the actual lookup, including when the compositor omits its surface");
     pointer.toggle = true;
     check(until([&] { return engine.status()["expanded"].toBool(); }, 500), "toggle opens details");
+    QThread::msleep(420);
     pointer.held = false;
     check(until([&] { return !engine.status()["visible"].toBool(); }, 500), "release dismisses");
+    check(engine.recent().size() == 1 && engine.recent().first().gloss.word == "humble",
+          "a word the user stopped on is available to the preview");
     check(engine.status()["scans"] == scans && sent == 2,
           "prepared hover never rescans or retranslates");
     frame.fill(QColor("#191927"));
@@ -213,23 +237,42 @@ int main(int argc, char** argv) {
     pointer.held = false;
     check(until([&] { return !engine.status()["visible"].toBool(); }, 500),
           "dismiss recovered paragraph");
+    const auto speed = engine.status()["card_ready_ms"].toDouble();
     engine.setEnabled(false);
-    engine.setEnabled(true);
-    auto caret = paragraph(false);
-    {
-        QPainter cursor(&frame);
-        int x = caret.x() + 4;
-        cursor.fillRect(x - 1, 702, 3, 21, QColor("#212121"));
-        cursor.setPen(Qt::white);
-        cursor.drawLine(x, 702, x, 722);
-        cursor.drawLine(x - 3, 702, x + 3, 702);
-        cursor.drawLine(x - 3, 722, x + 3, 722);
-    }
-    prior = sent;
-    pointer = {caret, true};
-    check(until([&] { return sent > prior; }, 1800) &&
-              prepared.contains("entirely within consciousness"),
-          "recover a single letter under an I-beam using both visible word ends");
-    QTextStream(stdout) << "PASS: " << engine.status()["card_ready_ms"].toDouble()
-                        << " ms from input sample to Qt" << Qt::endl;
+    cfg.silver.delay = 260;
+    cfg.prefetch = false;
+    Engine patient(cfg);
+    const QPoint word(150, 714);
+    pointer = {word, true};
+    until([] { return false; }, 150);
+    pointer.held = false;
+    until([] { return false; }, 200);
+    check(patient.status()["scans"].toInt() == 0, "a quick press never reads the screen");
+    QElapsedTimer hold;
+    hold.start();
+    pointer = {word, true};
+    check(until([&] { return patient.status()["visible"].toBool(); }, 1500) && hold.elapsed() >= 260,
+          "a longer press shows the card");
+    pointer.held = false;
+    check(until([&] { return !patient.status()["visible"].toBool(); }, 500), "release after the delay");
+    hold.restart();
+    pointer = {word, true};
+    pointer.shot = Shot::Screen;
+    check(until([&] { return patient.status()["screenshots"].toInt() == 1; }, 1500) && capturedCard(),
+          "F8 does not wait for the delay");
+    pointer.held = false;
+    check(until([&] { return !patient.status()["visible"].toBool(); }, 500),
+          "release after the report");
+    announces = true;
+    until([] { return false; }, 450);
+    polls = 0;
+    until([] { return false; }, 700);
+    check(polls <= 1, "nothing is polled while the desktop announces changes");
+    hold.restart();
+    pointer = {word, true};
+    screen->changed();
+    check(until([&] { return patient.status()["visible"].toBool(); }, 700),
+          "a key press wakes the reader at once");
+    pointer.held = false;
+    QTextStream(stdout) << "PASS: " << speed << " ms from input sample to Qt" << Qt::endl;
 }

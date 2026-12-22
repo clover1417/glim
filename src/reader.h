@@ -1,5 +1,6 @@
 #pragma once
 #include "dialogue.h"
+#include "surface.h"
 #include <QImage>
 #include <memory>
 namespace tesseract {
@@ -14,9 +15,12 @@ struct Frame {
     bool desktop = false;
     bool fallback = false;
     int review = 0;
+    Surface surface{};
 };
+class Accessible;
 class Reader {
     std::unique_ptr<tesseract::TessBaseAPI> api;
+    std::unique_ptr<Accessible> applications;
 
   public:
     Reader();
@@ -26,5 +30,5 @@ class Reader {
 };
 QRect subtitleArea(QSize window);
 QRect searchArea(QSize window, QPoint point);
-quint64 signature(const QImage& image, bool desktop = false);
+quint64 signature(const QImage& image);
 } // namespace glim

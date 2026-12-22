@@ -1,8 +1,10 @@
 #include "engine.h"
+#include "meaning.h"
 
 #include "phrases.h"
 #include <QApplication>
 #include <QDir>
+#include <QMutex>
 #include <QPainter>
 #include <QProcess>
 #include <QTextStream>
@@ -91,17 +93,29 @@ QString prepared, cue;
 bool game = true;
 int sent = 0;
 struct glim::Screen::Connection {};
+// The engine captures on its own threads, so they get a copy taken between two events.
+QMutex lock;
+QImage presented;
 Screen::Screen() = default;
 Screen::~Screen() = default;
 Target Screen::active(const Config& cfg) {
     return {1, "Replay", game, frame.size(), game ? cfg.silver : cfg.standard, false, game};
 }
 Pointer Screen::poll(const Target&) {
+    QMutexLocker guard(&lock);
+    presented = frame;
     return pointer;
 }
-QImage Screen::capture(quint32, QRect area) {
-    return frame.copy(area);
+Camera Screen::camera(const Target&) const {
+    return [](QRect area) {
+        QMutexLocker guard(&lock);
+        return presented.copy(area);
+    };
 }
+bool Screen::eventful() const {
+    return false;
+}
+void Screen::rebind() {}
 QImage Screen::screenshot(QPoint, QString&) {
     return {};
 }
@@ -117,7 +131,7 @@ void Translation::translate(const Block& b, std::function<void(const Page&)> don
     prepared = b.text;
     const int hit = b.indexAt(pointer.pos);
     cue = hit < 0 ? QString{} : phrases(b)[hit].text;
-    done(interpret(b, "",
+    done(interpret(b, {},
                    {{"becomes", "trở thành"}, {"reconstruct", "phục dựng"}, {"inspect", "kiểm tra"}}));
 }
 void Translation::define(const QString&, std::function<void(const Definition&)> done) {

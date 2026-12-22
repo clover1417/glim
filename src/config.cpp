@@ -160,7 +160,7 @@ std::optional<Config> parseConfig(QString text, QString& error) {
             } else
                 valid = false;
         } else if (path == "general/motion")
-            c.motion = boolean();
+            boolean(); // Written by versions before 0.3.
         else if (path == "general/wayland")
             c.native = boolean();
         else if (section == "general")
@@ -189,7 +189,9 @@ std::optional<Config> parseConfig(QString text, QString& error) {
             } else if (k == "hold") {
                 valid = validHold(v);
                 p.hold = v;
-            } else
+            } else if (k == "delay_ms")
+                p.delay = integer(0, 1000);
+            else
                 valid = false;
         }
         if (!valid)
@@ -210,6 +212,8 @@ std::optional<Config> parseConfig(QString text, QString& error) {
             profile.mode = c.standard.mode;
         if (!seen.contains(prefix + "right_click"))
             profile.right = c.standard.right;
+        if (!seen.contains(prefix + "delay_ms"))
+            profile.delay = c.standard.delay;
     }
     auto verify = [&](Profile& p, const QString& section) {
         auto trigger = triggerOf(p.hold);
@@ -229,14 +233,21 @@ std::optional<Config> parseConfig(QString text, QString& error) {
         return false;
     };
     if (!verify(c.standard, "default") || !verify(c.silver, "silver"))
-        return fail("lookup, detail and screenshot keys must differ");
+        return fail("Lookup, details and screenshot need different keys.");
     for (auto it = c.apps.begin(); it != c.apps.end(); ++it)
         if (!verify(it.value(), "app:" + it.key()))
             return fail("duplicate shortcut for " + it.key());
     for (auto color : {c.style.foreground, c.style.muted, c.style.accent})
         if (contrast(color, c.style.background) < 4.5)
-            return fail("text contrast must be at least 4.5:1");
+            return fail(
+                "Text is too hard to read on this background. Contrast must be at least 4.5:1.");
     return c;
+}
+Profile Config::profile(const QString& app, bool isSilver) const {
+    for (auto it = apps.cbegin(); it != apps.cend(); ++it)
+        if (it.key().compare(app, Qt::CaseInsensitive) == 0)
+            return it.value();
+    return isSilver ? silver : standard;
 }
 QString replaceFields(QString text, const QHash<QString, QString>& fields) {
     QString section;

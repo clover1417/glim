@@ -32,7 +32,8 @@ QHash<QString, QString> profileFields(const Profile& p, const QString& section) 
             {section + "/screenshot", p.screenshot},
             {section + "/right_click", p.right ? "true" : "false"},
             {section + "/enabled", p.enabled ? "true" : "false"},
-            {section + "/mode", p.mode}};
+            {section + "/mode", p.mode},
+            {section + "/delay_ms", QString::number(p.delay)}};
 }
 bool commit(const QString& before, const QString& next, QString& error) {
     if (configText() != before) {
@@ -113,9 +114,9 @@ int terminal() {
             options = {"font",     "size",   "scale",      "width",      "margin",
                        "position", "accent", "foreground", "background", "muted"};
         else if (section == "general")
-            options = {"motion", "wayland"};
+            options = {"wayland"};
         else {
-            options = {"hold", "expand", "screenshot", "enabled", "right_click", "mode"};
+            options = {"hold", "expand", "screenshot", "enabled", "right_click", "mode", "delay_ms"};
             if (section == "silver")
                 options << "prefetch" << "interval_ms";
         }

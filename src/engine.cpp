@@ -30,13 +30,18 @@ Engine::Slot& Engine::nextSlot() {
         *empty = {};
     return *empty;
 }
-Change Engine::check(const Slot& slot) {
-    const auto rect = slot.track.region();
+namespace {
+Change compare(const TextTrack& track, const Camera& camera) {
+    const auto rect = track.region();
     if (rect.isEmpty())
         return Change::Gone;
-    auto image = screen.capture(target.id, rect);
-    return image.isNull() ? Change::Altered : slot.track.compare(image, rect.topLeft());
+    const auto image = camera(rect);
+    return image.isNull() ? Change::Altered : track.compare(image, rect.topLeft());
 }
+bool supports(Change change) {
+    return change == Change::Supported || change == Change::Growth;
+}
+} // namespace
 Engine::Engine(Config cfg) : config(std::move(cfg)) {
     connect(&selector, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart) {
@@ -57,23 +62,24 @@ Engine::Engine(Config cfg) : config(std::move(cfg)) {
         selection.reset();
     });
     pool.setMaxThreadCount(1);
+    glance.setMaxThreadCount(1);
+    // The reader keeps connections that belong to its thread.
+    pool.setExpiryTimeout(-1);
     pool.setThreadPriority(QThread::LowPriority);
     tick.setTimerType(Qt::PreciseTimer);
-    connect(&tick, &QTimer::timeout, this, &Engine::step);
+    tick.setSingleShot(true);
+    connect(&tick, &QTimer::timeout, this, [this] { tick.start(step()); });
+    screen.changed = [this] { wake(); };
     connect(&files, &QFileSystemWatcher::fileChanged, this, [this] { debounce.start(120); });
     connect(&files, &QFileSystemWatcher::directoryChanged, this, [this] { debounce.start(120); });
     debounce.setSingleShot(true);
     connect(&debounce, &QTimer::timeout, this, [this] { reload(); });
     files.addPath(QFileInfo(configPath()).absolutePath());
-    auto terms = QFileInfo(configPath()).dir().filePath("terminology.conf");
-    if (QFile::exists(terms))
-        files.addPath(terms);
-    if (QFileInfo::exists(configPath()))
-        files.addPath(configPath());
+    terms = watchFiles();
     // Load the font and underline layout before the first real hover.
     Card::render(config.style, sample(), false);
     clock.start();
-    tick.start(15);
+    tick.start(0);
 }
 Engine::~Engine() {
     tick.stop();
@@ -83,9 +89,25 @@ Engine::~Engine() {
         selector.waitForFinished(1000);
     }
     clear();
+    glance.waitForDone();
     pool.waitForDone();
 }
+// Keeps words the user stopped on, in memory only. Words passed on the way do not count.
+void Engine::remember() {
+    constexpr int glance = 400, capacity = 40;
+    const auto lookup = std::exchange(shown, {});
+    if (lookup.gloss.word.isEmpty() || clock.elapsed() - shownAt < glance)
+        return;
+    history.removeIf([&](const Lookup& old) {
+        return old.gloss.word == lookup.gloss.word && old.gloss.phrase == lookup.gloss.phrase;
+    });
+    history.prepend(lookup);
+    if (history.size() > capacity)
+        history.removeLast();
+    ++lookups;
+}
 void Engine::dismiss() {
+    remember();
     keepUntil = 0;
     screen.release();
     card.hide();
@@ -111,24 +133,37 @@ void Engine::clear() {
     logOpen = false;
     headerStamp = 0;
     lastMove = 0;
+    pressedAt = -1;
+}
+QDateTime Engine::watchFiles() {
+    const QFileInfo settings(configPath()), terminology(settings.dir().filePath("terminology.conf"));
+    for (const auto& file : {settings, terminology})
+        if (file.exists() && !files.files().contains(file.filePath()))
+            files.addPath(file.filePath());
+    return terminology.lastModified();
 }
 QString Engine::reload() {
-    if (!files.files().contains(configPath()) && QFileInfo::exists(configPath()))
-        files.addPath(configPath());
-    auto terms = QFileInfo(configPath()).dir().filePath("terminology.conf");
-    if (QFile::exists(terms) && !files.files().contains(terms))
-        files.addPath(terms);
+    const auto edited = watchFiles();
     QString msg;
-    auto updated = parseConfig(configText(), msg);
+    const auto updated = parseConfig(configText(), msg);
     if (!updated) {
         warning = msg;
         return msg;
     }
-    clear();
-    screen.suspend();
-    web.invalidatePages();
-    config = *updated;
     warning.clear();
+    auto behaviour = *updated;
+    behaviour.style = config.style;
+    const bool rebind = !(behaviour == config), retranslate = edited != terms;
+    config = *updated;
+    terms = edited;
+    if (retranslate)
+        web.invalidatePages();
+    if (rebind || retranslate)
+        clear();
+    if (rebind)
+        screen.rebind();
+    draw();
+    wake();
     return {};
 }
 void Engine::setEnabled(bool on) {
@@ -137,7 +172,7 @@ void Engine::setEnabled(bool on) {
     enabled = on;
     clear();
     if (on)
-        tick.start(15);
+        tick.start(0);
     else {
         tick.stop();
         screen.suspend();
@@ -167,9 +202,10 @@ QJsonObject Engine::status() const {
             {"screenshot", target.id ? target.keys.screenshot : QString{}},
             {"screenshot_error", shotError},
             {"expanded", expanded},
+            {"lookups", lookups},
             {"requests", web.requests},
             {"blocks", web.size()},
-            {"scans", qint64(scans)},
+            {"scans", qint64(scans.load())},
             {"translation_ms", lastPrep},
             {"first_meaning_ms", firstPaint},
             {"card_ready_ms", lastPaint},
@@ -211,6 +247,13 @@ void Engine::draw() {
     }
     card.present(config.style, g, expanded, detail,
                  target.wayland ? std::optional<QPoint>(pointer.global) : std::nullopt);
+    if (!g.provisional && !g.contextual.isEmpty() && !s.page.glosses.isEmpty()) {
+        if (shown.gloss.word != g.word || shown.gloss.before != g.before) {
+            remember();
+            shownAt = clock.elapsed();
+        }
+        shown = {g, detail};
+    }
     if (timing && !firstMeaning && (!g.contextual.isEmpty() || !detail.original.isEmpty())) {
         firstPaint = (clock.nsecsElapsed() - heldAt) / 1e6;
         firstMeaning = true;
@@ -248,15 +291,10 @@ void Engine::showAtPointer(Slot* fresh) {
     if (!pointer.held || expanded)
         return;
     auto slot = at(pointer.pos);
-    if (slot && slot != visible && slot != fresh) {
-        const auto change = check(*slot);
-        const bool recent = clock.elapsed() - slot->reviewed < 1500;
-        if (change != Change::Stable &&
-            !(recent && (change == Change::Supported || change == Change::Growth))) {
-            *slot = {};
-            slot = nullptr;
-            nextHover = 0;
-        }
+    if (slot && slot != visible && slot != fresh &&
+        (slot->confirmed < 0 || clock.elapsed() - slot->confirmed > 100)) {
+        verify(*slot);
+        return;
     }
     if (!slot) {
         if (visible)
@@ -302,7 +340,7 @@ void Engine::translate(Slot& slot) {
                 return;
             s->page = page;
             if (page.glosses.isEmpty()) {
-                s->retry = clock.elapsed() + 3000;
+                s->retry = clock.elapsed() + web.pause();
             } else {
                 lastPrep = (clock.nsecsElapsed() - start) / 1e6;
                 s->preview = {};
@@ -312,42 +350,56 @@ void Engine::translate(Slot& slot) {
         },
         &slot.preview);
 }
+// Text read earlier is shown again only after a fresh look at its pixels.
+void Engine::verify(Slot& slot) {
+    if (verifying)
+        return;
+    verifying = true;
+    QtConcurrent::run(&glance, compare, slot.track, screen.camera(target))
+        .then(this, [this, gen = generation, s = &slot, text = slot.block.text](Change change) {
+            verifying = false;
+            if (gen != generation || s == visible || s->block.text != text)
+                return;
+            const auto now = clock.elapsed();
+            if (change == Change::Stable || (supports(change) && now - s->reviewed < 1500))
+                s->confirmed = now;
+            else {
+                *s = {};
+                nextHover = 0;
+            }
+            showAtPointer();
+        });
+}
 void Engine::prefetch() {
     // The log has many speakers. Use only the paragraph under a stationary pointer.
-    int w = target.size.width(), h = target.size.height();
-    QRect header(0, 0, w / 5, h / 10);
-    auto img = screen.capture(target.id, header);
-    quint64 stamp = signature(img);
-    if (stamp != headerStamp) {
-        headerStamp = stamp;
-        if (!stamp)
-            logOpen = false;
-        else {
-            busy = true;
-            connect(
-                &task, &QFutureWatcher<Block>::finished, this,
-                [this, gen = generation] {
-                    busy = false;
-                    if (gen != generation)
-                        return;
-                    bool found = task.result().text.contains("Interaction Log", Qt::CaseInsensitive);
-                    if (pointer.held)
-                        return;
-                    if (found != logOpen) {
-                        logOpen = found;
-                        subtitle = {};
-                        hovers = {};
-                    }
-                    if (screen.active(config).id == target.id)
-                        prepareGameText();
-                },
-                Qt::SingleShotConnection);
-            Frame probe{img, {}, QPoint(w * 8 / 100, h * 6 / 100), false, false};
-            task.setFuture(QtConcurrent::run(&pool, [this, probe] { return reader.read(probe); }));
+    struct Header {
+        quint64 stamp = 0;
+        bool log = false;
+    };
+    const int w = target.size.width(), h = target.size.height();
+    busy = true;
+    QtConcurrent::run(&pool, [this, w, h, camera = screen.camera(target), last = headerStamp] {
+        const auto image = camera(QRect(0, 0, w / 5, h / 10));
+        Header header{signature(image)};
+        if (header.stamp && header.stamp != last)
+            header.log = reader.read({image, {}, QPoint(w * 8 / 100, h * 6 / 100)})
+                             .text.contains("Interaction Log", Qt::CaseInsensitive);
+        return header;
+    }).then(this, [this, gen = generation](Header header) {
+        busy = false;
+        if (gen != generation || pointer.held)
             return;
+        if (header.stamp != headerStamp) {
+            headerStamp = header.stamp;
+            if (header.log != logOpen) {
+                logOpen = header.log;
+                subtitle = {};
+                hovers = {};
+            }
         }
-    }
-    prepareGameText();
+        if (screen.active(config).id == target.id)
+            prepareGameText();
+    });
 }
 void Engine::prepareGameText() {
     int w = target.size.width(), h = target.size.height();
@@ -370,48 +422,130 @@ bool Engine::holdThroughGap(Slot& slot, Change change) {
     // Total loss gets a short recheck. Partial changes can be a typewriter effect.
     return now - slot.uncertainSince < (change == Change::Gone ? 90 : 320);
 }
+Engine::Look Engine::inspect(Look look, const Camera& camera) {
+    if (!look.cover.isNull()) {
+        if (camera(look.covered) == look.cover)
+            return look;
+        look.uncovered = true;
+        look.frame.review = 0;
+    }
+    if (look.tracking) {
+        look.change = compare(look.known, camera);
+        if (!look.settling &&
+            (look.change == Change::Stable || (supports(look.change) && look.recent))) {
+            look.outcome = Look::Outcome::Kept;
+            return look;
+        }
+    }
+    const auto image = camera(look.area);
+    if (image.isNull())
+        return look;
+    if (look.band) {
+        look.hash = signature(image);
+        if (look.seen == look.hash)
+            return look;
+        if (!look.hash) {
+            look.outcome = Look::Outcome::Blank;
+            return look;
+        }
+    }
+    const auto origin = look.area.topLeft(), point = look.frame.point;
+    if (!look.band && !look.automatic && look.game &&
+        signature(image.copy(QRect(point - origin - QPoint(10, 9), QSize(21, 19)))))
+        // The game must not receive the expand key while the text is being read.
+        QMetaObject::invokeMethod(
+            this,
+            [this, gen = look.generation] {
+                if (gen == generation && pointer.held && !visible && target.silver)
+                    screen.arm(target);
+            },
+            Qt::QueuedConnection);
+    ++scans;
+    look.image = look.frame.image = image;
+    look.block = reader.read(look.frame);
+    if (look.tracking && !look.band)
+        look.known.separate(look.block, image, origin);
+    if (!look.band && look.block.indexAt(point) < 0)
+        look.block = {};
+    look.block.game = look.game;
+    look.track = TextTrack(look.block, image, origin);
+    if (look.game && !look.block.words.empty()) {
+        const auto rect = look.track.region();
+        const auto current = camera(rect);
+        look.state = current.isNull() ? Change::Gone : look.track.compare(current, rect.topLeft());
+    }
+    look.outcome = Look::Outcome::Read;
+    return look;
+}
 void Engine::prepare(bool band, bool automatic) {
     if (busy || !target.id)
         return;
-    if (!automatic && !band && review.attempt) {
-        if ((review.point - pointer.pos).manhattanLength() > 4)
-            review = {};
-        else if (!review.pixels.isNull()) {
-            if (screen.capture(target.id, review.area) == review.pixels)
-                return;
-            review = {};
-        }
-    }
+    const bool manual = !automatic && !band;
+    if (manual && review.attempt && (review.point - pointer.pos).manhattanLength() > 4)
+        review = {};
     auto& slot = band ? subtitle : nextSlot();
-    bool tracking = !slot.block.words.empty();
-    auto change = tracking ? check(slot) : Change::Gone;
-    const auto elapsed = clock.elapsed();
-    if (slot.settleUntil && elapsed >= slot.settleUntil &&
-        (change == Change::Stable || change == Change::Supported || change == Change::Growth)) {
+    const auto now = clock.elapsed();
+    Look look;
+    look.band = band;
+    look.automatic = automatic;
+    look.game = target.game;
+    look.generation = generation;
+    look.tracking = !slot.block.words.empty();
+    look.known = slot.track;
+    look.settling = slot.settleUntil && now < slot.settleUntil;
+    look.recent = slot.pending.words.empty() && now - slot.reviewed < 240;
+    look.area = band ? subtitleArea(target.size) : searchArea(target.size, pointer.pos);
+    if (look.tracking && !band && slot.region.contains(pointer.pos))
+        look.area = slot.region;
+    if (band && !look.tracking && slot.region == look.area && slot.pending.words.isEmpty())
+        look.seen = slot.signature;
+    if (manual && review.attempt) {
+        look.covered = review.area;
+        look.cover = review.pixels;
+    }
+    const auto& area = look.area;
+    look.frame = {.image = {},
+                  .origin = area.topLeft(),
+                  .point = band ? QPoint(area.center().x(), area.top() + area.height() * 2 / 3)
+                                : pointer.pos,
+                  .subtitle = band,
+                  .desktop = !target.game,
+                  .fallback = !band && target.keys.mode == "auto",
+                  .review = manual && review.attempt < 3 ? review.attempt : 0};
+    if (!target.game)
+        look.frame.surface = target.surface;
+    busy = true;
+    QtConcurrent::run(&pool, [this, look = std::move(look), camera = screen.camera(target)] {
+        return inspect(look, camera);
+    }).then(this, [this, gen = generation, s = &slot](const Look& look) {
+        busy = false;
+        if (gen == generation && target.id && (look.automatic || pointer.held))
+            finish(*s, look);
+    });
+}
+void Engine::finish(Slot& slot, const Look& look) {
+    if (look.uncovered)
+        review = {};
+    const auto now = clock.elapsed();
+    if (look.tracking && slot.settleUntil && now >= slot.settleUntil &&
+        (look.change == Change::Stable || supports(look.change))) {
         translate(slot);
         if (visible == &slot)
             draw();
     }
-    const bool covered = (change == Change::Supported || change == Change::Growth) &&
-                         slot.pending.words.empty() && elapsed - slot.reviewed < 240;
-    if (tracking && (change == Change::Stable || covered) && !slot.settleUntil) {
+    switch (look.outcome) {
+    case Look::Outcome::Nothing:
+        return;
+    case Look::Outcome::Kept:
         slot.uncertainSince = 0;
         slot.pending = {};
-        if (slot.retry && slot.retry < clock.elapsed())
+        slot.confirmed = now;
+        if (slot.retry && slot.retry < now)
             translate(slot);
+        if (pointer.held)
+            showAtPointer();
         return;
-    }
-    QRect area = band ? subtitleArea(target.size) : searchArea(target.size, pointer.pos);
-    if (tracking && !band && slot.region.contains(pointer.pos))
-        area = slot.region;
-    auto image = screen.capture(target.id, area);
-    if (image.isNull())
-        return;
-    auto hash = band ? signature(image) : 0;
-    if (band && !tracking && slot.signature == hash && slot.region == area &&
-        slot.pending.words.isEmpty())
-        return;
-    if (band && !hash) {
+    case Look::Outcome::Blank:
         if (holdThroughGap(slot, Change::Gone)) {
             requestReview();
             return;
@@ -420,167 +554,137 @@ void Engine::prepare(bool band, bool automatic) {
             dismiss();
         slot = {};
         return;
+    case Look::Outcome::Read:
+        if (screen.active(config).id == target.id)
+            accept(slot, look);
+        else
+            clear();
     }
-    const auto pt = band ? QPoint(area.center().x(), area.top() + area.height() * 2 / 3) : pointer.pos;
-    if (!band && !automatic && !visible && target.silver) {
-        auto center = pt - area.topLeft();
-        if (signature(image.copy(QRect(center - QPoint(10, 9), QSize(21, 19)))))
-            screen.arm(target);
+}
+void Engine::accept(Slot& slot, const Look& look) {
+    const bool band = look.band, automatic = look.automatic;
+    const auto& area = look.area;
+    const auto pt = look.frame.point;
+    const auto change = look.change, state = look.state;
+    auto b = look.block;
+    auto track = look.track;
+    if (!band && b.indexAt(pointer.pos) < 0 && (pointer.pos - pt).manhattanLength() > 5) {
+        nextHover = 0;
+        return;
     }
-    busy = true;
-    ++scans;
-    connect(
-        &task, &QFutureWatcher<Block>::finished, this,
-        [this, gen = generation, area, pt, hash, image, automatic, band, change, s = &slot] {
-            busy = false;
-            if (gen != generation || !target.id || (!automatic && !pointer.held))
-                return;
-            if (screen.active(config).id != target.id) {
-                clear();
-                return;
-            }
-            auto b = task.result();
-            if (!band && !s->block.words.empty())
-                s->track.separate(b, image, area.topLeft());
-            if (!band && b.indexAt(pt) < 0)
-                b = {};
-            if (!band && b.indexAt(pointer.pos) < 0 && (pointer.pos - pt).manhattanLength() > 5) {
-                nextHover = 0;
-                return;
-            }
-            b.game = target.game;
-            TextTrack track(b, image, area.topLeft());
-            auto state = Change::Stable;
-            if (target.game && !b.words.empty()) {
-                auto r = track.region();
-                auto current = screen.capture(target.id, r);
-                state = current.isNull() ? Change::Gone : track.compare(current, r.topLeft());
-            }
-            auto now = clock.elapsed();
-            bool replacing = !s->block.words.empty() && s->block.text != b.text;
-            const int hit = b.indexAt(pointer.pos);
-            const bool sameWord = visible == s && hit >= 0 && selected >= 0 &&
-                                  b.words[hit].key() == s->block.words[selected].key() &&
-                                  b.words[hit].box.intersects(s->block.words[selected].box);
-            const bool supported = change == Change::Supported || change == Change::Growth;
-            const bool reliable = b.quality >= 78 && !b.partial;
-            const bool improving = sameWord && reliable && (s->block.partial || s->block.quality < 78);
-            if (now < s->settleUntil && sameWord && !reliable && change != Change::Gone) {
+    auto now = clock.elapsed();
+    bool replacing = !slot.block.words.empty() && slot.block.text != b.text;
+    const int hit = b.indexAt(pointer.pos);
+    const bool sameWord = visible == &slot && hit >= 0 && selected >= 0 &&
+                          b.words[hit].key() == slot.block.words[selected].key() &&
+                          b.words[hit].box.intersects(slot.block.words[selected].box);
+    const bool supported = supports(change);
+    const bool reliable = b.quality >= 78 && !b.partial;
+    const bool improving = sameWord && reliable && (slot.block.partial || slot.block.quality < 78);
+    if (now < slot.settleUntil && sameWord && !reliable && change != Change::Gone) {
+        requestReview();
+        return;
+    }
+    if (supported && !slot.block.partial && slot.block.quality >= 70 && !slot.settleUntil &&
+        (b.words.empty() || !reliable || b.isWeakReadOf(slot.block))) {
+        slot.uncertainSince = 0;
+        slot.pending = {};
+        slot.reviewed = now;
+        return;
+    }
+    bool uncertain = b.quality < 78 || state == Change::Altered ||
+                     (replacing && !improving &&
+                      (sameWord || (change != Change::Gone && b.quality < slot.block.quality - 5)));
+    bool agrees =
+        !b.words.empty() && slot.pending.text == b.text && slot.pending.bounds.intersects(b.bounds);
+    if (!automatic && !band && !visible && slot.block.words.empty()) {
+        const auto risk = readRisk(b, hit);
+        // A stationary obstruction gives the same wrong spelling on
+        // consecutive frames. Re-segment before accepting agreement.
+        if (risk != ReadRisk::Normal || (review.attempt && hit < 0)) {
+            if (!review.attempt)
+                review.point = pt;
+            if (review.attempt < 3) {
+                ++review.attempt;
+                slot.pending = b;
                 requestReview();
                 return;
             }
-            if (supported && !s->block.partial && s->block.quality >= 70 && !s->settleUntil &&
-                (b.words.empty() || !reliable || b.isWeakReadOf(s->block))) {
-                s->uncertainSince = 0;
-                s->pending = {};
-                s->reviewed = now;
+            if (risk == ReadRisk::Clipped || hit < 0 || !agrees) {
+                auto box = hit >= 0 ? b.words[hit].box : QRect(pt, QSize(1, 1));
+                int pad = std::max(24, box.height() * 2);
+                review.area = box.adjusted(-pad, -pad, pad, pad).intersected(area);
+                review.pixels = look.image.copy(review.area.translated(-area.topLeft()));
+                slot.pending = {};
                 return;
             }
-            bool uncertain =
-                b.quality < 78 || state == Change::Altered ||
-                (replacing && !improving &&
-                 (sameWord || (change != Change::Gone && b.quality < s->block.quality - 5)));
-            bool agrees =
-                !b.words.empty() && s->pending.text == b.text && s->pending.bounds.intersects(b.bounds);
-            if (!automatic && !band && !visible && s->block.words.empty()) {
-                if (review.attempt >= 2 && repairObstruction(b, s->pending, pointer.pos))
-                    agrees = true;
-                const auto risk = readRisk(b, hit);
-                // A stationary obstruction gives the same wrong spelling on
-                // consecutive frames. Re-segment before accepting agreement.
-                if (risk != ReadRisk::Normal || (review.attempt && hit < 0)) {
-                    if (!review.attempt)
-                        review.point = pt;
-                    if (review.attempt < 3) {
-                        ++review.attempt;
-                        s->pending = b;
-                        requestReview();
-                        return;
-                    }
-                    const int previousHit = s->pending.indexAt(pointer.pos);
-                    const bool blocked =
-                        previousHit >= 0 && s->pending.words[previousHit].obscured >= 0;
-                    if (risk == ReadRisk::Clipped || hit < 0 || !agrees || blocked) {
-                        auto box = hit >= 0 ? b.words[hit].box : QRect(pt, QSize(1, 1));
-                        int pad = std::max(24, box.height() * 2);
-                        review.area = box.adjusted(-pad, -pad, pad, pad).intersected(area);
-                        review.pixels = image.copy(review.area.translated(-area.topLeft()));
-                        s->pending = {};
-                        return;
-                    }
-                }
-                review = {};
-            }
-            // A moving background can change the neighbouring words on every pass.
-            // A stationary pointer only needs the common, spatially verified phrase.
-            if (!band && !agrees && s->block.words.empty() && !s->pending.words.empty() &&
-                (uncertain || state == Change::Growth) && state != Change::Gone) {
-                auto confirmed = b.confirmedBy(s->pending, pointer.pos);
-                if (!confirmed.words.empty()) {
-                    b = std::move(confirmed);
-                    track = TextTrack(b, image, area.topLeft());
-                    agrees = true;
-                }
-            }
-            if (b.words.empty() || state == Change::Gone ||
-                ((state == Change::Growth || uncertain) && !agrees)) {
-                s->pending = b;
-                if (sameWord && state != Change::Gone)
-                    s->uncertainSince = 0;
-                else if (replacing && !holdThroughGap(*s, change)) {
-                    if (visible == s)
-                        dismiss();
-                    *s = {};
-                }
-                if (b.words.empty() && !visible)
-                    early = false;
-                if (band && b.words.empty() && s->block.words.empty()) {
-                    s->signature = hash;
-                    s->region = area;
-                } else if (!b.words.empty() || replacing)
-                    requestReview();
-                return;
-            }
-            const bool same = s->block.text == b.text && s->block.words.size() == b.words.size();
-            const bool resolving = s->settleUntil && (reliable || now >= s->settleUntil);
-            const bool provisional = !band && s->block.words.isEmpty() &&
-                                     (b.partial || (b.quality < 78 && state == Change::Supported));
-            if (!same) {
-                if (visible == s) {
-                    selected = -1;
-                    detailKey.clear();
-                    detail = {};
-                }
-                *s = {};
-            }
-            s->reviewed = now;
-            s->region = area;
-            s->signature = hash;
-            s->track = std::move(track);
-            s->block = std::move(b);
-            s->checkedWord = band || automatic ? -1 : s->block.indexAt(pointer.pos);
-            s->pending = {};
-            s->uncertainSince = 0;
-            s->used = clock.nsecsElapsed();
-            if (provisional) {
-                // Only the shared words were legible. Give the full line a
-                // bounded chance to recover before translating a fragment.
-                s->settleUntil = now + 800;
-                requestReview();
-            } else if (!same || resolving || (s->retry && s->retry < now)) {
-                translate(*s);
-                if (same && resolving && visible == s)
-                    draw();
-            }
-            if (visible == s && s->block.indexAt(pointer.pos) < 0)
+        }
+        review = {};
+    }
+    // A moving background can change the neighbouring words on every pass.
+    // A stationary pointer only needs the common, spatially verified phrase.
+    if (!band && !agrees && slot.block.words.empty() && !slot.pending.words.empty() &&
+        (uncertain || state == Change::Growth) && state != Change::Gone) {
+        auto confirmed = b.confirmedBy(slot.pending, pointer.pos);
+        if (!confirmed.words.empty()) {
+            b = std::move(confirmed);
+            track = TextTrack(b, look.image, area.topLeft());
+            agrees = true;
+        }
+    }
+    if (b.words.empty() || state == Change::Gone ||
+        ((state == Change::Growth || uncertain) && !agrees)) {
+        slot.pending = b;
+        if (sameWord && state != Change::Gone)
+            slot.uncertainSince = 0;
+        else if (replacing && !holdThroughGap(slot, change)) {
+            if (visible == &slot)
                 dismiss();
-            showAtPointer(s);
-        },
-        Qt::SingleShotConnection);
-    Frame frame{image, area.topLeft(), pt, band, !target.game, !band && target.keys.mode == "auto"};
-    if (!automatic && !band && review.attempt < 3)
-        frame.review = review.attempt;
-    task.setFuture(QtConcurrent::run(&pool, [this, frame] { return reader.read(frame); }));
+            slot = {};
+        }
+        if (b.words.empty() && !visible)
+            early = false;
+        if (band && b.words.empty() && slot.block.words.empty()) {
+            slot.signature = look.hash;
+            slot.region = area;
+        } else if (!b.words.empty() || replacing)
+            requestReview();
+        return;
+    }
+    const bool same = slot.block.text == b.text && slot.block.words.size() == b.words.size();
+    const bool resolving = slot.settleUntil && (reliable || now >= slot.settleUntil);
+    const bool provisional = !band && slot.block.words.isEmpty() &&
+                             (b.partial || (b.quality < 78 && state == Change::Supported));
+    if (!same) {
+        if (visible == &slot) {
+            selected = -1;
+            detailKey.clear();
+            detail = {};
+        }
+        slot = {};
+    }
+    slot.reviewed = slot.confirmed = now;
+    slot.region = area;
+    slot.signature = look.hash;
+    slot.track = std::move(track);
+    slot.block = std::move(b);
+    slot.checkedWord = band || automatic ? -1 : slot.block.indexAt(pointer.pos);
+    slot.pending = {};
+    slot.uncertainSince = 0;
+    slot.used = clock.nsecsElapsed();
+    if (provisional) {
+        // Only the shared words were legible. Give the full line a
+        // bounded chance to recover before translating a fragment.
+        slot.settleUntil = now + 800;
+        requestReview();
+    } else if (!same || resolving || (slot.retry && slot.retry < now)) {
+        translate(slot);
+        if (same && resolving && visible == &slot)
+            draw();
+    }
+    if (visible == &slot && slot.block.indexAt(pointer.pos) < 0)
+        dismiss();
+    showAtPointer(&slot);
 }
 void Engine::report(Shot type) {
     shotError.clear();
@@ -628,31 +732,58 @@ void Engine::copyShot(const QImage& image) {
     QGuiApplication::clipboard()->setImage(image);
     ++copies;
 }
-void Engine::step() {
+void Engine::wake() {
+    if (!enabled)
+        return;
+    // The window system can lag behind the announcement for a moment.
+    alertUntil = clock.elapsed() + 300;
+    tick.start(0);
+}
+int Engine::idle() const {
+    constexpr int polling = 14, unfocused = 150, watching = 50, heartbeat = 1000;
+    if (!screen.eventful())
+        return target.id ? polling : unfocused;
+    if (target.id && !target.wayland && !triggerOf(target.keys.hold).isEmpty())
+        return polling;
+    if ((target.id && target.silver && config.prefetch) || clock.elapsed() < alertUntil)
+        return watching;
+    return heartbeat;
+}
+// Returns the milliseconds until the next step, unless something wakes the engine earlier.
+int Engine::step() {
+    constexpr int following = 7, pressing = 14;
     auto current = screen.active(config);
     if (current.id != target.id || current.size != target.size || current.name != target.name ||
         current.silver != target.silver || current.game != target.game) {
         clear();
         target = current;
     }
-    if (!target.id) {
-        tick.setInterval(150);
-        return;
-    }
+    if (!target.id)
+        return idle();
     auto now = clock.elapsed();
     auto next = screen.poll(target);
+    const bool pressed = next.held;
+    if (!pressed)
+        pressedAt = -1;
+    else if (pressedAt < 0)
+        pressedAt = now;
+    // Alt+Tab and similar shortcuts end within the delay. F6 and F8 ask for Glim at once.
+    if (next.toggle || next.shot != Shot::NoneRequested)
+        pressedAt = std::min(pressedAt, now - target.keys.delay);
+    if (pressed && now - pressedAt < target.keys.delay)
+        next.held = false;
     // KDE delivers the complete modifier chord even if the key-state poll
     // sees both keys released. A separate trigger key still requires a hold.
     if (next.shot == Shot::Screen &&
-        (next.held || pointer.held || visible || triggerOf(target.keys.hold).isEmpty())) {
+        (pressed || pointer.held || visible || triggerOf(target.keys.hold).isEmpty())) {
         reportDue = now + (card.isVisible() ? 0 : 1200);
         retryReport = false;
     }
     const bool prepared = visible && card.isVisible() && !visible->page.glosses.empty();
-    if (reportDue >= 0 && (!next.held || now >= reportDue || (!retryReport && prepared))) {
+    if (reportDue >= 0 && (!pressed || now >= reportDue || (!retryReport && prepared))) {
         reportDue = -1;
         report(Shot::Screen);
-        if (!shotError.isEmpty() && !retryReport && next.held) {
+        if (!shotError.isEmpty() && !retryReport && pressed) {
             retryReport = true;
             reportDue = clock.elapsed() + 60;
         }
@@ -660,7 +791,7 @@ void Engine::step() {
     if (visible && next.shot == Shot::Region)
         report(Shot::Region);
     if (visible && now < keepUntil)
-        return;
+        return pressing;
     if (!next.held) {
         if (pointer.held || review.attempt)
             dismiss();
@@ -670,14 +801,12 @@ void Engine::step() {
                 nextPrefetch = now + 85;
         }
         pointer = next;
-        tick.setInterval(14);
         if (config.prefetch && target.silver && target.game && !busy && now >= nextPrefetch) {
             nextPrefetch = now + config.interval;
             prefetch();
         }
-        return;
+        return pressed || next.waiting ? pressing : idle();
     }
-    tick.setInterval(7);
     const bool first = !pointer.held;
     bool moved = (next.pos - pointer.pos).manhattanLength() > 5;
     const auto sampled = clock.nsecsElapsed();
@@ -694,10 +823,10 @@ void Engine::step() {
     if (pointer.toggle)
         expand();
     if (expanded)
-        return;
+        return following;
     showAtPointer();
-    if (busy)
-        return;
+    if (busy || verifying)
+        return following;
     if (!visible && now >= nextHover) {
         nextHover = now + (first || moved ? 70 : 210);
         prepare(false);
@@ -705,5 +834,6 @@ void Engine::step() {
         nextVerify = now + (target.game ? 120 : 250);
         prepare(visible == &subtitle);
     }
+    return following;
 }
 } // namespace glim

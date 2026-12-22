@@ -1,5 +1,7 @@
 #include "card.h"
 #include "lexicon.h"
+#include "lookups.h"
+#include "meaning.h"
 #include "phrases.h"
 #include "reader.h"
 #include "terminology.h"
@@ -25,6 +27,10 @@ Block line(const QString& text) {
         b.append(word, QRect(10 + b.text.size() * 10, 10, word.size() * 10, 18));
     return b;
 }
+// Marked sentences below are recorded answers of the translation service.
+Page read(const Block& b, const QString& marked, const QHash<QString, QString>& words = {}) {
+    return interpret(b, Rendering::read(marked), words);
+}
 int main(int argc, char** argv) {
     Q_INIT_RESOURCE(defaults);
     QApplication app(argc, argv);
@@ -32,8 +38,13 @@ int main(int argc, char** argv) {
     auto source = templateText();
     check(!source.isEmpty(), "configuration resources");
     auto cfg = parseConfig(source, err);
-    check(cfg && cfg->apps.isEmpty() && cfg->silver.hold == "Alt",
-          "Silver Palace shortcut without custom exceptions");
+    check(cfg && cfg->silver.hold == "Alt" &&
+              std::none_of(cfg->apps.begin(), cfg->apps.end(), [](const auto& p) { return p.enabled; }),
+          "the shipped settings only add applications to leave them alone");
+    check(!cfg->profile("BITWARDEN").enabled && !cfg->profile("org.kde.kwalletmanager").enabled &&
+              cfg->profile("firefox").enabled && cfg->profile("firefox").delay == 150 &&
+              cfg->profile("steam_app_1", true).delay == 0,
+          "password managers are off by default and names ignore case");
     check(!parseConfig(source + "\n[app:*]\nhold = Ctrl+Alt", err), "no wildcard");
     check(!parseConfig(source + "\n[app:Demo]\nhold = Q", err), "unsupported modifier");
     check(!parseConfig("[widget]\naccent=#182029", err), "contrast");
@@ -50,7 +61,7 @@ int main(int argc, char** argv) {
                                          {"app:firefox/mode", "document"},
                                          {"app:Editor/enabled", "false"}});
     cfg = parseConfig(custom, err);
-    check(cfg && cfg->native && cfg->motion && cfg->standard.hold == "Alt" &&
+    check(cfg && cfg->native && cfg->standard.delay == 150 && cfg->standard.hold == "Alt" &&
               cfg->standard.screenshot == "F8" && cfg->standard.expand == "F6" &&
               !cfg->standard.right && cfg->standard.enabled && cfg->silver.hold == "Alt" &&
               cfg->silver.right && cfg->apps["firefox"].mode == "document" &&
@@ -59,7 +70,8 @@ int main(int argc, char** argv) {
               cfg->apps["firefox"].expand == "P" && !cfg->apps["Editor"].enabled,
           "independent application profiles");
     cfg = parseConfig(removeSection(custom, "app:firefox"), err);
-    check(cfg && cfg->apps.size() == 1 && cfg->apps.contains("Editor"),
+    check(cfg && !cfg->apps.contains("firefox") && cfg->apps.contains("Editor") &&
+              cfg->apps.contains("Bitwarden"),
           "remove only requested profile");
     cfg = parseConfig("[app:Editor]\nmode=game\n[default]\nhold=Alt+K\nexpand=D", err);
     check(cfg && cfg->apps["Editor"].hold == "Alt+K" && cfg->apps["Editor"].expand == "D",
@@ -101,30 +113,31 @@ int main(int argc, char** argv) {
         overrideFile.write("[game]\nABC = test term | thuật ngữ thử nghiệm\nDMG = -\n");
         overrideFile.close();
         auto custom = line("ABC");
-        check(Terminology(custom).body == "ABC", "document ignores game terms");
+        check(Terminology(custom).body == "<a i=0>ABC</a>", "document ignores game terms");
         custom.game = true;
-        check(Terminology(custom).body == "test term" && Terminology(acronym).body == "his DMG",
+        check(Terminology(custom).body == "<a i=0>test term</a>" &&
+                  Terminology(acronym).body == "his <a i=1>DMG</a>",
               "override or disable terminology without code changes");
         if (original.isNull())
             qunsetenv("XDG_CONFIG_HOME");
         else
             qputenv("XDG_CONFIG_HOME", original);
     }
-    check(normal.body == "his DMG" && gaming.body == "his damage" &&
+    check(normal.body == "his <a i=1>DMG</a>" && gaming.body == "his <a i=1>damage</a>" &&
               documentKey != Terminology::cacheKey(acronym),
           "domain isolation");
-    auto combat = Translation::parse(
-        acronym, QJsonArray{QJsonArray{QJsonArray{"thiệt hại của anh ấy\n", "his damage\n"},
-                                       QJsonArray{"của anh ấy\n", "his\n"},
-                                       QJsonArray{"thiệt hại\n", "damage\n"},
-                                       QJsonArray{"thiệt hại của anh ấy", "his damage"}}});
+    check(gaming.keys == QStringList{"his", "damage", "his damage"}, "one request per distinct term");
+    auto combat =
+        Translation::parse(acronym, QJsonArray{"<a i=1>thiệt hại</a> của anh ấy", "của anh ấy",
+                                               "thiệt hại", "thiệt hại của anh ấy"});
     check(combat.glosses.size() == 2 && combat.glosses.last().contextual == "sát thương" &&
               combat.glosses.last().usage == "sát thương của anh ấy" &&
               combat.glosses.last().expansion == "damage" &&
               combat.glosses.last().phrase == "his DMG" && combat.glosses.last().focus == 4 &&
               combat.glosses.last().length == 3,
           "use domain sense with the verbatim acronym and English expansion");
-    check(Terminology(line("Open the .dmg file.")).body == "Open the .dmg file.",
+    check(Terminology(line("Open the .dmg file.")).body ==
+              "<a i=0>Open</a> the <a i=2>.dmg</a> <a i=3>file</a>.",
           "document file extension");
     auto instruction = phrases(line("Reconstruct the scene with Cognito"));
     check(instruction[0].text == "Reconstruct the scene" &&
@@ -132,20 +145,15 @@ int main(int argc, char** argv) {
               instruction[2].text == instruction[0].text && instruction[3].text == "with Cognito",
           "imperative and complete object");
     auto action = line("Reconstruct the scene");
-    auto shortReading = interpret(action, "Dựng lại cảnh",
-                                  {{"reconstruct", "xây dựng lại"},
-                                   {"scene", "bối cảnh"},
-                                   {"reconstruct the scene", "dựng lại cảnh"}});
-    check(shortReading.glosses[2].contextual == "cảnh" &&
-              shortReading.glosses[2].original == "bối cảnh",
-          "match an attested alternative in the action instead of the standalone gloss");
-    auto precise = interpret(action, "Dựng lại hiện trường",
-                             {{"reconstruct", "xây dựng lại"}, {"scene", "bối cảnh"}});
-    check(precise.glosses[2].contextual == "hiện trường" && precise.glosses[0].contextual == "Dựng lại",
-          "a complete dictionary sense can also anchor its adjacent verb");
+    auto scene = read(action, "<a i=0>Xây dựng lại</a> <a i=2>hiện trường</a>",
+                      {{"reconstruct", "tái tạo"}, {"scene", "bối cảnh"}});
+    check(scene.glosses[2].contextual == "hiện trường" && scene.glosses[2].original == "bối cảnh" &&
+              scene.glosses[0].contextual == "Xây dựng lại" &&
+              scene.glosses[0].usage == "Xây dựng lại hiện trường",
+          "the marked meaning wins over the standalone one");
     auto multi = line("ATK and HP.");
     multi.game = true;
-    check(Terminology(multi).body == "attack and health points.",
+    check(Terminology(multi).body == "<a i=0>attack</a> and <a i=2>health points</a>.",
           "multiword expansion retains punctuation");
     for (auto example : QStringList{"a plenty of time", "plenty of time", "a lot of friends",
                                     "the end of the road", "a couple of minutes"}) {
@@ -163,98 +171,114 @@ int main(int argc, char** argv) {
     check(buildPhrase.part == "v" &&
               localEntry("build", buildPhrase.part).original.startsWith("xây dựng"),
           "prefer the local verb sense when build is a verb");
+    for (const auto& word :
+         QStringLiteral("that what because don't can't it's they're we'll").split(' '))
+        check(knownWord(word), "function words and contractions are not misreadings");
+    check(!knownWord("thaf") && !knownWord("bookkeeplng"), "misread words stay suspicious");
     check(dictionaryReady() && localEntry("laboratories").original == "phòng thí nghiệm" &&
               localEntry("unpacked").original.contains("hành lý") &&
               localEntry("watertight").original == "kín nước",
           "local standalone senses include inflections");
     auto b = line("My conclusion should be watertight, unless the evidence changes.");
-    auto page = interpret(b, "Kết luận của tôi phải chắc chắn, trừ khi bằng chứng thay đổi.",
-                          {{"conclusion", "kết luận"},
-                           {"my", "của tôi"},
-                           {"watertight", "kín nước"},
-                           {"unless", "trừ khi"}});
+    auto page = read(b,
+                     "<a i=1>Kết luận</a> của tôi phải <a i=4>chắc chắn</a> , <a i=5>trừ khi</a> <a "
+                     "i=7>bằng chứng</a> <a i=8>thay đổi</a> .",
+                     {{"watertight", "kín nước"}});
+    check(page.translated == "Kết luận của tôi phải chắc chắn, trừ khi bằng chứng thay đổi.",
+          "marks leave no stray spaces in the sentence");
     auto g = page.glosses.at(4);
     check(g.contextual == "chắc chắn" && g.original == "kín nước", "figurative sense");
     check(g.before + g.word + g.after == b.text && g.phrase == "should be watertight" &&
-              g.phrase.mid(g.focus, g.length) == "watertight" && g.usage.isEmpty(),
+              g.phrase.mid(g.focus, g.length) == "watertight" && g.usage == "phải chắc chắn",
           "verbatim predicate, full sentence retained for expansion");
     const auto office = line("Well, my office is, and it's already unpacked and prepared. I should "
                              "head back and start the analysis right away.");
-    const auto unpack = interpret(office,
-                                  "Vâng, văn phòng của tôi đã có sẵn và nó đã được dọn dẹp và chuẩn bị "
-                                  "sẵn sàng. Tôi nên quay lại và bắt đầu phân tích ngay lập tức.",
-                                  {{"my", "của tôi"},
-                                   {"office", "văn phòng"},
-                                   {"unpacked", "giải nén"},
-                                   {"prepared", "chuẩn bị sẵn sàng"},
-                                   {"already unpacked", "đã giải nén rồi"},
-                                   {"head back", "quay lại"},
-                                   {"right away", "ngay lập tức"},
-                                   {"analysis", "phân tích"},
-                                   {"start", "bắt đầu"}});
+    const auto unpack =
+        read(office,
+             "<a i=0>Vâng</a> , <a i=2>văn phòng</a> của tôi đã <a i=7>sẵn sàng</a> và <a i=6>đã</a> "
+             "<a i=9>được chuẩn bị sẵn sàng</a> . Tôi nên <a i=12>quay</a> <a i=13>lại</a> và <a "
+             "i=15>bắt đầu</a> <a i=17>phân tích</a> <a i=18>ngay lập</a> <a i=19>tức</a> .",
+             {{"unpacked", "giải nén"}, {"head", "cái đầu"}});
     const auto moved = unpack.glosses[7];
-    check(moved.contextual == "dọn dẹp" && moved.usage == "đã được dọn dẹp" &&
-              moved.original == "giải nén" && moved.phrase == "already unpacked",
+    check(moved.contextual == "sẵn sàng" && moved.original == "giải nén" &&
+              moved.phrase == "already unpacked",
           "office sense wins over the isolated digital sense");
-    check(unpack.glosses[12].contextual == "quay lại" && unpack.glosses[13].phrase == "head back" &&
+    check(unpack.glosses[12].contextual == "quay lại" && unpack.glosses[13].contextual == "quay lại" &&
+              unpack.glosses[13].phrase == "head back" &&
+              unpack.glosses[18].contextual == "ngay lập tức" &&
               unpack.glosses[19].contextual == "ngay lập tức",
-          "multiword meaning with no one-to-one alignment");
+          "the words of an expression share its meaning");
     for (const auto& item : unpack.glosses)
         check(!item.contextual.contains("văn phòng của tôi đã") &&
                   !item.contextual.contains("Tôi nên quay lại"),
               "no sentence as a word gloss");
     auto clinic = line("It must be identified on a proper laboratory table. Alas, this humble clinic "
                        "of mine is not furnished for this task.");
-    auto doctor = interpret(clinic,
-                            "Nó phải được xác định trên một bàn thí nghiệm thích hợp. Than ôi, phòng "
-                            "khám khiêm tốn này của tôi không được trang bị cho nhiệm vụ này.",
-                            {{"proper", "thích hợp"},
-                             {"table", "bàn"},
-                             {"laboratory", "phòng thí nghiệm"},
-                             {"a proper laboratory table", "một bàn thí nghiệm thích hợp"},
-                             {"this", "cái này"},
-                             {"humble", "khiêm tốn"},
-                             {"clinic", "phòng khám"},
-                             {"task", "nhiệm vụ"},
-                             {"this task", "nhiệm vụ này"}});
+    auto doctor = read(clinic,
+                       "Nó phải được <a i=3>xác định</a> trên một <a i=8>bàn</a> <a i=7>thí nghiệm</a> "
+                       "<a i=6>thích hợp</a> . <a i=9>Than ôi</a> , <a i=12>phòng khám</a> <a "
+                       "i=11>khiêm tốn</a> này của <a i=14>tôi</a> không <a i=17>được trang bị</a> cho "
+                       "<a i=20>nhiệm vụ</a> này.",
+                       {{"this", "cái này"}, {"laboratory", "phòng thí nghiệm"}});
     const auto lab = doctor.glosses[7], humble = doctor.glosses[11], that = doctor.glosses[19];
-    check(lab.contextual == "thí nghiệm" && lab.usage == "bàn thí nghiệm thích hợp" &&
+    check(lab.contextual == "thí nghiệm" && lab.usage == "một bàn thí nghiệm thích hợp" &&
               lab.phrase.mid(lab.focus, lab.length) == "laboratory table" && !lab.note.isEmpty(),
           "noun compound in a reordered phrase");
     check(humble.usage == "phòng khám khiêm tốn" && humble.phrase == "humble clinic" &&
               humble.phrase.mid(humble.focus, humble.length) == "humble",
           "adjective with noun");
-    check(that.contextual == "cái này" && that.usage == "nhiệm vụ này" && that.phrase == "this task" &&
+    check(that.contextual == "này" && that.usage == "nhiệm vụ này" && that.phrase == "this task" &&
               that.phrase.mid(that.focus, that.length) == "this" && doctor.glosses[20].focus == 5 &&
               doctor.glosses[10].phrase != that.phrase,
           "repeated determiners and exact hovered position");
-    auto ambiguous =
-        interpret(office, "Cả câu không khớp với số câu tiếng Anh.", {{"unpacked", "giải nén"}});
-    check(ambiguous.glosses[7].contextual == "giải nén" && ambiguous.glosses[7].usage.isEmpty(),
-          "incompatible sentence boundaries fall back to standalone");
-    auto unresolved = interpret(office, "Bản dịch chưa thể ghép với từ nào. Câu thứ hai cũng vậy.", {});
-    check(unresolved.glosses[7].contextual.isEmpty(), "ambiguous gaps never become a clause");
-    auto second = line("The container is watertight.");
-    check(interpret(second, "Hộp kín nước.", {{"watertight", "kín nước"}}).glosses[3].contextual ==
-              "kín nước",
-          "same word different context");
+    check(doctor.glosses[9].sentence.startsWith("Than ôi, phòng khám") &&
+              doctor.glosses[0].sentence.endsWith("thích hợp."),
+          "each word keeps its own sentence");
+    auto silent = read(office, "Bản dịch không đánh dấu từ nào cả.", {{"unpacked", "giải nén"}});
+    check(silent.glosses[7].contextual == "giải nén" && silent.glosses[7].usage.isEmpty() &&
+              read(office, "Bản dịch không đánh dấu từ nào cả.").glosses[7].contextual.isEmpty(),
+          "an answer without marks falls back to the standalone meaning");
+    auto tears =
+        read(line("She broke the news to him gently, but he burst into tears anyway."),
+             "Cô <a i=6>nhẹ</a> <a i=1>nhàng</a> <a i=3>báo tin</a> cho anh, <a i=12>nhưng anh "
+             "vẫn</a> <a i=11>bật</a> <a i=9>khóc</a> <a i=10>.</a>");
+    check(tears.glosses[6].contextual == "nhẹ nhàng" && tears.glosses[1].contextual.isEmpty() &&
+              tears.glosses[7].contextual == "nhưng" && tears.glosses[8].contextual == "anh" &&
+              tears.glosses[12].contextual == "vẫn",
+          "a known sense takes back what the marks gave to its neighbours");
+    auto strike = read(line("Hold the button to charge a heavy strike that ignores enemy defense."),
+                       "<a i=0>Giữ</a> <a i=2>nút</a> để <a i=4>tấn</a> <a i=7>công</a> <a i=6>mạnh "
+                       "mẽ</a> , <a i=9>bỏ qua</a> <a i=11>phòng thủ</a> <a i=10>của kẻ thù</a> .");
+    check(strike.glosses[4].contextual == "tấn công" && strike.glosses[2].contextual == "nút",
+          "a compound split between two words stays whole");
+    auto build = read(line("If the build fails, remove the stale cache directory."),
+                      "Nếu quá <a i=2>trình xây dựng</a> <a i=3>không thành công</a> , <a i=4>hãy "
+                      "xóa</a> <a i=8>thư mục</a> <a i=7>bộ đệm</a> <a i=6>cũ</a> .");
+    check(build.glosses[2].contextual == "quá trình xây dựng" &&
+              build.glosses[6].usage == "thư mục bộ đệm cũ",
+          "a mark that starts inside a compound grows to its beginning");
     auto bank = line("The bank closed. The river bank eroded.");
-    auto senses = interpret(
-        bank, "Ngân hàng đóng cửa. Bờ sông bị xói mòn.",
-        {{"bank", "ngân hàng"}, {"closed", "đóng cửa"}, {"river", "sông"}, {"eroded", "bị xói mòn"}});
-    check(senses.glosses[1].contextual == "Ngân hàng" && senses.glosses[5].contextual == "Bờ",
+    auto senses = read(bank, "<a i=1>Ngân hàng</a> <a i=2>đóng cửa</a> . <a i=5>Bờ</a> <a i=4>sông</a> "
+                             "<a i=6>bị xói lở</a> .");
+    check(senses.glosses[1].contextual == "ngân hàng" && senses.glosses[5].contextual == "bờ",
           "repeated surface form");
     auto test = line("I have faith in your judgement.");
-    QJsonArray data{
-        QJsonArray{QJsonArray{"Tôi có niềm tin vào sự phán xét của bạn.\n", test.text + "\n"},
-                   QJsonArray{"có\n", "have\n"}, QJsonArray{"đức tin\n", "faith\n"},
-                   QJsonArray{"của bạn\n", "your\n"}, QJsonArray{"sự phán xét", "judgement"}}};
+    QJsonArray data{"Tôi có <a i=2>niềm tin</a> vào <a i=5>sự phán xét</a> của bạn."};
+    for (const auto& key : Terminology(test).keys)
+        data << (key == "faith" ? "đức tin" : key == "in" ? "TRONG" : "nghĩa riêng");
     auto faith = Translation::parse(test, data).glosses[2];
-    check(faith.contextual == "niềm tin" && faith.original == "đức tin", "contextual gap");
+    check(faith.contextual == "niềm tin" && faith.original == "đức tin" &&
+              Translation::parse(test, data).glosses[3].original == "trong",
+          "sentence and standalone meanings come from one answer");
     check(Translation::parse(test, {}).glosses.empty(), "bad network payload");
-    check(Translation::parse(test, QJsonArray{QJsonArray{QJsonArray{"unrelated", "text"}}})
-              .glosses.empty(),
-          "reject unsegmented response");
+    check(Translation::parse(test, QJsonArray{"Tôi có niềm tin."}).glosses.empty(),
+          "reject an answer with missing parts");
+    auto literal = line("He typed \"a < b\" & left.");
+    const auto escaped = Terminology(literal).body;
+    check(escaped.contains("&lt;") && escaped.contains("&amp;") &&
+              Rendering::read("Anh ấy gõ &quot; <a i=2>a</a> &lt; b &quot; &amp; rời đi .").text ==
+                  "Anh ấy gõ \"a < b\" & rời đi.",
+          "screen text cannot turn into markup");
     check(test.indexAt(test.words[2].box.center()) == 2 && test.indexAt({-20, -20}) < 0, "hit-testing");
     Reader reader;
     check(reader.available(), "Tesseract model");
@@ -347,7 +371,7 @@ int main(int argc, char** argv) {
           "standalone retry fills missing original");
     auto longBlock =
         line("She followed the winding path along the river all the way to the old bridge.");
-    auto longPage = interpret(longBlock, "Cô ấy đi theo con đường ven sông đến cây cầu cũ.", {});
+    auto longPage = read(longBlock, "Cô ấy đi theo con đường ven sông đến cây cầu cũ.");
     for (const auto& item : longPage.glosses)
         check(item.before + item.word + item.after == longBlock.text, "no arbitrary word window");
     auto longGloss = longPage.glosses.first();
@@ -361,20 +385,29 @@ int main(int argc, char** argv) {
               Card::render(narrow, longGloss, true) != Card::render(narrow, last, true),
           "wrapped English keeps its final word in detail");
     {
-        auto occluded = line("generated entikely within");
-        auto earlier = line("generated entifely within");
-        const auto center = occluded.words[1].box.center();
-        occluded.words[1].obscured = 3;
-        earlier.words[1].obscured = 4;
-        check(repairObstruction(occluded, earlier, center) && occluded.words[1].text == "entirely" &&
-                  occluded.text == "generated entirely within",
-              "a caret on a character boundary can split OCR boxes differently at two scales");
-        auto ambiguous = line("a letxer here");
-        ambiguous.words[1].obscured = 3;
-        auto similar = ambiguous;
-        similar.words[1].obscured = 1;
-        check(!repairObstruction(ambiguous, similar, ambiguous.words[1].box.center()),
-              "do not guess when the caret evidence disagrees");
+        auto lookup = [](QString word, QString meaning, QString original, QString usage = {}) {
+            Lookup item;
+            item.gloss.word = word;
+            item.gloss.contextual = meaning;
+            item.gloss.original = original;
+            item.gloss.usage = usage;
+            item.gloss.focus = 3;
+            item.entry.meaning = "definition of " + word;
+            return item;
+        };
+        const QVector<Lookup> recent{
+            lookup("task", "nhiệm vụ", "nhiệm vụ"), lookup("clinic", "phòng khám", "phòng khám"),
+            lookup("watertight", "chắc chắn", "kín nước"),
+            lookup("humble", "khiêm tốn", "khiêm tốn", "phòng khám khiêm tốn")};
+        const auto picked = varied(recent, 3);
+        check(picked.size() == 3 && picked[0].gloss.word == "task" &&
+                  picked[1].gloss.word == "watertight" && picked[2].gloss.word == "humble",
+              "the preview prefers different card layouts over the newest similar word");
+        check(varied(recent, 9).size() == 4 && varied({}, 3).isEmpty(), "preview limits");
+        const auto copy = lookupFrom(toJson(recent[3]));
+        check(copy.gloss.usage == recent[3].gloss.usage && copy.gloss.focus == 3 &&
+                  copy.entry.meaning == "definition of humble",
+              "a lookup survives the trip to the settings window");
     }
     auto prior = line("noise the scene with mist");
     auto current = line("other the scene with haze");
@@ -400,40 +433,30 @@ int main(int argc, char** argv) {
           "do not confirm low confidence hits");
     auto video = line("Silver Palace - Multiplayer Mode Trailer \"House of Greed\"");
     const auto titleGloss =
-        interpret(video,
-                  "Đoạn giới thiệu chế độ nhiều người chơi của cung điện bạc \"ngôi nhà tham lam\"",
-                  {{"mode", "chế độ"},
-                   {"multiplayer", "nhiều người chơi"},
-                   {"trailer", "xe kéo"},
-                   {"multiplayer mode trailer", "đoạn giới thiệu chế độ nhiều người chơi"},
-                   {"house of greed", "ngôi nhà của lòng tham"},
-                   {"greed", "lòng tham"},
-                   {"house", "nhà ở"},
-                   {"of", "của"}})
+        read(video,
+             "<a i=0>Silver</a> <a i=1>Palace</a> - <a i=5>Trailer</a> <a i=4>chế độ</a> <a i=3>nhiều "
+             "người chơi</a> &quot; <a i=6>House</a> of <a i=8>Greed</a> &quot;",
+             {{"trailer", "xe kéo"}, {"greed", "lòng tham"}, {"house of greed", "ngôi nhà tham lam"}})
             .glosses;
     for (const auto& item : titleGloss)
         check(!item.phrase.contains("Palace - Multiplayer") &&
-                  !item.phrase.contains("Trailer \"House") && !item.usage.contains("cung điện bạc") &&
-                  !item.contextual.contains("cung điện bạc"),
+                  !item.phrase.contains("Trailer \"House") &&
+                  item.usage.contains("Silver") == (item.phrase == "Silver Palace") &&
+                  !item.contextual.contains("- "),
               "title boundaries prevent a complete headline in a compact gloss");
     const auto trailer = titleGloss[5], greed = titleGloss.last();
     check(trailer.phrase == "Multiplayer Mode Trailer" &&
-              trailer.contextual.compare("đoạn giới thiệu", Qt::CaseInsensitive) == 0 &&
+              trailer.usage == "Trailer chế độ nhiều người chơi" &&
               trailer.phrase.mid(trailer.focus, trailer.length) == "Trailer" &&
               trailer.original == "xe kéo" && greed.phrase == "House of Greed" &&
               greed.phrase.mid(greed.focus, greed.length) == "Greed" &&
-              greed.sentence.contains("cung điện bạc"),
+              greed.sentence.contains("Silver Palace"),
           "separate title senses; preserve full detail");
     auto quoted = phrases(line("Archive Interview Trailer “Map of Stars”"));
     check(quoted.last().text == "Map of Stars" && quoted[2].text == "Archive Interview Trailer",
           "opening quote starts a new phrase");
     auto shortName = phrases(line("Reader’s choice of books"));
     check(shortName.last().text.contains("choice of books"), "internal possessive is not a boundary");
-    auto poisoned = interpret(line("They saw the blue room."), "Họ đã thấy căn phòng màu xanh.",
-                              {{"room", "phòng"}, {"the blue room", "Họ đã thấy căn phòng màu xanh."}});
-    check(!poisoned.glosses.last().usage.contains("Họ đã thấy") &&
-              !poisoned.glosses.last().contextual.contains("Họ đã thấy"),
-          "reject a sentence returned as a phrase");
     auto complex = line("The international medical research laboratory safety committee met.");
     auto chunks = phrases(complex);
     check(chunks[4].text == "The international medical research laboratory safety committee",
@@ -457,11 +480,6 @@ int main(int argc, char** argv) {
     for (bool expanded : {false, true})
         check(Card::render(Style{}, sameWord, expanded) != Card::render(Style{}, earlier, expanded),
               "underline distinguishes two occurrences of the same word");
-    auto merged = Translation::parse(
-        test, QJsonArray{
-                  QJsonArray{QJsonArray{"Tôi có niềm tin vào sự phán xét của bạn.\n", test.text + "\n"},
-                             QJsonArray{"có\nđức tin\n", "have\nfaith\n"}}});
-    check(merged.glosses.at(2).original == "đức tin", "recover standalone words in merged segments");
     auto ink = [](const QImage& image, QColor color) {
         QRect pixels;
         for (int y = 0; y < image.height(); ++y)
@@ -470,10 +488,12 @@ int main(int argc, char** argv) {
                     pixels |= QRect(x, y, 1, 1);
         return pixels;
     };
+    auto threeRows = g;
+    threeRows.usage.clear();
     for (double scale : {0.75, 1.0, 1.5, 2.0}) {
         Style style;
         style.scale = scale;
-        auto img = Card::render(style, g, false, {}, 1.25);
+        auto img = Card::render(style, threeRows, false, {}, 1.25);
         auto primary = ink(img, style.accent);
         auto phrase = ink(img, style.muted);
         auto base = ink(img.copy(0, 0, img.width(), phrase.top() - qRound(style.size * scale * .55)),

@@ -36,65 +36,82 @@ Definition definition(const QJsonArray& a) {
     d.alternatives = other.join(", ");
     return d;
 }
+QNetworkRequest query(const QString& method, const QList<QPair<QString, QString>>& options) {
+    QUrl url("https://translate.googleapis.com/translate_a/" + method);
+    QUrlQuery args("client=gtx&sl=en&tl=vi");
+    for (const auto& [name, value] : options)
+        args.addQueryItem(name, value);
+    url.setQuery(args);
+    QNetworkRequest req(url);
+    req.setTransferTimeout(4500);
+    req.setRawHeader("User-Agent", "Glim/0.1");
+    return req;
+}
 } // namespace
 Translation::Translation() {
     taggerReady();
     dictionaryReady();
 }
-void Translation::request(QString text, bool dictionary, Reply done) {
+void Translation::rest(int asked) {
+    constexpr int first = 2000, longest = 60000;
+    resting.setRemainingTime(
+        std::clamp(std::max(asked, first << std::min(failures++, 5)), first, longest));
+}
+void Translation::receive(QNetworkReply* reply, Reply done) {
     ++requests;
-    QUrl url("https://translate.googleapis.com/translate_a/single");
-    QUrlQuery args("client=gtx&sl=en&tl=vi&hl=en&dt=t");
-    if (dictionary)
-        for (auto field : {"bd", "md", "rm"})
-            args.addQueryItem("dt", field);
-    args.addQueryItem("q", QString::fromLatin1(QUrl::toPercentEncoding(text)));
-    url.setQuery(args);
-    QNetworkRequest req(url);
-    req.setTransferTimeout(4500);
-    req.setRawHeader("User-Agent", "Glim/0.1");
-    auto reply = http.get(req);
-    QObject::connect(reply, &QNetworkReply::finished, reply, [reply, done] {
-        auto payload = reply->error() == QNetworkReply::NoError
-                           ? QJsonDocument::fromJson(reply->readAll()).array()
-                           : QJsonArray{};
+    QObject::connect(reply, &QNetworkReply::finished, reply, [this, reply, done] {
+        QJsonArray payload;
+        if (reply->error() == QNetworkReply::NoError)
+            payload = QJsonDocument::fromJson(reply->readAll()).array();
+        if (payload.isEmpty())
+            rest(reply->rawHeader("Retry-After").toInt() * 1000);
+        else
+            failures = 0;
         reply->deleteLater();
         done(payload);
     });
 }
-static Page decode(const Block& b, const Terminology& plan, const QJsonArray& payload,
-                   const QStringList& keys, QHash<QString, QString>& bases) {
-    QString full;
-    bool body = true;
-    for (auto part : item(payload, 0).toArray()) {
-        auto line = part.toArray();
-        auto src = item(line, 1).toString();
-        auto vi = item(line, 0).toString();
-        // A response segment can span the boundary between dialogue and lookup terms.
-        auto sourceLines = src.split('\n');
-        auto translations = vi.split('\n');
-        if (body) {
-            full += translations.takeFirst();
-            sourceLines.removeFirst();
-            body = sourceLines.empty() && translations.empty();
-        }
-        if (sourceLines.size() != translations.size())
-            continue;
-        for (int i = 0; i < sourceLines.size(); ++i) {
-            auto key = clean(sourceLines[i]).toCaseFolded().replace(QChar(0x2019), '\'');
-            const auto value = clean(translations[i]);
-            if (keys.contains(key) && !value.isEmpty())
-                bases.insert(key, value);
-        }
-    }
-    if (full.trimmed().isEmpty() || (body && !keys.isEmpty()))
-        return {};
-    return plan.resolve(b, clean(full), bases);
+void Translation::request(const QStringList& texts, Reply done) {
+    QByteArray body;
+    for (const auto& text : texts)
+        body += (body.isEmpty() ? "q=" : "&q=") + QUrl::toPercentEncoding(text);
+    auto req = query("t", {{"format", "html"}});
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+    receive(http.post(req, body), std::move(done));
 }
-Page Translation::parse(const Block& b, const QJsonArray& payload) {
+void Translation::lookUp(const QString& word, Reply done) {
+    receive(http.get(query("single", {{"hl", "en"},
+                                      {"dt", "t"},
+                                      {"dt", "bd"},
+                                      {"dt", "md"},
+                                      {"dt", "rm"},
+                                      {"q", QString::fromLatin1(QUrl::toPercentEncoding(word))}})),
+            std::move(done));
+}
+static Page decode(const Block& b, const Terminology& plan, const QJsonArray& answers,
+                   const QStringList& keys, QHash<QString, QString>& bases) {
+    if (answers.size() != keys.size() + 1)
+        return {};
+    auto text = [&](int i) {
+        const auto answer = answers[i];
+        return Rendering::read(answer.isArray() ? answer[0].toString() : answer.toString());
+    };
+    const auto body = text(0);
+    if (body.words.isEmpty())
+        return {};
+    for (int i = 0; i < keys.size(); ++i)
+        if (auto meaning = text(i + 1).text; !meaning.isEmpty()) {
+            // Some short words come back in capitals.
+            if (meaning.size() > 1 && meaning == meaning.toUpper())
+                meaning = meaning.toLower();
+            bases.insert(keys[i], meaning);
+        }
+    return plan.resolve(b, body, bases);
+}
+Page Translation::parse(const Block& b, const QJsonArray& answers) {
     QHash<QString, QString> empty;
     Terminology plan(b);
-    return decode(b, plan, payload, plan.keys, empty);
+    return decode(b, plan, answers, plan.keys, empty);
 }
 void Translation::translate(const Block& b, std::function<void(const Page&)> done, Page* preview) {
     const auto cacheKey = QString::number(revision) + Terminology::cacheKey(b);
@@ -122,37 +139,46 @@ void Translation::translate(const Block& b, std::function<void(const Page&)> don
             g.provisional = g.expansion.isEmpty();
         }
     }
+    if (!resting.hasExpired()) {
+        done({});
+        return;
+    }
     auto& queue = waiting[cacheKey];
     queue.append(done);
     if (queue.size() > 1)
         return;
-    QString input = plan.body;
-    if (!missing.isEmpty())
-        input += "\n" + missing.join('\n');
-    request(input, false,
-            [this, b, missing, bases, plan, cacheKey,
-             version = revision](const QJsonArray& result) mutable {
-                auto page = decode(b, plan, result, missing, bases);
-                if (version == revision && !page.translated.isEmpty()) {
-                    pages.insert(cacheKey, new Page(page));
-                    for (const auto& key : missing)
-                        if (bases.contains(key))
-                            hints.insert(key, new QString(bases.value(key)));
-                }
-                for (auto& notify : waiting.take(cacheKey))
-                    notify(page);
-            });
+    QStringList texts{plan.body};
+    for (const auto& key : missing)
+        texts << key.toHtmlEscaped();
+    request(texts, [this, b, missing, bases, plan, cacheKey,
+                    version = revision](const QJsonArray& result) mutable {
+        auto page = decode(b, plan, result, missing, bases);
+        if (!result.isEmpty() && page.glosses.isEmpty())
+            rest();
+        if (version == revision && !page.translated.isEmpty()) {
+            pages.insert(cacheKey, new Page(page));
+            for (const auto& key : missing)
+                if (bases.contains(key))
+                    hints.insert(key, new QString(bases.value(key)));
+        }
+        for (auto& notify : waiting.take(cacheKey))
+            notify(page);
+    });
 }
 void Translation::define(const QString& key, std::function<void(const Definition&)> done) {
     if (auto found = entries.object(key)) {
         done(*found);
         return;
     }
+    if (!resting.hasExpired()) {
+        done(localEntry(key));
+        return;
+    }
     auto& queue = details[key];
     queue.append(done);
     if (queue.size() > 1)
         return;
-    request(key, true, [this, key](const QJsonArray& result) {
+    lookUp(key, [this, key](const QJsonArray& result) {
         auto entry = definition(result);
         const auto local = localEntry(key);
         if (entry.original.isEmpty())

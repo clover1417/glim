@@ -3,13 +3,13 @@
 #include <QStringList>
 #include <QVector>
 namespace glim {
+QString wordKey(QString text);
 struct Token {
     QString text;
     QRect box;
     int start = 0, end = 0;
     QRect continuation;
     int confidence = 100;
-    int obscured = -1;
     QString key() const;
 };
 struct Block {
@@ -19,6 +19,7 @@ struct Block {
     bool game = false;
     int quality = 100;
     bool partial = false;
+    bool exact = false; // Text from the application itself.
     bool isWeakReadOf(const Block& previous) const;
     void append(const Token& token);
     int indexAt(QPoint pos) const;
@@ -39,6 +40,4 @@ struct Page {
     QVector<Gloss> glosses;
     QString translated;
 };
-QStringList terms(const Block& block);
-Page interpret(const Block& source, const QString& translated, const QHash<QString, QString>& bases);
 } // namespace glim

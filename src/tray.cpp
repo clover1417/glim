@@ -2,9 +2,7 @@
 #include "engine.h"
 #include <QApplication>
 #include <QMenu>
-#include <QPalette>
 #include <QProcess>
-#include <QStyleHints>
 namespace glim {
 Tray::Tray(Engine& engine) : reader(engine) {
     item.setTitle("Glim");
@@ -25,27 +23,20 @@ Tray::Tray(Engine& engine) : reader(engine) {
         reader.setEnabled(!reader.status()["enabled"].toBool());
         sync();
     };
-    menu->addAction(QIcon::fromTheme("configure"), "Glim settings", &item, open);
+    menu->addAction(QIcon::fromTheme("configure"), "Settings", &item, open);
     pause = menu->addAction("Pause lookup", &item, toggle);
     menu->addSeparator();
-    menu->addAction(QIcon::fromTheme("application-exit"), "Quit Glim", qApp, &QApplication::quit);
+    menu->addAction(QIcon::fromTheme("application-exit"), "Quit", qApp, &QApplication::quit);
     item.setContextMenu(menu);
     QObject::connect(&item, &KStatusNotifierItem::activateRequested, &item, open);
     QObject::connect(&item, &KStatusNotifierItem::secondaryActivateRequested, &item, toggle);
-    QObject::connect(
-        QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, &item, [this] { sync(); },
-        Qt::QueuedConnection);
     sync();
 }
 void Tray::sync() {
     bool on = reader.status()["enabled"].toBool();
     pause->setText(on ? "Pause lookup" : "Resume lookup");
     pause->setIcon(QIcon::fromTheme(on ? "media-playback-pause" : "media-playback-start"));
-    auto brand =
-        QIcon(QApplication::palette().window().color().lightness() < 140 ? ":/assets/glim-tray.svg"
-                                                                         : ":/assets/glim.svg");
-    auto icon = on ? brand : QIcon::fromTheme("media-playback-pause", brand);
-    item.setIconByPixmap(icon);
-    item.setToolTip(icon, "Glim", on ? "English to Vietnamese" : "Lookup paused");
+    item.setIconByName(on ? "glim-symbolic" : "media-playback-pause-symbolic");
+    item.setToolTip("glim", "Glim", on ? "Lookup is on" : "Lookup is paused");
 }
 } // namespace glim

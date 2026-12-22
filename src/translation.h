@@ -1,10 +1,11 @@
 #pragma once
 #include "dialogue.h"
 #include <QCache>
+#include <QDeadlineTimer>
 #include <QNetworkAccessManager>
+class QNetworkReply;
 #include <functional>
 namespace glim {
-using Reply = std::function<void(const QJsonArray&)>;
 class Translation {
     QNetworkAccessManager http;
     QCache<QString, Page> pages{48};
@@ -13,7 +14,13 @@ class Translation {
     QCache<QString, QString> hints{2048};
     QHash<QString, QList<std::function<void(const Page&)>>> waiting;
     QHash<QString, QList<std::function<void(const Definition&)>>> details;
-    void request(QString input, bool dictionary, Reply done);
+    int failures = 0;
+    QDeadlineTimer resting{0};
+    using Reply = std::function<void(const QJsonArray&)>;
+    void receive(QNetworkReply* reply, Reply done);
+    void rest(int asked = 0);
+    void request(const QStringList& texts, Reply done);
+    void lookUp(const QString& word, Reply done);
 
   public:
     Translation();
@@ -25,7 +32,11 @@ class Translation {
     int size() const {
         return pages.size();
     }
-    static Page parse(const Block& b, const QJsonArray& payload);
+    // Milliseconds until the service should be asked again after a failure.
+    int pause() const {
+        return int(resting.remainingTime());
+    }
+    static Page parse(const Block& b, const QJsonArray& answers);
     void translate(const Block& b, std::function<void(const Page&)> done, Page* preview = nullptr);
     void define(const QString& key, std::function<void(const Definition&)> done);
 };

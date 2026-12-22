@@ -2,6 +2,7 @@
 #include "keystate.h"
 #include <KGlobalAccel>
 #include <QDBusConnectionInterface>
+#include <QDBusPendingReply>
 #include <QDBusReply>
 #include <QDBusUnixFileDescriptor>
 #include <QDir>
@@ -27,18 +28,28 @@ QDBusMessage scriptCall(const QString& method, const QVariantList& args) {
     msg.setArguments(args);
     return QDBusConnection::sessionBus().call(msg, QDBus::Block, 500);
 }
+QString scriptPath(const QString& name) {
+    return QCoreApplication::applicationDirPath() + "/../share/glim/" + name + ".js";
+}
+bool runScript(int number) {
+    return QDBusConnection::sessionBus().send(QDBusMessage::createMethodCall(
+        compositor, "/Scripting/Script" + QString::number(number), "org.kde.kwin.Script", "run"));
+}
 struct Modifiers {
     wl_display* display = nullptr;
     wl_registry* registry = nullptr;
     org_kde_kwin_keystate* keys = nullptr;
     std::unique_ptr<QSocketNotifier> events;
     Qt::KeyboardModifiers pressed;
+    std::function<void()> notify;
     static void changed(void* data, org_kde_kwin_keystate*, uint32_t key, uint32_t state) {
         static constexpr Qt::KeyboardModifier mods[] = {Qt::AltModifier, Qt::ControlModifier,
                                                         Qt::ShiftModifier, Qt::MetaModifier};
-        if (key >= 3 && key <= 6)
-            static_cast<Modifiers*>(data)->pressed.setFlag(
-                mods[key - 3], state == ORG_KDE_KWIN_KEYSTATE_STATE_PRESSED);
+        if (key < 3 || key > 6)
+            return;
+        auto& self = *static_cast<Modifiers*>(data);
+        self.pressed.setFlag(mods[key - 3], state == ORG_KDE_KWIN_KEYSTATE_STATE_PRESSED);
+        self.notify();
     }
     static void add(void* data, wl_registry* r, uint32_t id, const char* name, uint32_t version) {
         if (strcmp(name, org_kde_kwin_keystate_interface.name) || version < 5)
@@ -85,21 +96,26 @@ void unbind(QAction& action) {
 }
 } // namespace
 struct Plasma::State {
+    std::function<void()> changed;
     Modifiers modifiers;
     QAction lookup, expand, copy, print, region;
     Shot pending = Shot::NoneRequested;
     QString owner, id, name, hold, reportChord, profileChord;
     quint32 reportTarget = 0;
     QRect rect;
+    Surface surface;
     QPoint pointer;
     QElapsedTimer positionWait, retryCopy;
     QString copyError;
+    std::shared_ptr<QString> captureError = std::make_shared<QString>();
     QSize desktop;
     quint32 serial = 0x80000000u;
     bool registered = false, active = false, tracking = false, held = false, positioned = false,
-         toggle = false;
+         toggle = false, following = false, switching = false;
 };
-Plasma::Plasma() : d(std::make_unique<State>()) {
+Plasma::Plasma(std::function<void()> changed) : d(std::make_unique<State>()) {
+    d->changed = std::move(changed);
+    d->modifiers.notify = d->changed;
     auto bus = QDBusConnection::sessionBus();
     if (!bus.isConnected() || qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY"))
         return;
@@ -132,6 +148,7 @@ Plasma::Plasma() : d(std::make_unique<State>()) {
                 }
                 if (action == &d->expand && on)
                     d->toggle = true;
+                d->changed();
             });
     script("pointer", false);
     script("focus", false);
@@ -144,6 +161,8 @@ Plasma::~Plasma() {
     reports(nullptr);
     suspend();
     if (d->registered) {
+        if (d->following || d->switching)
+            script("pointer", false);
         if (d->active)
             script("focus", false);
         auto bus = QDBusConnection::sessionBus();
@@ -161,15 +180,8 @@ bool Plasma::script(QString name, bool start) {
     const auto id = "glim-" + name;
     if (!start)
         return QDBusReply<bool>(scriptCall("unloadScript", {id})).value();
-    auto file = QCoreApplication::applicationDirPath() + "/../share/glim/" + name + ".js";
-    if (!QFile::exists(file))
-        return false;
-    QDBusReply<int> rc = scriptCall("loadScript", {file, id});
-    if (!rc.isValid() || rc.value() < 0)
-        return false;
-    auto cmd = QDBusMessage::createMethodCall(
-        compositor, "/Scripting/Script" + QString::number(rc.value()), "org.kde.kwin.Script", "run");
-    return QDBusConnection::sessionBus().send(cmd);
+    QDBusReply<int> rc = scriptCall("loadScript", {scriptPath(name), id});
+    return rc.isValid() && rc.value() >= 0 && runScript(rc.value());
 }
 void Plasma::Focus(const QString& payload) {
     if (!trusted())
@@ -182,9 +194,13 @@ void Plasma::Focus(const QString& payload) {
             apps << item.toString();
     const auto id = obj["id"].toString();
     const auto name = obj["app"].toString();
-    auto values = obj["rect"].toArray();
-    QRect rect(qRound(values.at(0).toDouble()), qRound(values.at(1).toDouble()),
-               qRound(values.at(2).toDouble()), qRound(values.at(3).toDouble()));
+    auto area = [&](const char* key) {
+        const auto values = obj[QLatin1String(key)].toArray();
+        return QRect(qRound(values.at(0).toDouble()), qRound(values.at(1).toDouble()),
+                     qRound(values.at(2).toDouble()), qRound(values.at(3).toDouble()));
+    };
+    const auto rect = area("rect");
+    d->surface = {obj["pid"].toInt(), rect, area("client"), area("buffer"), obj["scale"].toDouble(1)};
     if (id != d->id || name != d->name || rect != d->rect) {
         d->id = id;
         d->name = name;
@@ -194,12 +210,14 @@ void Plasma::Focus(const QString& payload) {
         d->positioned = false;
         track(false);
     }
+    d->changed();
 }
 void Plasma::Position(const QString& id, const QString& x, const QString& y) {
     if (!trusted() || !d->tracking || id != d->id)
         return;
     d->pointer = {x.toInt(), y.toInt()};
     d->positioned = true;
+    d->changed();
 }
 bool Plasma::bind(QAction& action, const QString& shortcut, bool optional) {
     if (action.data().toString() == shortcut)
@@ -239,12 +257,36 @@ void Plasma::track(bool active) {
         return;
     d->positioned = false;
     d->tracking = active;
-    if (active)
+    if (active) {
         d->positionWait.start();
-    if (!script("pointer", active) && active)
-        issue = "Could not read the KWin pointer";
-    if (!active)
+        d->captureError->clear();
+    } else
         details(nullptr);
+    syncPointer();
+}
+// Loads or removes the pointer script without waiting for KWin. A change of mind
+// while a request is on its way is handled when the reply arrives.
+void Plasma::syncPointer() {
+    if (d->switching || d->following == d->tracking)
+        return;
+    const bool start = d->tracking;
+    const QString id = "glim-pointer";
+    auto msg = QDBusMessage::createMethodCall(compositor, "/Scripting", scripting,
+                                              start ? "loadScript" : "unloadScript");
+    msg.setArguments(start ? QVariantList{scriptPath("pointer"), id} : QVariantList{id});
+    d->switching = true;
+    auto* reply = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 2000), this);
+    connect(reply, &QDBusPendingCallWatcher::finished, this, [this, start, reply] {
+        reply->deleteLater();
+        d->switching = false;
+        const QDBusPendingReply<int> loaded = *reply;
+        if (start && (loaded.isError() || loaded.value() < 0 || !runScript(loaded.value()))) {
+            issue = "Could not read the KWin pointer";
+            return;
+        }
+        d->following = start;
+        syncPointer();
+    });
 }
 void Plasma::suspend() {
     track(false);
@@ -254,7 +296,7 @@ void Plasma::suspend() {
     d->hold.clear();
 }
 Target Plasma::target(const Config& cfg) {
-    auto profile = cfg.apps.value(d->name, cfg.standard);
+    auto profile = cfg.profile(d->name);
     if (!d->active || !cfg.native || d->id.isEmpty() || !validName(d->name) || d->rect.isEmpty() ||
         !profile.enabled || d->name.compare("glim", Qt::CaseInsensitive) == 0) {
         suspend();
@@ -271,7 +313,7 @@ Target Plasma::target(const Config& cfg) {
     }
     const bool game =
         profile.mode == "game" || (profile.mode == "auto" && d->name.startsWith("steam_app_"));
-    return {d->serial, d->name, false, d->rect.size(), profile, true, game};
+    return {d->serial, d->name, false, d->rect.size(), profile, true, game, d->surface};
 }
 bool Plasma::modifiersDown(const QString& hold) const {
     if (!d->modifiers.keys || !d->modifiers.pressed)
@@ -307,7 +349,8 @@ Pointer Plasma::pollNative(const Target& t) {
     auto shot = ready || !held ? takeShot() : Shot::NoneRequested;
     if (!held && !d->reportChord.isEmpty())
         reports(nullptr);
-    return {pos, held && ready, std::exchange(d->toggle, false), absolute, shot};
+    return {pos,      held && ready, std::exchange(d->toggle, false),
+            absolute, shot,          held && !d->positioned};
 }
 void Plasma::details(const Target* app) {
     if (!app) {
@@ -418,10 +461,23 @@ QImage capturePixels(QRect region, QString& issue) {
     return whole ? copy : copy.scaled(region.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 }
 } // namespace
-QImage Plasma::capture(QRect region) {
-    if (!d->tracking || !d->positioned || region.isEmpty())
-        return {};
-    return capturePixels(region.translated(d->rect.topLeft()), issue);
+Camera Plasma::camera() const {
+    return [origin = d->rect.topLeft(), error = d->captureError](QRect region) -> QImage {
+        if (region.isEmpty())
+            return {};
+        QString problem;
+        auto image = capturePixels(region.translated(origin), problem);
+        if (!problem.isEmpty())
+            QMetaObject::invokeMethod(
+                qApp, [error, problem] { *error = problem; }, Qt::QueuedConnection);
+        return image;
+    };
+}
+bool Plasma::reportsKeys() const {
+    return d->modifiers.keys;
+}
+QString Plasma::trouble() const {
+    return issue.isEmpty() ? *d->captureError : issue;
 }
 QImage Plasma::screenshot(QString& error) {
     return capturePixels({}, error);

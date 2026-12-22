@@ -1,14 +1,20 @@
 #include "lexicon.h"
+#include "phrases.h"
 #include <QCache>
 #include <QCoreApplication>
 #include <QFile>
+#include <QRegularExpression>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QThread>
 #include <algorithm>
 namespace glim {
 namespace {
 QSqlDatabase lexicon() {
-    const auto name = QStringLiteral("glim-dictionary");
+    // A connection belongs to the thread that opened it, and the reader runs on its own.
+    const auto name =
+        QStringLiteral("glim-dictionary-%1").arg(quintptr(QThread::currentThreadId()), 0, 16);
     if (QSqlDatabase::contains(name))
         return QSqlDatabase::database(name, false);
     auto db = QSqlDatabase::addDatabase("QSQLITE", name);
@@ -24,14 +30,38 @@ QSqlDatabase lexicon() {
 bool dictionaryReady() {
     return lexicon().isOpen();
 }
+bool knownWord(const QString& key) {
+    // The dictionary has no function words. The tagger lists the frequent ones with a
+    // single role, and these are the others. English does not gain new ones.
+    static const QSet<QString> function{
+        "that",    "what",     "her",       "hers",    "theirs", "yours", "myself",
+        "herself", "yourself", "ourselves", "ought",   "beside", "onto",  "towards",
+        "unto",    "upon",     "because",   "whereas", "can't",  "won't", "shan't"};
+    static const QRegularExpression contraction("(n't|'(s|re|ve|ll|d|m))$");
+    if (commonWord(key) || function.contains(key) || !dictionaryReady())
+        return true;
+    if (const auto ending = contraction.match(key); ending.hasMatch())
+        return knownWord(key.left(ending.capturedStart()));
+    QSqlQuery row(lexicon());
+    row.prepare("SELECT 1 FROM forms WHERE word = ? LIMIT 1");
+    row.addBindValue(key);
+    return row.exec() && row.next();
+}
+bool knownCompound(const QString& vietnamese) {
+    if (!dictionaryReady())
+        return false;
+    QSqlQuery row(lexicon());
+    row.prepare("SELECT 1 FROM compounds WHERE vi = ?");
+    row.addBindValue(vietnamese);
+    return row.exec() && row.next();
+}
 ReadRisk readRisk(const Block& block, int index) {
-    if (index < 0 || index >= block.words.size())
+    if (block.exact || index < 0 || index >= block.words.size())
         return ReadRisk::Normal;
     const auto& token = block.words[index];
     const auto key = token.key();
     if (key.size() < 3 || token.text != key || !token.continuation.isEmpty() ||
-        !std::all_of(key.cbegin(), key.cend(), [](QChar c) { return c.isLower(); }) ||
-        !dictionaryReady())
+        !std::all_of(key.cbegin(), key.cend(), [](QChar c) { return c.isLower(); }) || knownWord(key))
         return ReadRisk::Normal;
     // Tesseract's dictionary accepts some incomplete prefixes as words.
     // A single indexed seek distinguishes an exact form from a longer word.
@@ -53,45 +83,6 @@ ReadRisk readRisk(const Block& block, int index) {
             return ReadRisk::Clipped;
     }
     return ReadRisk::Uncertain;
-}
-bool repairObstruction(Block& current, const Block& previous, QPoint point) {
-    const int i = current.indexAt(point), j = previous.indexAt(point);
-    if (i < 0 || j < 0 || readRisk(current, i) == ReadRisk::Normal)
-        return false;
-    auto& token = current.words[i];
-    const auto& prior = previous.words[j];
-    if (token.obscured < 0 || prior.obscured < 0 || token.obscured >= token.text.size() ||
-        prior.obscured >= prior.text.size() || !token.box.intersects(prior.box) ||
-        token.text.size() != prior.text.size() || std::abs(token.obscured - prior.obscured) > 1)
-        return false;
-    int at = token.obscured;
-    if (at != prior.obscured) {
-        // The I-beam can fall on opposite sides of a glyph boundary at
-        // different scales. Require the disputed letter to locate it.
-        if (token.text == prior.text)
-            return false;
-        if (token.text[at] == prior.text[at])
-            at = prior.obscured;
-    }
-    if (at < 2 || at + 3 > token.text.size())
-        return false;
-    // Two independent scales must agree on every visible letter. Never
-    // complete a bare prefix or choose among competing dictionary matches.
-    auto pattern = token.text;
-    pattern[at] = '?';
-    if (QString(prior.text).replace(at, 1, "?") != pattern)
-        return false;
-    QSqlQuery query(lexicon());
-    query.prepare("SELECT DISTINCT word FROM forms WHERE word GLOB ? LIMIT 2");
-    query.addBindValue(pattern);
-    if (!query.exec() || !query.next())
-        return false;
-    const auto match = query.value(0).toString();
-    if (query.next() || match.size() != pattern.size() || !match[at].isLower())
-        return false;
-    token.text = match;
-    current.text.replace(token.start, match.size(), match);
-    return true;
 }
 Definition localEntry(const QString& key, const QString& part) {
     static QCache<QString, Definition> entries(2048);

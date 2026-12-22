@@ -1,5 +1,5 @@
 #pragma once
-#include "dialogue.h"
+#include "meaning.h"
 #include <QHash>
 
 namespace glim {
@@ -12,7 +12,6 @@ struct Term {
 class Terminology {
     QHash<int, Term> matches;
     QHash<QString, QString> aliases;
-    QString expanded(const Block& b, int first, int last) const;
 
   public:
     QString body;
@@ -21,6 +20,6 @@ class Terminology {
     }
     QStringList keys;
     explicit Terminology(const Block& source);
-    Page resolve(const Block& source, QString translated, const QHash<QString, QString>& raw) const;
+    Page resolve(const Block& source, Rendering translated, QHash<QString, QString> bases) const;
 };
 } // namespace glim

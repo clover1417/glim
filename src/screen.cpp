@@ -121,8 +121,8 @@ Target Screen::active(const Config& cfg) {
     auto app = resolve(cfg);
     if (plasma) {
         x->native->reportProfile(app);
-        if (!x->native->issue.isEmpty())
-            warning = x->native->issue;
+        if (const auto trouble = x->native->trouble(); !trouble.isEmpty())
+            warning = trouble;
     }
     return app;
 }
@@ -130,7 +130,10 @@ Target Screen::resolve(const Config& cfg) {
     if (!cfg.native && x->native)
         suspend();
     if (cfg.native && !x->native && !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY"))
-        x->native = std::make_unique<Plasma>();
+        x->native = std::make_unique<Plasma>([this] {
+            if (changed)
+                changed();
+        });
     plasma = x->native && x->native->available();
     if (x->native)
         nativeApps = x->native->apps;
@@ -145,7 +148,7 @@ Target Screen::resolve(const Config& cfg) {
         if (!x->native)
             return {};
         auto native = x->native->target(cfg);
-        warning = x->native->issue;
+        warning = x->native->trouble();
         return native;
     }
     if (x->native)
@@ -173,25 +176,39 @@ Target Screen::resolve(const Config& cfg) {
         x->cached = t;
         x->refreshed.start();
     }
-    t.keys = cfg.apps.value(t.name, t.silver ? cfg.silver : cfg.standard);
+    t.keys = cfg.profile(t.name, t.silver);
     if (!t.keys.enabled)
         return {};
     if (t.keys.mode != "auto")
         t.game = t.keys.mode == "game";
     return t;
 }
-QImage Screen::capture(quint32 id, QRect r) {
-    if (!id || r.isEmpty())
-        return {};
-    if (id & 0x80000000u)
-        return x->native ? x->native->capture(r) : QImage{};
-    auto raw = take(xcb_get_image_reply(
-        x->c,
-        xcb_get_image(x->c, XCB_IMAGE_FORMAT_Z_PIXMAP, id, r.x(), r.y(), r.width(), r.height(), ~0u),
-        nullptr));
-    if (!raw || xcb_get_image_data_length(raw.get()) != r.width() * r.height() * 4)
-        return {};
-    return QImage(xcb_get_image_data(raw.get()), r.width(), r.height(), QImage::Format_RGB32).copy();
+Camera Screen::camera(const Target& t) const {
+    if (!t.id)
+        return [](QRect) { return QImage{}; };
+    if (t.wayland)
+        return x->native ? x->native->camera() : [](QRect) { return QImage{}; };
+    return [c = x->c, id = t.id](QRect r) -> QImage {
+        if (r.isEmpty())
+            return {};
+        auto raw = take(xcb_get_image_reply(
+            c,
+            xcb_get_image(c, XCB_IMAGE_FORMAT_Z_PIXMAP, id, r.x(), r.y(), r.width(), r.height(), ~0u),
+            nullptr));
+        if (!raw || xcb_get_image_data_length(raw.get()) != r.width() * r.height() * 4)
+            return {};
+        return QImage(xcb_get_image_data(raw.get()), r.width(), r.height(), QImage::Format_RGB32)
+            .copy();
+    };
+}
+bool Screen::eventful() const {
+    return plasma && x->native->reportsKeys();
+}
+void Screen::rebind() {
+    if (x->native) {
+        x->native->reportProfile({});
+        x->native->suspend();
+    }
 }
 QImage Screen::screenshot(QPoint anchor, QString& error) {
     if (!qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY"))
