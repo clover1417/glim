@@ -1,5 +1,6 @@
 #pragma once
 #include "config.h"
+#include "surface.h"
 #include <QImage>
 #include <memory>
 namespace glim {
@@ -11,6 +12,7 @@ struct Target {
     Profile keys;
     bool wayland = false;
     bool game = false;
+    Surface surface{};
 };
 enum class Shot { NoneRequested, Screen, Region };
 struct Pointer {

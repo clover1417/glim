@@ -1,9 +1,12 @@
-// Only window IDs, application names and logical geometry leave KWin.
+// Only window and process IDs, application names and logical geometry leave KWin.
 const sync = new QTimer();
 sync.singleShot = true;
 sync.interval = 20;
 function appId(w) {
     return String(w.resourceClass || w.desktopFileName || w.resourceName || "");
+}
+function area(r) {
+    return [r.x, r.y, r.width, r.height];
 }
 function publish() {
     const w = workspace.activeWindow;
@@ -18,7 +21,11 @@ function publish() {
     if (rect) {
         state.app = appId(w);
         state.id = String(w.internalId);
-        state.rect = [rect.x, rect.y, rect.width, rect.height];
+        state.pid = w.pid;
+        state.scale = w.output ? w.output.devicePixelRatio : 1;
+        state.rect = area(rect);
+        state.client = area(w.clientGeometry);
+        state.buffer = area(w.bufferGeometry);
     }
     callDBus("org.glim.Reader","/Glim","org.glim.Reader","Focus",JSON.stringify(state));
 }

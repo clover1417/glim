@@ -57,6 +57,8 @@ Engine::Engine(Config cfg) : config(std::move(cfg)) {
         selection.reset();
     });
     pool.setMaxThreadCount(1);
+    // The reader keeps connections that belong to its thread.
+    pool.setExpiryTimeout(-1);
     pool.setThreadPriority(QThread::LowPriority);
     tick.setTimerType(Qt::PreciseTimer);
     connect(&tick, &QTimer::timeout, this, &Engine::step);
@@ -599,6 +601,8 @@ void Engine::prepare(bool band, bool automatic) {
     Frame frame{image, area.topLeft(), pt, band, !target.game, !band && target.keys.mode == "auto"};
     if (!automatic && !band && review.attempt < 3)
         frame.review = review.attempt;
+    if (!target.game)
+        frame.surface = target.surface;
     task.setFuture(QtConcurrent::run(&pool, [this, frame] { return reader.read(frame); }));
 }
 void Engine::report(Shot type) {

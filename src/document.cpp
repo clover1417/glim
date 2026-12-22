@@ -3,6 +3,7 @@
 #include <QRegularExpression>
 #include <algorithm>
 #include <climits>
+#include <numeric>
 #include <tesseract/baseapi.h>
 #include <tesseract/resultiterator.h>
 
@@ -167,6 +168,33 @@ QVector<Token> run(const QVector<Token>& words, int x) {
     return best;
 }
 } // namespace
+
+bool shows(tesseract::TessBaseAPI& api, const Frame& f, const Token& word) {
+    const auto wanted = word.key();
+    if (wanted.size() < 3)
+        return true;
+    const auto gray = normalized(f);
+    api.SetPageSegMode(tesseract::PSM_SINGLE_LINE);
+    const auto area = word.box.translated(-f.origin).adjusted(-3, -2, 3, 2).intersected(gray.rect());
+    if (area.isEmpty())
+        return false;
+    QString seen;
+    for (const auto& part : recognize(api, gray, area, scale).words)
+        seen += part.key();
+    api.Clear();
+    // Edit distance over the longer word. Half of the letters must agree.
+    QVector<int> row(seen.size() + 1);
+    std::iota(row.begin(), row.end(), 0);
+    for (int i = 1; i <= wanted.size(); ++i) {
+        int diagonal = std::exchange(row[0], i);
+        for (int j = 1; j <= seen.size(); ++j) {
+            const int replace = diagonal + (wanted[i - 1] != seen[j - 1]);
+            diagonal = row[j];
+            row[j] = std::min({replace, row[j] + 1, row[j - 1] + 1});
+        }
+    }
+    return row.last() * 2 <= std::max(wanted.size(), seen.size());
+}
 
 Block readDocument(tesseract::TessBaseAPI& api, const Frame& f) {
     const auto gray = normalized(f);

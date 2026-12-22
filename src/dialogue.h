@@ -18,6 +18,7 @@ struct Block {
     bool game = false;
     int quality = 100;
     bool partial = false;
+    bool exact = false; // Text from the application itself.
     bool isWeakReadOf(const Block& previous) const;
     void append(const Token& token);
     int indexAt(QPoint pos) const;
