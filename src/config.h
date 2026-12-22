@@ -9,6 +9,7 @@ struct Style {
     double scale = 1;
     QColor background{"#17212A"}, foreground{"#F5F3EE"}, accent{"#96E4C6"}, muted{"#B7C4CC"};
     QString position = "auto";
+    bool operator==(const Style&) const = default;
 };
 struct Profile {
     QString hold = "Alt";
@@ -31,6 +32,7 @@ struct Config {
     int interval = 320;
     // Window classes differ in case between X11 and Wayland.
     Profile profile(const QString& app, bool silver = false) const;
+    bool operator==(const Config&) const = default;
 };
 bool validName(const QString& name);
 bool validHold(const QString& text);

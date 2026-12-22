@@ -2,6 +2,7 @@
 #include "meaning.h"
 #include <QApplication>
 #include <QClipboard>
+#include <QMutex>
 #include <QPainter>
 #include <QTextStream>
 #include <QThread>
@@ -58,17 +59,35 @@ void draw(bool complete) {
 } // namespace
 // Link-time screen and translation doubles: no X server, game input, network or screenshot files.
 struct glim::Screen::Connection {};
-Screen::Screen() = default;
+Screen* screen = nullptr;
+bool announces = false;
+int polls = 0;
+// The engine captures on its own threads, so they get a copy taken between two events.
+QMutex lock;
+QImage presented;
+Screen::Screen() {
+    screen = this;
+}
 Screen::~Screen() = default;
 Target Screen::active(const Config& cfg) {
     return {1, "Replay", true, frame.size(), cfg.silver, false, true};
 }
 Pointer Screen::poll(const Target&) {
+    ++polls;
+    QMutexLocker guard(&lock);
+    presented = frame;
     return std::exchange(pointer, {pointer.pos, pointer.held, false});
 }
-QImage Screen::capture(quint32, QRect area) {
-    return frame.copy(area);
+Camera Screen::camera(const Target&) const {
+    return [](QRect area) {
+        QMutexLocker guard(&lock);
+        return presented.copy(area);
+    };
 }
+bool Screen::eventful() const {
+    return announces;
+}
+void Screen::rebind() {}
 QImage Screen::screenshot(QPoint, QString& error) {
     if (std::exchange(transientFailure, false)) {
         error = "Temporary capture failure";
@@ -241,6 +260,19 @@ int main(int argc, char** argv) {
     pointer.shot = Shot::Screen;
     check(until([&] { return patient.status()["screenshots"].toInt() == 1; }, 1500) && capturedCard(),
           "F8 does not wait for the delay");
+    pointer.held = false;
+    check(until([&] { return !patient.status()["visible"].toBool(); }, 500),
+          "release after the report");
+    announces = true;
+    until([] { return false; }, 450);
+    polls = 0;
+    until([] { return false; }, 700);
+    check(polls <= 1, "nothing is polled while the desktop announces changes");
+    hold.restart();
+    pointer = {word, true};
+    screen->changed();
+    check(until([&] { return patient.status()["visible"].toBool(); }, 700),
+          "a key press wakes the reader at once");
     pointer.held = false;
     QTextStream(stdout) << "PASS: " << speed << " ms from input sample to Qt" << Qt::endl;
 }

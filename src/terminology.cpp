@@ -35,7 +35,8 @@ void load(Dictionary& entries, const QString& path, QString domain) {
             entries.insert(key, {key, parts[0].trimmed(), parts[1].trimmed()});
     }
 }
-const Dictionary& dictionary(const QString& domain) {
+const Dictionary& dictionary(bool game) {
+    const QString domain = game ? "game" : "document";
     struct Cached {
         QDateTime shipped, custom;
         Dictionary terms;
@@ -60,7 +61,7 @@ QString spelling(QString s) {
 }
 } // namespace
 Terminology::Terminology(const Block& b) {
-    const auto& lexicon = dictionary(b.game ? "game" : "document");
+    const auto& lexicon = dictionary(b.game);
     QHash<int, QString> expanded;
     for (int i = 0; i < b.words.size(); i++) {
         auto word = b.words[i].text;
