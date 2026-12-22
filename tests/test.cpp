@@ -33,8 +33,13 @@ int main(int argc, char** argv) {
     auto source = templateText();
     check(!source.isEmpty(), "configuration resources");
     auto cfg = parseConfig(source, err);
-    check(cfg && cfg->apps.isEmpty() && cfg->silver.hold == "Alt",
-          "Silver Palace shortcut without custom exceptions");
+    check(cfg && cfg->silver.hold == "Alt" &&
+              std::none_of(cfg->apps.begin(), cfg->apps.end(), [](const auto& p) { return p.enabled; }),
+          "the shipped settings only add applications to leave them alone");
+    check(!cfg->profile("BITWARDEN").enabled && !cfg->profile("org.kde.kwalletmanager").enabled &&
+              cfg->profile("firefox").enabled && cfg->profile("firefox").delay == 150 &&
+              cfg->profile("steam_app_1", true).delay == 0,
+          "password managers are off by default and names ignore case");
     check(!parseConfig(source + "\n[app:*]\nhold = Ctrl+Alt", err), "no wildcard");
     check(!parseConfig(source + "\n[app:Demo]\nhold = Q", err), "unsupported modifier");
     check(!parseConfig("[widget]\naccent=#182029", err), "contrast");
@@ -60,7 +65,8 @@ int main(int argc, char** argv) {
               cfg->apps["firefox"].expand == "P" && !cfg->apps["Editor"].enabled,
           "independent application profiles");
     cfg = parseConfig(removeSection(custom, "app:firefox"), err);
-    check(cfg && cfg->apps.size() == 1 && cfg->apps.contains("Editor"),
+    check(cfg && !cfg->apps.contains("firefox") && cfg->apps.contains("Editor") &&
+              cfg->apps.contains("Bitwarden"),
           "remove only requested profile");
     cfg = parseConfig("[app:Editor]\nmode=game\n[default]\nhold=Alt+K\nexpand=D", err);
     check(cfg && cfg->apps["Editor"].hold == "Alt+K" && cfg->apps["Editor"].expand == "D",

@@ -239,8 +239,15 @@ std::optional<Config> parseConfig(QString text, QString& error) {
             return fail("duplicate shortcut for " + it.key());
     for (auto color : {c.style.foreground, c.style.muted, c.style.accent})
         if (contrast(color, c.style.background) < 4.5)
-            return fail("Text is too hard to read on this background. Contrast must be at least 4.5:1.");
+            return fail(
+                "Text is too hard to read on this background. Contrast must be at least 4.5:1.");
     return c;
+}
+Profile Config::profile(const QString& app, bool isSilver) const {
+    for (auto it = apps.cbegin(); it != apps.cend(); ++it)
+        if (it.key().compare(app, Qt::CaseInsensitive) == 0)
+            return it.value();
+    return isSilver ? silver : standard;
 }
 QString replaceFields(QString text, const QHash<QString, QString>& fields) {
     QString section;

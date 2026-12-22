@@ -216,6 +216,29 @@ int main(int argc, char** argv) {
     pointer.held = false;
     check(until([&] { return !engine.status()["visible"].toBool(); }, 500),
           "dismiss recovered paragraph");
-    QTextStream(stdout) << "PASS: " << engine.status()["card_ready_ms"].toDouble()
-                        << " ms from input sample to Qt" << Qt::endl;
+    const auto speed = engine.status()["card_ready_ms"].toDouble();
+    engine.setEnabled(false);
+    cfg.silver.delay = 260;
+    cfg.prefetch = false;
+    Engine patient(cfg);
+    const QPoint word(150, 714);
+    pointer = {word, true};
+    until([] { return false; }, 150);
+    pointer.held = false;
+    until([] { return false; }, 200);
+    check(patient.status()["scans"].toInt() == 0, "a quick press never reads the screen");
+    QElapsedTimer hold;
+    hold.start();
+    pointer = {word, true};
+    check(until([&] { return patient.status()["visible"].toBool(); }, 1500) && hold.elapsed() >= 260,
+          "a longer press shows the card");
+    pointer.held = false;
+    check(until([&] { return !patient.status()["visible"].toBool(); }, 500), "release after the delay");
+    hold.restart();
+    pointer = {word, true};
+    pointer.shot = Shot::Screen;
+    check(until([&] { return patient.status()["screenshots"].toInt() == 1; }, 1500) && capturedCard(),
+          "F8 does not wait for the delay");
+    pointer.held = false;
+    QTextStream(stdout) << "PASS: " << speed << " ms from input sample to Qt" << Qt::endl;
 }

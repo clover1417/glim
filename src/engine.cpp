@@ -126,6 +126,7 @@ void Engine::clear() {
     logOpen = false;
     headerStamp = 0;
     lastMove = 0;
+    pressedAt = -1;
 }
 QString Engine::reload() {
     if (!files.files().contains(configPath()) && QFileInfo::exists(configPath()))
@@ -659,18 +660,28 @@ void Engine::step() {
     }
     auto now = clock.elapsed();
     auto next = screen.poll(target);
+    const bool pressed = next.held;
+    if (!pressed)
+        pressedAt = -1;
+    else if (pressedAt < 0)
+        pressedAt = now;
+    // Alt+Tab and similar shortcuts end within the delay. F6 and F8 ask for Glim at once.
+    if (next.toggle || next.shot != Shot::NoneRequested)
+        pressedAt = std::min(pressedAt, now - target.keys.delay);
+    if (pressed && now - pressedAt < target.keys.delay)
+        next.held = false;
     // KDE delivers the complete modifier chord even if the key-state poll
     // sees both keys released. A separate trigger key still requires a hold.
     if (next.shot == Shot::Screen &&
-        (next.held || pointer.held || visible || triggerOf(target.keys.hold).isEmpty())) {
+        (pressed || pointer.held || visible || triggerOf(target.keys.hold).isEmpty())) {
         reportDue = now + (card.isVisible() ? 0 : 1200);
         retryReport = false;
     }
     const bool prepared = visible && card.isVisible() && !visible->page.glosses.empty();
-    if (reportDue >= 0 && (!next.held || now >= reportDue || (!retryReport && prepared))) {
+    if (reportDue >= 0 && (!pressed || now >= reportDue || (!retryReport && prepared))) {
         reportDue = -1;
         report(Shot::Screen);
-        if (!shotError.isEmpty() && !retryReport && next.held) {
+        if (!shotError.isEmpty() && !retryReport && pressed) {
             retryReport = true;
             reportDue = clock.elapsed() + 60;
         }

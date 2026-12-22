@@ -6,11 +6,11 @@
 namespace glim {
 namespace {
 constexpr std::array glossFields{
-    std::pair{"before", &Gloss::before},         std::pair{"word", &Gloss::word},
-    std::pair{"after", &Gloss::after},           std::pair{"contextual", &Gloss::contextual},
-    std::pair{"original", &Gloss::original},     std::pair{"sentence", &Gloss::sentence},
-    std::pair{"phrase", &Gloss::phrase},         std::pair{"usage", &Gloss::usage},
-    std::pair{"note", &Gloss::note},             std::pair{"part", &Gloss::part},
+    std::pair{"before", &Gloss::before},      std::pair{"word", &Gloss::word},
+    std::pair{"after", &Gloss::after},        std::pair{"contextual", &Gloss::contextual},
+    std::pair{"original", &Gloss::original},  std::pair{"sentence", &Gloss::sentence},
+    std::pair{"phrase", &Gloss::phrase},      std::pair{"usage", &Gloss::usage},
+    std::pair{"note", &Gloss::note},          std::pair{"part", &Gloss::part},
     std::pair{"expansion", &Gloss::expansion}};
 constexpr std::array entryFields{std::pair{"sound", &Definition::sound},
                                  std::pair{"type", &Definition::type},
