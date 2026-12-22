@@ -1,10 +1,12 @@
 """Build a read-only lemma and inflection index from the pinned dictionary data."""
 import json
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import tarfile
 import tempfile
+import unicodedata
 
 
 def entries(archive):
@@ -27,6 +29,14 @@ def entries(archive):
                 yield entry
 
 
+def compounds(senses):
+    for sense in senses:
+        for part in re.split(r"[;,.()\[\]/]", sense.casefold()):
+            words = part.split()
+            if len(words) == 2:
+                yield (unicodedata.normalize("NFC", " ".join(words)),)
+
+
 def build(source, target):
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         path = Path(tmp) / target.name
@@ -35,10 +45,12 @@ def build(source, target):
             CREATE TABLE senses (id INTEGER PRIMARY KEY, head TEXT, pos TEXT,
                                  vi TEXT, en TEXT, frequency REAL);
             CREATE TABLE forms (word TEXT, sense INTEGER, exact INTEGER);
+            CREATE TABLE compounds (vi TEXT PRIMARY KEY) WITHOUT ROWID;
         """)
         with tarfile.open(source, "r:gz") as archive, db:
             for i, e in enumerate(entries(archive)):
                 head = e["headword"].casefold()
+                db.executemany("INSERT OR IGNORE INTO compounds VALUES (?)", compounds(e["senses_vi"]))
                 forms = {head, *(s.casefold() for s in e.get("inflections", []))}
                 db.execute("INSERT INTO senses VALUES (?,?,?,?,?,?)",
                            (i, head, e["pos"], "\n".join(e["senses_vi"]),

@@ -1,4 +1,5 @@
 #include "card.h"
+#include "meaning.h"
 #include <QApplication>
 #include <QPainter>
 #include <QRegularExpression>
@@ -9,9 +10,8 @@ Gloss sample() {
     Block b;
     for (const auto& word : QStringLiteral("My conclusion should be watertight.").split(' '))
         b.append(word, {});
-    return interpret(b, "Kết luận của tôi phải chắc chắn.",
-                     {{"conclusion", "kết luận"}, {"my", "của tôi"}, {"watertight", "kín nước"}})
-        .glosses.last();
+    const auto vi = Rendering::read("<a i=1>Kết luận</a> của tôi phải <a i=4>chắc chắn</a> .");
+    return interpret(b, vi, {{"watertight", "kín nước"}}).glosses.last();
 }
 namespace {
 struct Row {

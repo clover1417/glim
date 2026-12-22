@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "meaning.h"
 
 #include "phrases.h"
 #include <QApplication>
@@ -117,7 +118,7 @@ void Translation::translate(const Block& b, std::function<void(const Page&)> don
     prepared = b.text;
     const int hit = b.indexAt(pointer.pos);
     cue = hit < 0 ? QString{} : phrases(b)[hit].text;
-    done(interpret(b, "",
+    done(interpret(b, {},
                    {{"becomes", "trở thành"}, {"reconstruct", "phục dựng"}, {"inspect", "kiểm tra"}}));
 }
 void Translation::define(const QString&, std::function<void(const Definition&)> done) {

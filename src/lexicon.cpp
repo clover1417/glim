@@ -37,6 +37,14 @@ bool knownWord(const QString& key) {
     row.addBindValue(key);
     return row.exec() && row.next();
 }
+bool knownCompound(const QString& vietnamese) {
+    if (!dictionaryReady())
+        return false;
+    QSqlQuery row(lexicon());
+    row.prepare("SELECT 1 FROM compounds WHERE vi = ?");
+    row.addBindValue(vietnamese);
+    return row.exec() && row.next();
+}
 ReadRisk readRisk(const Block& block, int index) {
     if (block.exact || index < 0 || index >= block.words.size())
         return ReadRisk::Normal;
