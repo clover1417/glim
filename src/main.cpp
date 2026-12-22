@@ -105,6 +105,7 @@ static const char help[] = R"(Glim   English to Vietnamese screen lookup
   glim set SECTION k=v    Edit default, silver, widget, general or app:ID
   glim remove ID          Remove a per-application override
   glim status [--json]    Inspect active profile, cache and timings
+  glim recent [--json]    Words looked up since the reader started
   glim apps               List active desktop application IDs
   glim allow CLASS        Create a separate application profile
   glim config             Show the configuration path
@@ -213,7 +214,7 @@ int main(int argc, char** argv) {
             return preferences();
         }
     }
-    if (!QStringList{"on", "off", "quit", "reload", "status"}.contains(verb))
+    if (!QStringList{"on", "off", "quit", "reload", "status", "recent"}.contains(verb))
         return fail("Unknown command. See glim --help");
     auto response = command(verb);
     if (response.contains("error"))
@@ -222,7 +223,12 @@ int main(int argc, char** argv) {
         out << QJsonDocument(response).toJson(QJsonDocument::Compact) << Qt::endl;
     else if (verb == "quit")
         out << "Glim closed\n";
-    else {
+    else if (verb == "recent") {
+        for (const auto& item : response["recent"].toArray()) {
+            const auto entry = item.toObject();
+            out << entry["phrase"].toString() << "   " << entry["contextual"].toString() << Qt::endl;
+        }
+    } else {
         out << "Glim  " << (response["enabled"].toBool() ? "enabled" : "inactive") << "   "
             << (response["app"].toString().isEmpty() ? "No enabled app in focus"
                                                      : response["app"].toString())
