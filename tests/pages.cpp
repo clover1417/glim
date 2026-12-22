@@ -35,10 +35,10 @@ int main(int argc, char** argv) {
     while (!file.atEnd()) {
         const auto cells = QString::fromUtf8(file.readLine()).trimmed().split('\t');
         if (cells.size() == 6)
-            words.append({cells[0],
-                          {cells[1].toDouble(), cells[2].toDouble(), cells[3].toDouble(),
-                           cells[4].toDouble()},
-                          cells[5].toInt()});
+            words.append(
+                {cells[0],
+                 {cells[1].toDouble(), cells[2].toDouble(), cells[3].toDouble(), cells[4].toDouble()},
+                 cells[5].toInt()});
     }
     // Glim receives Wayland captures in logical pixels.
     const auto image = QImage(path + ".png")
@@ -93,5 +93,6 @@ int main(int argc, char** argv) {
     out << "words " << exact << "/" << count << ", full lines " << complete << "/" << count
         << ", mixed with other elements " << mixed << ", median " << times[times.size() / 2] << " ms"
         << Qt::endl;
-    return exact * 100 >= count * 97 && complete * 100 >= count * 95 && mixed * 100 <= count * 4 ? 0 : 1;
+    return exact * 100 >= count * 97 && complete * 100 >= count * 95 && mixed * 100 <= count * 4 ? 0
+                                                                                                 : 1;
 }

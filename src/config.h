@@ -29,6 +29,8 @@ struct Config {
     QHash<QString, Profile> apps;
     bool prefetch = true;
     int interval = 320;
+    // Window classes differ in case between X11 and Wayland.
+    Profile profile(const QString& app, bool silver = false) const;
 };
 bool validName(const QString& name);
 bool validHold(const QString& text);

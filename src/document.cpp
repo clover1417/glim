@@ -87,7 +87,9 @@ QVector<QRect> paragraph(const QVector<QRect>& lines, QPoint point, int bottom) 
         }
         return -1;
     };
-    auto spacing = [&](int a, int b) { return std::abs(lines[a].center().y() - lines[b].center().y()); };
+    auto spacing = [&](int a, int b) {
+        return std::abs(lines[a].center().y() - lines[b].center().y());
+    };
     // Lines of one paragraph are evenly spaced. A heading or a new paragraph sits farther away.
     int pitch = INT_MAX;
     for (int step : {-1, 1})

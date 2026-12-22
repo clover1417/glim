@@ -83,7 +83,7 @@ class Engine : public QObject {
     void prepareGameText();
     bool logOpen = false;
     quint64 headerStamp = 0;
-    qint64 lastMove = 0;
+    qint64 lastMove = 0, pressedAt = -1;
     Slot* at(QPoint position);
     Slot& nextSlot();
     Change check(const Slot& slot);

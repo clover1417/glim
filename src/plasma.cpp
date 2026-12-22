@@ -254,7 +254,7 @@ void Plasma::suspend() {
     d->hold.clear();
 }
 Target Plasma::target(const Config& cfg) {
-    auto profile = cfg.apps.value(d->name, cfg.standard);
+    auto profile = cfg.profile(d->name);
     if (!d->active || !cfg.native || d->id.isEmpty() || !validName(d->name) || d->rect.isEmpty() ||
         !profile.enabled || d->name.compare("glim", Qt::CaseInsensitive) == 0) {
         suspend();

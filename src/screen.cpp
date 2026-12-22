@@ -173,7 +173,7 @@ Target Screen::resolve(const Config& cfg) {
         x->cached = t;
         x->refreshed.start();
     }
-    t.keys = cfg.apps.value(t.name, t.silver ? cfg.silver : cfg.standard);
+    t.keys = cfg.profile(t.name, t.silver);
     if (!t.keys.enabled)
         return {};
     if (t.keys.mode != "auto")
