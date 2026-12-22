@@ -1,4 +1,5 @@
 #include "reader.h"
+#include "accessible.h"
 #include "document.h"
 #include "textlines.h"
 #include <QCoreApplication>
@@ -10,7 +11,8 @@
 #include <tesseract/baseapi.h>
 #include <tesseract/resultiterator.h>
 namespace glim {
-Reader::Reader() : api(std::make_unique<tesseract::TessBaseAPI>()) {
+Reader::Reader()
+    : api(std::make_unique<tesseract::TessBaseAPI>()), applications(std::make_unique<Accessible>()) {
     const auto dir = QCoreApplication::applicationDirPath();
     const auto path = QFile::exists(dir + "/eng.traineddata") ? dir : dir + "/../share/glim";
     if (api->Init(QFile::encodeName(path).constData(), "eng", tesseract::OEM_LSTM_ONLY)) {
@@ -411,6 +413,12 @@ quint64 signature(const QImage& image, bool desktop) {
 Block Reader::read(const Frame& f) {
     if (!api || f.image.isNull())
         return {};
+    if (f.desktop && !f.subtitle && f.surface.pid) {
+        auto [block, secret] =
+            applications->read(f, [&](const Token& word) { return shows(*api, f, word); });
+        if (secret || !block.words.isEmpty())
+            return block;
+    }
     // A review needs a second opinion, so it goes through the pixel segmentation below.
     if (f.desktop && !f.review)
         if (auto block = readDocument(*api, f); !block.words.isEmpty())

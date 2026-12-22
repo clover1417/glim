@@ -91,6 +91,7 @@ struct Plasma::State {
     QString owner, id, name, hold, reportChord, profileChord;
     quint32 reportTarget = 0;
     QRect rect;
+    Surface surface;
     QPoint pointer;
     QElapsedTimer positionWait, retryCopy;
     QString copyError;
@@ -182,9 +183,13 @@ void Plasma::Focus(const QString& payload) {
             apps << item.toString();
     const auto id = obj["id"].toString();
     const auto name = obj["app"].toString();
-    auto values = obj["rect"].toArray();
-    QRect rect(qRound(values.at(0).toDouble()), qRound(values.at(1).toDouble()),
-               qRound(values.at(2).toDouble()), qRound(values.at(3).toDouble()));
+    auto area = [&](const char* key) {
+        const auto values = obj[QLatin1String(key)].toArray();
+        return QRect(qRound(values.at(0).toDouble()), qRound(values.at(1).toDouble()),
+                     qRound(values.at(2).toDouble()), qRound(values.at(3).toDouble()));
+    };
+    const auto rect = area("rect");
+    d->surface = {obj["pid"].toInt(), rect, area("client"), area("buffer"), obj["scale"].toDouble(1)};
     if (id != d->id || name != d->name || rect != d->rect) {
         d->id = id;
         d->name = name;
@@ -271,7 +276,7 @@ Target Plasma::target(const Config& cfg) {
     }
     const bool game =
         profile.mode == "game" || (profile.mode == "auto" && d->name.startsWith("steam_app_"));
-    return {d->serial, d->name, false, d->rect.size(), profile, true, game};
+    return {d->serial, d->name, false, d->rect.size(), profile, true, game, d->surface};
 }
 bool Plasma::modifiersDown(const QString& hold) const {
     if (!d->modifiers.keys || !d->modifiers.pressed)

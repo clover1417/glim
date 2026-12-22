@@ -38,7 +38,7 @@ bool knownWord(const QString& key) {
     return row.exec() && row.next();
 }
 ReadRisk readRisk(const Block& block, int index) {
-    if (index < 0 || index >= block.words.size())
+    if (block.exact || index < 0 || index >= block.words.size())
         return ReadRisk::Normal;
     const auto& token = block.words[index];
     const auto key = token.key();
