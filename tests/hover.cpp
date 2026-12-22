@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "meaning.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QPainter>
@@ -86,8 +87,9 @@ void Translation::translate(const Block& b, std::function<void(const Page&)> don
     ++sent;
     prepared = b.text;
     done(interpret(b,
-                   "Nó phải được xác định trên một bàn thí nghiệm thích hợp. Than ôi, phòng khám khiêm "
-                   "tốn này của tôi không được trang bị cho nhiệm vụ này.",
+                   Rendering::read("Nó phải được xác định trên một bàn thí nghiệm thích hợp. Than ôi, "
+                                   "phòng khám khiêm tốn này của tôi không được trang bị cho nhiệm vụ "
+                                   "này."),
                    {{"humble", "khiêm tốn"},
                     {"clinic", "phòng khám"},
                     {"task", "nhiệm vụ"},

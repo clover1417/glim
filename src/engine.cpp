@@ -328,7 +328,7 @@ void Engine::translate(Slot& slot) {
                 return;
             s->page = page;
             if (page.glosses.isEmpty()) {
-                s->retry = clock.elapsed() + 3000;
+                s->retry = clock.elapsed() + web.pause();
             } else {
                 lastPrep = (clock.nsecsElapsed() - start) / 1e6;
                 s->preview = {};

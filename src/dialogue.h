@@ -3,6 +3,7 @@
 #include <QStringList>
 #include <QVector>
 namespace glim {
+QString wordKey(QString text);
 struct Token {
     QString text;
     QRect box;
@@ -39,6 +40,4 @@ struct Page {
     QVector<Gloss> glosses;
     QString translated;
 };
-QStringList terms(const Block& block);
-Page interpret(const Block& source, const QString& translated, const QHash<QString, QString>& bases);
 } // namespace glim

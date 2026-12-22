@@ -2,6 +2,7 @@
 #include "config.h"
 #include "phrases.h"
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QRegularExpression>
@@ -34,55 +35,46 @@ void load(Dictionary& entries, const QString& path, QString domain) {
             entries.insert(key, {key, parts[0].trimmed(), parts[1].trimmed()});
     }
 }
-Dictionary dictionary(const QString& domain) {
+const Dictionary& dictionary(const QString& domain) {
+    struct Cached {
+        QDateTime shipped, custom;
+        Dictionary terms;
+    };
+    static QHash<QString, Cached> loaded;
     auto root = QCoreApplication::applicationDirPath();
     if (!QFile::exists(root + "/terminology.conf"))
         root += "/../share/glim";
-    Dictionary terms;
-    load(terms, root + "/terminology.conf", domain);
-    load(terms, QFileInfo(configPath()).dir().filePath("terminology.conf"), domain);
-    return terms;
+    const QFileInfo shipped(root + "/terminology.conf");
+    const QFileInfo custom(QFileInfo(configPath()).dir().filePath("terminology.conf"));
+    auto& entry = loaded[domain];
+    if (entry.shipped != shipped.lastModified() || entry.custom != custom.lastModified()) {
+        entry = {shipped.lastModified(), custom.lastModified(), {}};
+        load(entry.terms, shipped.filePath(), domain);
+        load(entry.terms, custom.filePath(), domain);
+    }
+    return entry.terms;
 }
 QString spelling(QString s) {
     static const QRegularExpression ends(R"(^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$)");
     return s.remove(ends);
 }
-void substitute(QString& text, const QString& src, const QString& target) {
-    if (src.isEmpty() || src.compare(target, Qt::CaseInsensitive) == 0)
-        return;
-    QRegularExpression token(
-        QStringLiteral(R"((?<![\p{L}\p{N}])%1(?![\p{L}\p{N}]))").arg(QRegularExpression::escape(src)),
-        QRegularExpression::CaseInsensitiveOption);
-    text.replace(token, target);
-}
 } // namespace
-QString Terminology::expanded(const Block& b, int first, int last) const {
-    QStringList result;
-    for (int i = first; i <= last; i++) {
-        auto word = b.words[i].text;
-        if (auto it = matches.constFind(i); it != matches.cend())
-            word.replace(word.indexOf(it->spelling), it->spelling.size(), it->expansion);
-        result.append(word);
-    }
-    return result.join(' ');
-}
 Terminology::Terminology(const Block& b) {
-    const QString domain = b.game ? "game" : "document";
-    const auto lexicon = dictionary(domain);
+    const auto& lexicon = dictionary(b.game ? "game" : "document");
+    QHash<int, QString> expanded;
     for (int i = 0; i < b.words.size(); i++) {
-        auto it = lexicon.constFind(spelling(b.words[i].text));
-        if (it == lexicon.cend())
-            continue;
-        matches.insert(i, *it);
+        auto word = b.words[i].text;
+        if (auto it = lexicon.constFind(spelling(word)); it != lexicon.cend()) {
+            matches.insert(i, *it);
+            expanded.insert(i, word.replace(it->spelling, it->expansion));
+        }
     }
-    if (matches.isEmpty()) {
-        body = b.text;
-        keys = terms(b);
-        return;
-    }
-    body = expanded(b, 0, int(b.words.size()) - 1);
-    auto add = [&](const QString& key, QString request) {
-        request = spelling(request).toCaseFolded().replace(QChar(0x2019), '\'');
+    body = markup(b, expanded);
+    auto add = [&](const QString& key, int first, int last) {
+        QStringList words;
+        for (int i = first; i <= last; ++i)
+            words << expanded.value(i, b.words[i].text);
+        const auto request = matches.isEmpty() ? key : wordKey(words.join(' '));
         if (request.isEmpty())
             return;
         if (request != key)
@@ -91,47 +83,24 @@ Terminology::Terminology(const Block& b) {
             keys << request;
     };
     for (int i = 0; i < b.words.size(); i++)
-        add(b.words[i].key(), expanded(b, i, i));
+        add(b.words[i].key(), i, i);
     for (const auto& cue : phrases(b))
         if (cue.first != cue.last)
-            add(cue.key(), expanded(b, cue.first, cue.last));
+            add(cue.key(), cue.first, cue.last);
 }
-Page Terminology::resolve(const Block& b, QString translated,
-                          const QHash<QString, QString>& raw) const {
-    if (matches.isEmpty())
-        return interpret(b, translated, raw);
-    auto bases = raw;
+Page Terminology::resolve(const Block& b, Rendering translated, QHash<QString, QString> bases) const {
     for (auto it = aliases.cbegin(); it != aliases.cend(); ++it)
-        bases.insert(it.key(), raw.value(it.value()));
-    const auto cues = phrases(b);
+        bases.insert(it.key(), bases.value(it.value()));
     for (auto it = matches.cbegin(); it != matches.cend(); ++it) {
-        const auto& term = *it;
-        auto plain = raw.value(term.expansion.toCaseFolded());
-        auto apply = [&](QString& line, bool allowSense) {
-            substitute(line, term.spelling, term.meaning);
-            if (allowSense && !line.contains(term.meaning, Qt::CaseInsensitive)) {
-                substitute(line, term.expansion, term.meaning);
-                if (!line.contains(term.meaning, Qt::CaseInsensitive))
-                    substitute(line, plain, term.meaning);
-            }
-        };
-        // Do not overwrite a distinct use of the expanded word in this sentence.
-        apply(translated, !b.text.contains(term.expansion, Qt::CaseInsensitive));
-        bases[b.words[it.key()].key()] = term.meaning;
-        for (const auto& cue : cues) {
-            if (cue.first == cue.last || it.key() < cue.first || it.key() > cue.last)
-                continue;
-            auto& usage = bases[cue.key()];
-            apply(usage, true);
-        }
+        translated.replace(it.key(), it->meaning);
+        bases[b.words[it.key()].key()] = it->meaning;
     }
     auto page = interpret(b, translated, bases);
     for (auto it = matches.cbegin(); it != matches.cend(); ++it) {
         auto& g = page.glosses[it.key()];
         g.expansion = it->expansion;
         g.original = g.contextual = it->meaning;
-        if (!g.usage.contains(g.contextual, Qt::CaseInsensitive) ||
-            g.usage.compare(g.contextual, Qt::CaseInsensitive) == 0)
+        if (!g.usage.contains(g.contextual, Qt::CaseInsensitive))
             g.usage.clear();
     }
     return page;
