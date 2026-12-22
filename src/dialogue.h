@@ -9,7 +9,6 @@ struct Token {
     int start = 0, end = 0;
     QRect continuation;
     int confidence = 100;
-    int obscured = -1;
     QString key() const;
 };
 struct Block {

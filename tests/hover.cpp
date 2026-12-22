@@ -213,23 +213,6 @@ int main(int argc, char** argv) {
     pointer.held = false;
     check(until([&] { return !engine.status()["visible"].toBool(); }, 500),
           "dismiss recovered paragraph");
-    engine.setEnabled(false);
-    engine.setEnabled(true);
-    auto caret = paragraph(false);
-    {
-        QPainter cursor(&frame);
-        int x = caret.x() + 4;
-        cursor.fillRect(x - 1, 702, 3, 21, QColor("#212121"));
-        cursor.setPen(Qt::white);
-        cursor.drawLine(x, 702, x, 722);
-        cursor.drawLine(x - 3, 702, x + 3, 702);
-        cursor.drawLine(x - 3, 722, x + 3, 722);
-    }
-    prior = sent;
-    pointer = {caret, true};
-    check(until([&] { return sent > prior; }, 1800) &&
-              prepared.contains("entirely within consciousness"),
-          "recover a single letter under an I-beam using both visible word ends");
     QTextStream(stdout) << "PASS: " << engine.status()["card_ready_ms"].toDouble()
                         << " ms from input sample to Qt" << Qt::endl;
 }

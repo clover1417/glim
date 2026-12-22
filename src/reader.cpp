@@ -1,4 +1,5 @@
 #include "reader.h"
+#include "document.h"
 #include "textlines.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -323,45 +324,6 @@ Region findLines(const Frame& f) {
     }
     return result;
 }
-// A software I-beam can be painted directly into captured text. Require
-// both end caps and the stem before marking one OCR symbol as obstructed.
-int coveredSymbol(const QImage& mask, QRect row, QPoint point, int scale, int pad,
-                  tesseract::ResultIterator symbols) {
-    int x = -1;
-    const int margin = std::clamp(row.height() / 4, 3, 8);
-    for (int dx = -margin; dx <= margin; ++dx) {
-        const int col = point.x() + dx;
-        if (col - 2 < row.left() || col + 2 > row.right())
-            continue;
-        auto ink = [&](int y, int offset = 0) { return mask.constScanLine(y)[col + offset] < 110; };
-        if (!ink(point.y()))
-            continue;
-        int top = point.y(), bottom = top;
-        while (top > row.top() && ink(top - 1))
-            --top;
-        while (bottom < row.bottom() && ink(bottom + 1))
-            ++bottom;
-        if ((bottom - top + 1) * 4 < row.height() * 3)
-            continue;
-        auto capped = [&](int y) { return ink(y, -2) && ink(y, -1) && ink(y, 1) && ink(y, 2); };
-        if (capped(top) && capped(bottom)) {
-            x = (col - row.left() + pad) * scale;
-            break;
-        }
-    }
-    if (x < 0)
-        return -1;
-    int index = 0;
-    do {
-        int l, t, r, b;
-        if (symbols.BoundingBox(tesseract::RIL_SYMBOL, &l, &t, &r, &b) && l <= x && x < r)
-            return index;
-        ++index;
-        if (symbols.IsAtFinalElement(tesseract::RIL_WORD, tesseract::RIL_SYMBOL))
-            break;
-    } while (symbols.Next(tesseract::RIL_SYMBOL));
-    return -1;
-}
 int distance(QRect r, QPoint p) {
     int dx = std::max({r.left() - p.x(), 0, p.x() - r.right()});
     int dy = std::max({r.top() - p.y(), 0, p.y() - r.bottom()});
@@ -449,6 +411,10 @@ quint64 signature(const QImage& image, bool desktop) {
 Block Reader::read(const Frame& f) {
     if (!api || f.image.isNull())
         return {};
+    // A review needs a second opinion, so it goes through the pixel segmentation below.
+    if (f.desktop && !f.review)
+        if (auto block = readDocument(*api, f); !block.words.isEmpty())
+            return block;
     auto unfamiliar = [&](const Token& word) {
         auto key = word.key();
         return key.size() >= 3 && word.text != word.text.toUpper() &&
@@ -558,9 +524,6 @@ Block Reader::read(const Frame& f) {
                 } else
                     block.append(token, box);
                 block.words.back().confidence = confidence;
-                if (f.review && box.contains(f.point) && r.contains(f.point - f.origin))
-                    block.words.back().obscured =
-                        coveredSymbol(region.mask, r, f.point - f.origin, factor, pad, *it);
             } while (it->Next(level));
         }
         api->Clear();

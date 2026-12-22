@@ -351,6 +351,9 @@ class Groups {
 bool taggerReady() {
     return !english().weights.isEmpty() && !english().dictionary.isEmpty();
 }
+bool commonWord(const QString& key) {
+    return english().dictionary.contains(key);
+}
 QString Cue::key() const {
     return text.toCaseFolded().replace(QChar(0x2019), '\'');
 }
