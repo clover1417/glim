@@ -2,10 +2,12 @@
 #include "card.h"
 #include "commands.h"
 #include "lexicon.h"
+#include "lookups.h"
 #include <QApplication>
 #include <QDesktopServices>
 #include <QFileSystemWatcher>
 #include <QFontDatabase>
+#include <QJsonArray>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLockFile>
@@ -24,15 +26,39 @@ class Preview : public QQuickImageProvider {
   public:
     Preview() : QQuickImageProvider(Image) {}
     Style style;
+    QVector<Lookup> samples;
+    // The address is index/short/revision or index/details/revision.
     QImage requestImage(const QString& id, QSize* size, const QSize&) override {
-        static const auto gloss = sample();
-        static const auto entry = localEntry(gloss.word.chopped(1));
-        auto image = Card::render(style, gloss, id.startsWith("details"), entry, 2);
+        const auto [gloss, entry] = samples.value(id.section('/', 0, 0).toInt());
+        auto image = Card::render(style, gloss, id.section('/', 1, 1) == "details", entry, 2);
         image.setDevicePixelRatio(1);
         *size = image.size();
         return image;
     }
 };
+
+Lookup completed(Lookup lookup) {
+    if (lookup.entry.meaning.isEmpty()) {
+        auto key = lookup.gloss.word.toCaseFolded();
+        while (!key.isEmpty() && !key.back().isLetterOrNumber())
+            key.chop(1);
+        const auto local = localEntry(key, lookup.gloss.part);
+        if (!local.meaning.isEmpty())
+            lookup.entry = local;
+    }
+    return lookup;
+}
+
+// The sentence with the word underlined, shortened around it to fit one line.
+QString excerpt(const Gloss& g) {
+    constexpr int side = 28;
+    auto before = g.before, after = g.after;
+    if (before.size() > side)
+        before = u'…' + before.right(side).section(' ', 1);
+    if (after.size() > side)
+        after = after.left(side).section(' ', 0, -2) + u'…';
+    return before.toHtmlEscaped() + "<u>" + g.word.toHtmlEscaped() + "</u>" + after.toHtmlEscaped();
+}
 } // namespace
 
 // Every change is validated and written at once. The running reader follows the file.
@@ -42,6 +68,7 @@ class Editor final : public QObject {
     Q_PROPERTY(QStringList profiles READ sections NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(int revision READ revision NOTIFY changed)
+    Q_PROPERTY(QStringList samples READ samples NOTIFY samplesChanged)
     Q_PROPERTY(QStringList apps READ apps NOTIFY appsChanged)
     Q_PROPERTY(QStringList fonts READ fonts CONSTANT)
     Q_PROPERTY(QVariantMap runtime READ runtime NOTIFY runtimeChanged)
@@ -51,7 +78,25 @@ class Editor final : public QObject {
     QStringList names;
     QJsonObject state;
     QFileSystemWatcher file;
-    int number = 0;
+    int number = 0, seen = -1;
+    // Shows the user's own recent words. The fixed example stands in until there are some.
+    void updateSamples() {
+        const int count = state["lookups"].toInt();
+        if (count == seen)
+            return;
+        seen = count;
+        QVector<Lookup> recent;
+        for (const auto item : command("recent")["recent"].toArray())
+            recent.append(lookupFrom(item.toObject()));
+        recent = varied(recent, 5);
+        if (recent.isEmpty())
+            recent.append({sample(), {}});
+        std::transform(recent.begin(), recent.end(), recent.begin(), completed);
+        preview->samples = recent;
+        ++number;
+        emit changed();
+        emit samplesChanged();
+    }
     bool apply(const QString& candidate) {
         problem.clear();
         if (auto parsed = parseConfig(candidate, problem); parsed && commit(text, candidate, problem)) {
@@ -88,6 +133,12 @@ class Editor final : public QObject {
     }
     QStringList sections() const {
         return glim::profiles(cfg);
+    }
+    QStringList samples() const {
+        QStringList sentences;
+        for (const auto& lookup : preview->samples)
+            sentences << excerpt(lookup.gloss);
+        return sentences;
     }
     QStringList apps() const {
         return names;
@@ -150,6 +201,7 @@ class Editor final : public QObject {
             state = next;
             emit runtimeChanged();
         }
+        updateSamples();
     }
     Q_INVOKABLE void listApps() {
         names = applications();
@@ -164,6 +216,7 @@ class Editor final : public QObject {
     }
   signals:
     void changed();
+    void samplesChanged();
     void appsChanged();
     void runtimeChanged();
 };

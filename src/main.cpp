@@ -51,6 +51,12 @@ static int serve(Config cfg) {
             auto response = engine.status();
             if (verb == "apps")
                 response["apps"] = QJsonArray::fromStringList(engine.apps());
+            if (verb == "recent") {
+                QJsonArray list;
+                for (const auto& lookup : engine.recent())
+                    list.append(toJson(lookup));
+                response["recent"] = list;
+            }
             if (!error.isEmpty())
                 response["error"] = error;
             socket->write(QJsonDocument(response).toJson(QJsonDocument::Compact) + "\n");
@@ -68,8 +74,8 @@ QJsonObject command(const QString& verb) {
         if (s.waitForConnected(160)) {
             s.write(verb.toUtf8() + "\n");
             s.flush();
-            if (!s.canReadLine())
-                s.waitForReadyRead(1200);
+            while (!s.canReadLine() && s.waitForReadyRead(1200))
+                ;
             auto obj = QJsonDocument::fromJson(s.readAll()).object();
             if (obj.isEmpty())
                 return {{"error", "Reader did not respond"}};

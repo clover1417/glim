@@ -1,5 +1,6 @@
 #pragma once
 #include "card.h"
+#include "lookups.h"
 #include "reader.h"
 #include "screen.h"
 #include "texttrack.h"
@@ -47,6 +48,10 @@ class Engine : public QObject {
     Slot subtitle;
     std::array<Slot, 6> hovers;
     Slot* visible = nullptr;
+    Lookup shown;
+    qint64 shownAt = 0;
+    int lookups = 0;
+    QVector<Lookup> history;
     int selected = -1;
     Definition detail;
     QString detailKey;
@@ -70,6 +75,7 @@ class Engine : public QObject {
     void dismiss();
     void step();
     void draw();
+    void remember();
     void expand();
     void showAtPointer(Slot* fresh = nullptr);
     void prepare(bool band, bool automatic = false);
@@ -87,6 +93,9 @@ class Engine : public QObject {
 
   public:
     explicit Engine(Config cfg);
+    QVector<Lookup> recent() const {
+        return history;
+    }
     ~Engine() override;
     QString reload();
     void setEnabled(bool value);

@@ -1,5 +1,6 @@
 #include "card.h"
 #include "lexicon.h"
+#include "lookups.h"
 #include "phrases.h"
 #include "reader.h"
 #include "terminology.h"
@@ -360,6 +361,31 @@ int main(int argc, char** argv) {
     check(Card::render(narrow, longGloss, false) == Card::render(narrow, last, false) &&
               Card::render(narrow, longGloss, true) != Card::render(narrow, last, true),
           "wrapped English keeps its final word in detail");
+    {
+        auto lookup = [](QString word, QString meaning, QString original, QString usage = {}) {
+            Lookup item;
+            item.gloss.word = word;
+            item.gloss.contextual = meaning;
+            item.gloss.original = original;
+            item.gloss.usage = usage;
+            item.gloss.focus = 3;
+            item.entry.meaning = "definition of " + word;
+            return item;
+        };
+        const QVector<Lookup> recent{
+            lookup("task", "nhiệm vụ", "nhiệm vụ"), lookup("clinic", "phòng khám", "phòng khám"),
+            lookup("watertight", "chắc chắn", "kín nước"),
+            lookup("humble", "khiêm tốn", "khiêm tốn", "phòng khám khiêm tốn")};
+        const auto picked = varied(recent, 3);
+        check(picked.size() == 3 && picked[0].gloss.word == "task" &&
+                  picked[1].gloss.word == "watertight" && picked[2].gloss.word == "humble",
+              "the preview prefers different card layouts over the newest similar word");
+        check(varied(recent, 9).size() == 4 && varied({}, 3).isEmpty(), "preview limits");
+        const auto copy = lookupFrom(toJson(recent[3]));
+        check(copy.gloss.usage == recent[3].gloss.usage && copy.gloss.focus == 3 &&
+                  copy.entry.meaning == "definition of humble",
+              "a lookup survives the trip to the settings window");
+    }
     auto prior = line("noise the scene with mist");
     auto current = line("other the scene with haze");
     auto agreed = current.confirmedBy(prior, current.words[2].box.center());

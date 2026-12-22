@@ -63,7 +63,7 @@ add_custom_command(OUTPUT "${DICT_DB}" "${DICT_LICENSE}"
     DEPENDS tools/lexicon.py "${DICT_ARCHIVE}" VERBATIM)
 add_custom_target(glim-lexicon DEPENDS "${DICT_DB}" "${DICT_LICENSE}")
 install(FILES "${DICT_DB}" "${DICT_LICENSE}" DESTINATION ${CMAKE_INSTALL_DATADIR}/glim)
-add_library(glim_core STATIC src/lexicon.cpp src/phrases.cpp src/dialogue.cpp src/reader.cpp src/document.cpp src/textlines.cpp src/texttrack.cpp src/translation.cpp src/terminology.cpp src/config.cpp src/card.cpp src/screen.cpp src/plasma.cpp src/engine.cpp keystate.h keystate.c)
+add_library(glim_core STATIC src/lexicon.cpp src/lookups.cpp src/phrases.cpp src/dialogue.cpp src/reader.cpp src/document.cpp src/textlines.cpp src/texttrack.cpp src/translation.cpp src/terminology.cpp src/config.cpp src/card.cpp src/screen.cpp src/plasma.cpp src/engine.cpp keystate.h keystate.c)
 set_target_properties(glim_core PROPERTIES AUTOMOC ON)
 add_dependencies(glim_core glim-lexicon)
 target_include_directories(glim_core PUBLIC src PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
@@ -73,7 +73,7 @@ add_executable(glim src/main.cpp src/tray.cpp src/commands.cpp src/preferences.c
 set_target_properties(glim PROPERTIES AUTOMOC ON)
 target_link_libraries(glim PRIVATE glim_core Qt6::Quick Qt6::QuickControls2 KF6::StatusNotifierItem)
 target_compile_options(glim PRIVATE -Wall -Wextra -Wpedantic)
-qt_add_resources(glim settings PREFIX "/" FILES ui/Main.qml ui/SettingsPage.qml ui/CardPreview.qml
+qt_add_resources(glim settings PREFIX "/" FILES ui/Main.qml ui/SettingsPage.qml ui/CardPreview.qml ui/PreviewStrip.qml
     ui/ApplicationsPage.qml ui/ApplicationPage.qml ui/AboutPage.qml ui/KeyDelegate.qml ui/NumberDelegate.qml ui/ChoiceDelegate.qml)
 qt_add_resources(glim_core defaults PREFIX "/" FILES assets/glim.conf assets/glim.svg)
 install(TARGETS glim RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
