@@ -1,0 +1,17 @@
+[Desktop Entry]
+Name=Glim
+GenericName=Dialogue dictionary
+Comment=Look up English words in context with Vietnamese meanings
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/glim" gui
+Icon=glim
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
+Type=Application
+Categories=Education;Languages;
+Terminal=false
+Actions=enable;pause;
+[Desktop Action enable]
+Name=Enable lookup
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/glim" on
+[Desktop Action pause]
+Name=Pause lookup
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/glim" off

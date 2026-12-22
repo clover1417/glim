@@ -1,0 +1,235 @@
+#include "engine.h"
+#include <QApplication>
+#include <QClipboard>
+#include <QPainter>
+#include <QTextStream>
+#include <QThread>
+using namespace glim;
+namespace {
+QImage frame(1920, 1080, QImage::Format_RGB32);
+Pointer pointer;
+QString prepared;
+int sent = 0;
+bool transientFailure = false;
+void check(bool ok, const char* msg) {
+    if (!ok) {
+        QTextStream(stderr) << "FAIL: " << msg << Qt::endl;
+        std::exit(1);
+    }
+}
+bool until(std::function<bool()> test, int timeout) {
+    QElapsedTimer clock;
+    clock.start();
+    while (clock.elapsed() < timeout) {
+        QCoreApplication::processEvents();
+        if (test())
+            return true;
+        QThread::msleep(1);
+    }
+    return false;
+}
+bool capturedCard() {
+    const auto image = QApplication::clipboard()->image().convertToFormat(QImage::Format_RGB32);
+    if (image.size() != frame.size())
+        return false;
+    int background = 0, accent = 0;
+    const Style style;
+    for (int y = 0; y < image.height(); ++y) {
+        auto pixels = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            background += pixels[x] == style.background.rgb();
+            accent += pixels[x] == style.accent.rgb();
+        }
+    }
+    return background > 500 && accent > 2;
+}
+void draw(bool complete) {
+    frame.fill(QColor("#191927"));
+    QPainter p(&frame);
+    QFont font("Noto Sans");
+    font.setPixelSize(24);
+    p.setFont(font);
+    p.setPen(Qt::white);
+    p.drawText(650, 893, "It must be identified on a proper laboratory table.");
+    if (complete)
+        p.drawText(650, 926, "Alas, this humble clinic of mine is not furnished for this task.");
+}
+} // namespace
+// Link-time screen and translation doubles: no X server, game input, network or screenshot files.
+struct glim::Screen::Connection {};
+Screen::Screen() = default;
+Screen::~Screen() = default;
+Target Screen::active(const Config& cfg) {
+    return {1, "Replay", true, frame.size(), cfg.silver, false, true};
+}
+Pointer Screen::poll(const Target&) {
+    return std::exchange(pointer, {pointer.pos, pointer.held, false});
+}
+QImage Screen::capture(quint32, QRect area) {
+    return frame.copy(area);
+}
+QImage Screen::screenshot(QPoint, QString& error) {
+    if (std::exchange(transientFailure, false)) {
+        error = "Temporary capture failure";
+        return {};
+    }
+    return frame;
+}
+void Screen::arm(const Target&) {}
+void Screen::release() {}
+void Screen::suspend() {}
+QStringList Screen::apps() const {
+    return {};
+}
+Translation::Translation() = default;
+void Translation::translate(const Block& b, std::function<void(const Page&)> done, Page*) {
+    ++sent;
+    prepared = b.text;
+    done(interpret(b,
+                   "Nó phải được xác định trên một bàn thí nghiệm thích hợp. Than ôi, phòng khám khiêm "
+                   "tốn này của tôi không được trang bị cho nhiệm vụ này.",
+                   {{"humble", "khiêm tốn"},
+                    {"clinic", "phòng khám"},
+                    {"task", "nhiệm vụ"},
+                    {"this", "cái này"}}));
+}
+void Translation::define(const QString&, std::function<void(const Definition&)> done) {
+    done({});
+}
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+    Config cfg;
+    cfg.interval = 200;
+    draw(false);
+    Engine engine(cfg);
+    check(until([] { return prepared.contains("laboratory"); }, 2000), "first line is prefetched");
+    draw(true);
+    check(until([] { return prepared.contains("task"); }, 2000),
+          "new line outside old bounds is prefetched before Alt");
+    auto scans = engine.status().value("scans");
+    pointer = {{790, 917}, true};
+    check(until([&] { return engine.status()["visible"].toBool(); }, 500), "hover without a new scan");
+    pointer.shot = Shot::Screen;
+    check(until([&] { return engine.status()["screenshots"].toInt() == 1; }, 500),
+          "screenshot while holding lookup");
+    check(capturedCard() && engine.status()["visible"].toBool(),
+          "F8 copies the actual lookup, including when the compositor omits its surface");
+    pointer.toggle = true;
+    check(until([&] { return engine.status()["expanded"].toBool(); }, 500), "toggle opens details");
+    pointer.held = false;
+    check(until([&] { return !engine.status()["visible"].toBool(); }, 500), "release dismisses");
+    check(engine.status()["scans"] == scans && sent == 2,
+          "prepared hover never rescans or retranslates");
+    frame.fill(QColor("#191927"));
+    auto changeLabel = [](bool nextLine) {
+        QPainter p(&frame);
+        QFont font("Noto Sans");
+        font.setPixelSize(19);
+        p.setFont(font);
+        p.setPen(QColor("#878C91"));
+        p.drawText(300, 273, "They have plenty of");
+        if (nextLine)
+            p.drawText(300, 299, "time to investigate.");
+    };
+    changeLabel(false);
+    pointer = {{420, 266}, true};
+    pointer.shot = Shot::Screen;
+    check(until([&] { return engine.status()["screenshots"].toInt() == 2; }, 1500),
+          "F8 during first held lookup survives OCR");
+    check(capturedCard() && engine.status()["visible"].toBool(),
+          "pending report waits for card, then captures");
+    check(until([] { return prepared.contains("plenty"); }, 1000), "manual gray text lookup");
+    changeLabel(true);
+    check(until([] { return prepared.contains("investigate"); }, 800),
+          "wrapped context grows while the shortcut stays held");
+    pointer.held = false;
+    check(until([&] { return !engine.status()["visible"].toBool(); }, 500), "dismiss gray paragraph");
+    {
+        QPainter painter(&frame);
+        QFont font("Noto Sans");
+        font.setPixelSize(22);
+        painter.setFont(font);
+        painter.setPen(Qt::white);
+        painter.drawText(300, 533, "Simple evidence");
+    }
+    pointer = {{330, 525}, true};
+    check(until([&] { return prepared == "Simple evidence" && engine.status()["visible"].toBool(); },
+                1000),
+          "a second independent label is recognized");
+    int before = engine.status()["scans"].toInt();
+    int translations = sent;
+    pointer.held = false;
+    check(until([&] { return !engine.status()["visible"].toBool(); }, 500), "release second label");
+    pointer = {{420, 266}, true};
+    check(until([&] { return engine.status()["visible"].toBool(); }, 500), "resume previous label");
+    check(engine.status()["scans"].toInt() == before && sent == translations,
+          "reuse a verified block after switching labels");
+    transientFailure = true;
+    pointer.shot = Shot::Screen;
+    check(until([&] { return engine.status()["screenshots"].toInt() == 3; }, 400) &&
+              engine.status()["screenshot_error"].toString().isEmpty(),
+          "transient capture failure retries once");
+    pointer.held = false;
+    check(until([&] { return !engine.status()["visible"].toBool(); }, 500), "dismiss before tap");
+    pointer.shot = Shot::Screen;
+    check(until([&] { return engine.status()["screenshots"].toInt() == 4; }, 500),
+          "a full Alt+F8 chord survives release between two polls");
+    auto paragraph = [](bool covered) {
+        frame.fill(QColor("#212121"));
+        QPainter p(&frame);
+        QFont font("Noto Sans");
+        font.setPixelSize(18);
+        p.setFont(font);
+        p.setPen(QColor("#f0f0f0"));
+        const QString start = "A hypothetical reality generated ";
+        const QString ending = "entirely within consciousness could still contain things its observer "
+                               "desperately wishes to";
+        const int x = 70 + QFontMetrics(font).horizontalAdvance(start + "enti");
+        p.drawText(70, 720, start + ending);
+        p.drawText(70, 746, "escape.");
+        if (covered)
+            p.fillRect(x, 700, 38, 24, QColor("#212121"));
+        return QPoint(x - 4, 714);
+    };
+    auto count = engine.status()["scans"].toInt();
+    auto prior = sent;
+    pointer = {paragraph(true), true};
+    check(until([&] { return engine.status()["scans"].toInt() >= count + 3 || sent > prior; }, 1400) &&
+              sent == prior && !engine.status()["visible"].toBool(),
+          "re-read a covered word instead of teaching a clipped prefix from the next line");
+    pointer.toggle = true;
+    check(until([&] { return engine.status()["scans"].toInt() >= count + 4; }, 1300),
+          "try a fresh crop before giving up");
+    QElapsedTimer quiet;
+    quiet.start();
+    until([&] { return quiet.elapsed() > 650; }, 800);
+    check(sent == prior && engine.status()["scans"].toInt() == count + 4,
+          "stable obstruction does not spin or trigger expanded detail");
+    paragraph(false);
+    check(until([&] { return sent > prior && engine.status()["expanded"].toBool(); }, 1300) &&
+              sent == prior + 1 && prepared.contains("entirely within consciousness") &&
+              prepared.endsWith("escape."),
+          "recover the full wrapped line without pointer motion, including queued detail");
+    pointer.held = false;
+    check(until([&] { return !engine.status()["visible"].toBool(); }, 500),
+          "dismiss recovered paragraph");
+    engine.setEnabled(false);
+    engine.setEnabled(true);
+    auto caret = paragraph(false);
+    {
+        QPainter cursor(&frame);
+        int x = caret.x() + 4;
+        cursor.fillRect(x - 1, 702, 3, 21, QColor("#212121"));
+        cursor.setPen(Qt::white);
+        cursor.drawLine(x, 702, x, 722);
+        cursor.drawLine(x - 3, 702, x + 3, 702);
+        cursor.drawLine(x - 3, 722, x + 3, 722);
+    }
+    prior = sent;
+    pointer = {caret, true};
+    check(until([&] { return sent > prior; }, 1800) &&
+              prepared.contains("entirely within consciousness"),
+          "recover a single letter under an I-beam using both visible word ends");
+    QTextStream(stdout) << "PASS: " << engine.status()["card_ready_ms"].toDouble()
+                        << " ms from input sample to Qt" << Qt::endl;
+}
