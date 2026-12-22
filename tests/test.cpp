@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
                                          {"app:firefox/mode", "document"},
                                          {"app:Editor/enabled", "false"}});
     cfg = parseConfig(custom, err);
-    check(cfg && cfg->native && cfg->motion && cfg->standard.hold == "Alt" &&
+    check(cfg && cfg->native && cfg->standard.delay == 150 && cfg->standard.hold == "Alt" &&
               cfg->standard.screenshot == "F8" && cfg->standard.expand == "F6" &&
               !cfg->standard.right && cfg->standard.enabled && cfg->silver.hold == "Alt" &&
               cfg->silver.right && cfg->apps["firefox"].mode == "document" &&
