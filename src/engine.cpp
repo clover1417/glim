@@ -85,7 +85,22 @@ Engine::~Engine() {
     clear();
     pool.waitForDone();
 }
+// Keeps words the user stopped on, in memory only. Words passed on the way do not count.
+void Engine::remember() {
+    constexpr int glance = 400, capacity = 40;
+    const auto lookup = std::exchange(shown, {});
+    if (lookup.gloss.word.isEmpty() || clock.elapsed() - shownAt < glance)
+        return;
+    history.removeIf([&](const Lookup& old) {
+        return old.gloss.word == lookup.gloss.word && old.gloss.phrase == lookup.gloss.phrase;
+    });
+    history.prepend(lookup);
+    if (history.size() > capacity)
+        history.removeLast();
+    ++lookups;
+}
 void Engine::dismiss() {
+    remember();
     keepUntil = 0;
     screen.release();
     card.hide();
@@ -167,6 +182,7 @@ QJsonObject Engine::status() const {
             {"screenshot", target.id ? target.keys.screenshot : QString{}},
             {"screenshot_error", shotError},
             {"expanded", expanded},
+            {"lookups", lookups},
             {"requests", web.requests},
             {"blocks", web.size()},
             {"scans", qint64(scans)},
@@ -211,6 +227,13 @@ void Engine::draw() {
     }
     card.present(config.style, g, expanded, detail,
                  target.wayland ? std::optional<QPoint>(pointer.global) : std::nullopt);
+    if (!g.provisional && !g.contextual.isEmpty() && !s.page.glosses.isEmpty()) {
+        if (shown.gloss.word != g.word || shown.gloss.before != g.before) {
+            remember();
+            shownAt = clock.elapsed();
+        }
+        shown = {g, detail};
+    }
     if (timing && !firstMeaning && (!g.contextual.isEmpty() || !detail.original.isEmpty())) {
         firstPaint = (clock.nsecsElapsed() - heldAt) / 1e6;
         firstMeaning = true;

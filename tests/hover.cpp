@@ -116,8 +116,11 @@ int main(int argc, char** argv) {
           "F8 copies the actual lookup, including when the compositor omits its surface");
     pointer.toggle = true;
     check(until([&] { return engine.status()["expanded"].toBool(); }, 500), "toggle opens details");
+    QThread::msleep(420);
     pointer.held = false;
     check(until([&] { return !engine.status()["visible"].toBool(); }, 500), "release dismisses");
+    check(engine.recent().size() == 1 && engine.recent().first().gloss.word == "humble",
+          "a word the user stopped on is available to the preview");
     check(engine.status()["scans"] == scans && sent == 2,
           "prepared hover never rescans or retranslates");
     frame.fill(QColor("#191927"));

@@ -19,7 +19,7 @@ FormCard.FormCardPage {
         visible: text.length > 0
     }
 
-    CardPreview {
+    PreviewStrip {
         Layout.fillWidth: true
         Layout.topMargin: Kirigami.Units.largeSpacing
     }
