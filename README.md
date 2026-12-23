@@ -1,6 +1,6 @@
 # Glim
 
-Glim is an English to Vietnamese screen dictionary for Linux. Point at a word in any application and hold **Alt**. A card shows what the word means in that sentence. Release Alt to close it.
+Glim is an English to Vietnamese screen dictionary for Linux and Windows. Point at a word in any application and hold **Alt**. A card shows what the word means in that sentence. Release Alt to close it.
 
 The card lists, from top to bottom:
 
@@ -22,14 +22,29 @@ All keys can be changed for every application or for a single one.
 
 ## Install
 
-You need a C++20 compiler, CMake 3.22, Ninja, pkg-config, Python 3, Qt 6.5 (Widgets, Quick, Quick Controls 2, D-Bus, Concurrent, Network, Sql with SQLite), KDE Frameworks 6 (GlobalAccel, GuiAddons, StatusNotifierItem, Kirigami), Kirigami Addons, LayerShellQt, Tesseract 5, wayland-client, wayland-scanner, libxcb with XInput, and xcb-util-keysyms.
+### Linux with current libraries
+
+This covers Arch, Fedora, openSUSE Tumbleweed, Debian 13, Ubuntu 26.04 and distributions made from them. `packages.sh` installs what the build needs. On Arch it also updates the system, because Arch does not support partial updates.
 
 ```sh
+sudo sh tests/desktops/packages.sh libraries
 make install
 glim on
 ```
 
+On another distribution, install a C++20 compiler with OpenMP, CMake 3.22, Ninja, pkg-config, Python 3, Qt 6.5 (Widgets, Quick, Quick Controls 2, D-Bus, Concurrent, Network, Sql with SQLite), KDE Frameworks 6 (GlobalAccel, GuiAddons, StatusNotifierItem, Kirigami), Kirigami Addons, LayerShellQt, Tesseract 5, wayland-client, wayland-scanner, libxcb with XInput and XTEST, and xcb-util-keysyms. The settings window looks best with `qqc2-desktop-style`.
+
 This installs to `~/.local`. Set `PREFIX` for another place and `JOBS` for more parallel compilers. CMake downloads the language data once and checks it against fixed SHA-256 digests. For an offline build, put `eng.traineddata`, `english-pos.zip`, `thichhoc.tar.gz` and the unpacked `en-vi/` directory in the build directory first.
+
+### Linux with older libraries
+
+Linux Mint 22, Ubuntu 24.04, Debian 12 and openSUSE Leap 16 lack KDE Frameworks 6. For them, `tools/linux.sh` packs Glim with every library it needs, as a `.deb` and as an archive to unpack over `/`. Both put it in `/opt/glim`.
+
+### Windows 10 and 11
+
+`tools/windows.sh` collects Glim in one folder. Copy the folder anywhere and start `bin/glimw.exe`.
+
+The **Desktops** workflow builds and tests both packages. They are attached to its run as `Glim-Linux` and `Glim-Windows`.
 
 ## Settings
 
@@ -89,9 +104,15 @@ Without a network, or when the service does not answer, the translation from you
 
 * **KDE Plasma on Wayland**: native and XWayland windows. Glim reads the window under the pointer, whichever window has the focus. KWin reports the modifier keys, the focused window and, during a lookup, the pointer with the window below it. Glim sleeps in between.
 * **Hyprland 0.56 or newer** with a Lua configuration: native and XWayland windows under the pointer, without a change to your configuration. Glim adds its shortcuts to the running session and removes them when it closes.
-* **X11**: window managers that announce the active window. Glim reads the focused window. Right-click can also open the details here and in XWayland windows that have the focus.
+* **GNOME 46 or newer on Wayland**: native and XWayland windows under the pointer. GNOME only answers its own extensions, so Glim adds one the first time it starts. Log out and in once after that. On older releases, choose the Xorg session at login.
+* **Sway 1.7 or newer**: native and XWayland windows under the pointer. When Sway draws the pointer itself, as with `WLR_NO_HARDWARE_CURSORS=1`, the pointer is part of the picture and can hide a letter.
+* **niri**: native windows, and X11 windows through xwayland-satellite. niri does not tell where tiled windows are, so Glim reads the screen around the pointer.
+* **X11**: Xfce, Cinnamon, MATE, LXQt, i3, awesome, bspwm, IceWM, Fluxbox, herbstluftwm and other window managers that announce the active window. Glim reads the focused window. Right-click can also open the details here and in XWayland windows that have the focus.
+* **Windows 10 and 11**: the window under the pointer. Windows keeps programs that run as administrator and exclusive full-screen games closed to Glim. Borderless full screen works.
 
-On other Wayland desktops Glim reads X11 windows only. Set `wayland = false` under `[general]` to do the same everywhere.
+On other Wayland desktops, such as COSMIC, labwc, Wayfire and river, no interface reports the modifier keys. Glim reads X11 windows only there. Set `wayland = false` under `[general]` to do the same everywhere.
+
+KDE shows a larger pointer for two seconds after quick back and forth movement. It is part of the picture and can hide a letter for that time.
 
 ## Privacy
 
@@ -114,6 +135,7 @@ Capital letters matter. The value `-` turns a shipped term off.
 
 ```sh
 make test
+python3 tests/desktops/run.py build kde sway xfce
 bash tests/plasma.sh
 build/glim-page-tests tests/pages/1 --all --verbose
 build/glim-replay screenshot.png 960 810 --desktop --offline
@@ -121,7 +143,7 @@ build/glim-replay --text 'his DMG' 1 --offline
 build/glim-motion-tests clip.mov
 ```
 
-`tests/plasma.sh` runs a private KDE session and checks the screenshot shortcut. The page tests compare recognition with the word positions reported by a browser. `glim-replay` reads one word of a screenshot, given its pixel coordinates. Use `--sub` for subtitles. Without `--offline` it also sends the text to the translation service.
+`tests/desktops/run.py` starts private desktops, each with its own screen, keyboard and pointer, and looks words up there. Desktops that are not installed are skipped. The **Desktops** workflow does the same on Arch, Debian, Fedora, Ubuntu, openSUSE, Mint and Windows. Hyprland needs a graphics card, so it is tested on a real computer. `tests/plasma.sh` checks that KDE keeps the saved screenshot shortcut. The page tests compare recognition with the word positions reported by a browser. `glim-replay` reads one word of a screenshot, given its pixel coordinates. Use `--sub` for subtitles. Without `--offline` it also sends the text to the translation service.
 
 | Source | Role |
 | --- | --- |

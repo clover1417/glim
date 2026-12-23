@@ -2,8 +2,8 @@
 # Installs on this distribution: "libraries" to build Glim, the "desktops" to test, or both for "build".
 set -e
 . /etc/os-release
-case "$ID" in
-arch)
+case " $ID $ID_LIKE " in
+*" arch "*)
     libraries="gcc cmake ninja ccache pkgconf wayland wayland-protocols qt6-base qt6-declarative qt6-wayland
         kglobalaccel kguiaddons kstatusnotifieritem kirigami kirigami-addons qqc2-desktop-style layer-shell-qt tesseract
         tesseract-data-eng libxcb xcb-util-keysyms xcb-util-wm libxkbcommon"
@@ -12,7 +12,7 @@ arch)
         kwin gnome-shell sway niri hyprland xwayland-satellite"
     install="pacman -Syu --noconfirm --needed"
     ;;
-debian | ubuntu | linuxmint)
+*" debian "* | *" ubuntu "*)
     export DEBIAN_FRONTEND=noninteractive
     libraries="git ca-certificates g++ cmake ninja-build ccache pkg-config libwayland-dev libwayland-bin
         qt6-base-dev qt6-declarative-dev qt6-wayland qt6-declarative-dev-tools libqt6sql6-sqlite
@@ -26,7 +26,7 @@ debian | ubuntu | linuxmint)
     install="apt-get install -y --no-install-recommends"
     apt-get update
     ;;
-fedora)
+*" fedora "*)
     libraries="git gcc-c++ cmake ninja-build ccache pkgconf-pkg-config wayland-devel qt6-qtbase-devel
         qt6-qtdeclarative-devel qt6-qtwayland kf6-kglobalaccel-devel kf6-kguiaddons-devel
         kf6-kstatusnotifieritem-devel kf6-kirigami-devel kf6-kirigami-addons-devel kf6-qqc2-desktop-style
@@ -37,7 +37,7 @@ fedora)
         kwin gnome-shell sway niri xwayland-satellite"
     install="dnf install -y --setopt=install_weak_deps=False"
     ;;
-opensuse*)
+*" opensuse"*)
     libraries="git gcc-c++ cmake ninja ccache pkgconf gzip tar wayland-devel qt6-base-devel qt6-declarative-devel
         qt6-wayland qt6-declarative-tools qt6-sql-sqlite kf6-kglobalaccel-devel kf6-kguiaddons-devel
         kf6-kstatusnotifieritem-devel kf6-kirigami-devel kirigami-addons6-devel kf6-qqc2-desktop-style
