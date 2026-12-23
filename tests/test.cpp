@@ -212,6 +212,17 @@ int main(int argc, char** argv) {
         check(!item.contextual.contains("văn phòng của tôi đã") &&
                   !item.contextual.contains("Tôi nên quay lại"),
               "no sentence as a word gloss");
+    const auto push = read(line("add your key before you push the branch."),
+                           "<a i=0>thêm</a> <a i=2>khóa</a> <a i=3>trước khi</a> bạn <a "
+                           "i=5>đẩy</a> <a i=7>nhánh</a> .",
+                           {{"your", "của bạn"}});
+    check(push.glosses[1].contextual == "của bạn" && push.glosses[4].contextual == "bạn",
+          "a word that the translation left out takes no place from another one");
+    const auto stand = read(line("lift your desktop slowly"),
+                            "<a i=3>từ từ</a> nhấc <a i=2>máy tính để bàn của</a> bạn",
+                            {{"desktop", "máy tính để bàn"}});
+    check(stand.glosses[1].contextual == "của bạn" && stand.glosses[2].contextual == "máy tính để bàn",
+          "a small word takes back the part that its neighbour swallowed");
     auto clinic = line("It must be identified on a proper laboratory table. Alas, this humble clinic "
                        "of mine is not furnished for this task.");
     auto doctor = read(clinic,

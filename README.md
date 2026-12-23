@@ -9,6 +9,8 @@ The card lists, from top to bottom:
 3. **Gốc**, the standalone meaning, when it differs,
 4. the English phrase with your word underlined.
 
+For an acronym or a unit, the third line is what the letters stand for. The words around it and the translated sentence decide between several senses, so `TLS` is Transport Layer Security in a text about certificates and tumor lysis syndrome in one about chemotherapy. A name that is the same in both languages, such as megabyte, comes with a short explanation. F6 lists what else the letters can mean.
+
 | Keys | Action |
 | --- | --- |
 | Hold Alt | Look up the word under the pointer |
@@ -27,7 +29,7 @@ make install
 glim on
 ```
 
-This installs to `~/.local`. Set `PREFIX` for another place and `JOBS` for more parallel compilers. CMake downloads the language data once and checks it against fixed SHA-256 digests. For an offline build, put `eng.traineddata`, `english-pos.zip` and `thichhoc.tar.gz` in the build directory first.
+This installs to `~/.local`. Set `PREFIX` for another place and `JOBS` for more parallel compilers. CMake downloads the language data once and checks it against fixed SHA-256 digests. For an offline build, put `eng.traineddata`, `english-pos.zip`, `thichhoc.tar.gz` and the unpacked `en-vi/` directory in the build directory first.
 
 ## Settings
 
@@ -69,7 +71,9 @@ In Silver Palace, Glim prepares subtitles and the hovered Interaction Log entry 
 
 ## Speed
 
-Glim reads the text while the hold delay runs, so the card opens right after it. The word, its phrase and the dictionary meaning come from your computer. The meaning in this sentence follows when the translation service answers. Every other word of that text is then ready at once.
+Glim reads and translates the text while the hold delay runs, so the card opens right after it with the meaning in this sentence. That first translation comes from Mozilla's model on your computer and takes a few milliseconds. The headline is slightly paler until the translation service, which is more accurate, has answered. Every other word of that text is then ready at once.
+
+Without a network, or when the service does not answer, the translation from your computer stays.
 
 `glim status --json` reports the last lookup, counted from the key press: `card_open_ms`, `first_meaning_ms` and `card_ready_ms`. `source` tells whether the text came from the `application` or the `screen`.
 
@@ -82,9 +86,9 @@ Other Wayland compositors are not supported.
 
 ## Privacy
 
-Recognition, tagging and the base dictionary run on your computer, and no image leaves it. The English text of the block under the pointer goes to the web endpoint of Google Translate. That endpoint is unofficial and can change or slow down. After a failure Glim waits 2 seconds, then longer, up to a minute.
+Recognition, the dictionaries and the first translation run on your computer, and no image leaves it. The English text of the block under the pointer goes to the web endpoint of Google Translate. That endpoint is unofficial and can change or slow down. After a failure Glim waits 2 seconds, then longer, up to a minute.
 
-The service marks where each English word went in the Vietnamese sentence. The local dictionary confirms the match and keeps Vietnamese compounds whole.
+The service marks where each English word went in the Vietnamese sentence. These marks sometimes slip to a neighbour, so the dictionary and the model on your computer check them.
 
 ## Terminology
 
@@ -116,8 +120,9 @@ build/glim-motion-tests clip.mov
 | `screen`, `plasma` | Windows, keys, pointer and capture |
 | `accessible`, `document`, `reader`, `recognizers`, `textlines` | Sources of text |
 | `texttrack` | Notices when text on screen changes |
-| `phrases`, `lexicon`, `terminology` | English grammar and dictionaries |
+| `phrases`, `lexicon`, `acronyms`, `terminology` | English grammar and dictionaries |
 | `translation`, `meaning` | Requests and matching of words |
+| `offline`, `network`, `pieces` | Translation on this computer |
 | `card`, `tray`, `preferences`, `commands`, `ui/` | Card, tray icon, settings window and terminal menu |
 
 ## Data
@@ -125,3 +130,5 @@ build/glim-motion-tests clip.mov
 * [Tesseract English model](https://github.com/tesseract-ocr/tessdata_fast), Apache 2.0
 * [NLTK perceptron tagger](https://github.com/nltk/nltk_data), MIT, by Matthew Honnibal
 * [thichhoc-dict](https://github.com/thichhoc-org/thichhoc-dict), from WordNet 3.1, CMUdict and Wiktionary. The derived index keeps [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+* [Firefox Translations](https://github.com/mozilla/translations) English to Vietnamese model, [MPL 2.0](https://www.mozilla.org/MPL/2.0/). It is used unchanged.
+* [Acronyms](assets/acronyms.tsv.gz) from [Wiktionary](https://en.wiktionary.org), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), and the lists of abbreviations on [Wikipedia](https://en.wikipedia.org/wiki/Category:Redirects_from_abbreviations), with names and explanations from [Wikidata](https://www.wikidata.org), CC0. `tools/acronyms.py` collects them.

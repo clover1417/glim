@@ -1,4 +1,5 @@
 #pragma once
+#include "acronyms.h"
 #include "meaning.h"
 #include <QHash>
 
@@ -11,6 +12,7 @@ struct Term {
 // the unmodified OCR tokens.
 class Terminology {
     QHash<int, Term> matches;
+    QHash<int, Acronym> letters;
     QHash<QString, QString> aliases;
 
   public:
