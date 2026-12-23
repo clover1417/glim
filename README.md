@@ -33,9 +33,17 @@ This installs to `~/.local`. Set `PREFIX` for another place and `JOBS` for more 
 
 ## Settings
 
-Open **Glim** from the application menu, or run `glim tui` in a terminal. Both edit `~/.config/glim/glim.conf`, and changes apply when the file is saved. The [default file](assets/glim.conf) explains each value.
+Open **Glim** from the application menu or run `glim` in a terminal. Both edit `~/.config/glim/glim.conf`, and changes apply when the file is saved. The [default file](assets/glim.conf) explains each value.
 
-The preview at the top of the window uses words you looked up recently. They stay in the memory of the running reader and are never written to disk.
+The live terminal view also opens with `glim tui`. **Space** starts or pauses the reader. **Q** closes the view without changing the reader’s current state.
+
+* **Recent**: use the arrow keys to select a word, **Enter** for its full entry and **/** to search in English or Vietnamese.
+* **Tab** and **Shift+Tab** switch pages. In **Profiles**, press **A** to pick an open application or type its ID. **D** removes an override after confirmation.
+* Press **Enter** to edit a field or use **Left** and **Right** to change a value. **S** saves the page. **Esc** goes back. **E** opens `glim.conf` in your editor. **?** lists the keys.
+
+Set `GLIM_NO_MOTION=1` for a still header or `GLIM_NO_IMAGES=1` for terminal cells instead of images.
+
+The window and the terminal both preview cards using words you looked up recently. They stay in the memory of the running reader and are never written to disk.
 
 | Command | Action |
 | --- | --- |
@@ -123,7 +131,8 @@ build/glim-motion-tests clip.mov
 | `phrases`, `lexicon`, `acronyms`, `terminology` | English grammar and dictionaries |
 | `translation`, `meaning` | Requests and matching of words |
 | `offline`, `network`, `pieces` | Translation on this computer |
-| `card`, `tray`, `preferences`, `commands`, `ui/` | Card, tray icon, settings window and terminal menu |
+| `card`, `tray`, `preferences`, `ui/` | Card, tray icon and settings window |
+| `commands`, `tui.cpp`, `tui/` | Command line and live terminal view |
 
 ## Data
 

@@ -2,7 +2,6 @@
 #include "screen.h"
 #include <QJsonArray>
 #include <QTextStream>
-#include <unistd.h>
 namespace glim {
 QStringList applications() {
     QStringList list;
@@ -49,115 +48,8 @@ QString describe(const QString& id, const Profile& p) {
     return id + "   " + p.hold + "   + " + p.expand + (p.right ? " or right-click" : "") +
            "   screenshot: " + p.screenshot + "   " + p.mode;
 }
-int terminal() {
-    QTextStream in(stdin), out(stdout);
-    QString message;
-    for (;;) {
-        auto current = configText();
-        QString error;
-        auto cfg = parseConfig(current, error);
-        if (!cfg) {
-            out << error << Qt::endl;
-            return 1;
-        }
-        auto state = command("status");
-        if (isatty(STDOUT_FILENO))
-            out << "\033[2J\033[H";
-        out << "GLIM    English to Vietnamese     " << (state["enabled"].toBool() ? "ON" : "PAUSED")
-            << "    " << state["backend"].toString() << "  " << state["app"].toString() << "\n\n";
-        auto sections = profiles(*cfg);
-        for (int i = 0; i < sections.size(); ++i)
-            out << i + 1 << ". "
-                << describe(sections[i], i == 0   ? cfg->standard
-                                         : i == 1 ? cfg->silver
-                                                  : cfg->apps.value(sections[i].mid(4)))
-                << '\n';
-        out << "\n[a] Add application   [w] Appearance   [v] Advanced\n[p] Pause/resume     [r] "
-               "Refresh      [q] Close menu\n";
-        if (!message.isEmpty())
-            out << message << '\n';
-        out << "> " << Qt::flush;
-        auto pick = in.readLine().trimmed();
-        if (pick.isNull() || pick == "q")
-            return 0;
-        message.clear();
-        if (pick == "p") {
-            message = command(state["enabled"].toBool() ? "off" : "on")["error"].toString();
-            continue;
-        }
-        if (pick == "r")
-            continue;
-        auto section = sections.value(pick.toInt() - 1);
-        QHash<QString, QString> fields;
-        if (pick == "a") {
-            auto apps = applications();
-            for (int i = 0; i < apps.size(); ++i)
-                out << i + 1 << ". " << apps[i] << '\n';
-            out << "Application number or ID: " << Qt::flush;
-            auto name = in.readLine().trimmed();
-            name = apps.value(name.toInt() - 1, name);
-            if (!validName(name) || cfg->apps.contains(name)) {
-                message = "Choose a new application ID.";
-                continue;
-            }
-            section = "app:" + name;
-            fields = profileFields(cfg->standard, section);
-        }
-        if (pick == "w")
-            section = "widget";
-        if (pick == "v")
-            section = "general";
-        if (section.isEmpty())
-            continue;
-        QStringList options;
-        if (section == "widget")
-            options = {"font",     "size",   "scale",      "width",      "margin",
-                       "position", "accent", "foreground", "background", "muted"};
-        else if (section == "general")
-            options = {"wayland"};
-        else {
-            options = {"hold", "expand", "screenshot", "enabled", "right_click", "mode", "delay_ms"};
-            if (section == "silver")
-                options << "prefetch" << "interval_ms";
-        }
-        out << "[" << section << "]   Enter keeps the current value.\n";
-        auto effective = replaceFields(templateText(), fields);
-        auto value = [](QString text, QString group, QString option) {
-            bool active = false;
-            for (auto line : text.split('\n')) {
-                line = line.trimmed();
-                if (line.startsWith('['))
-                    active = line == "[" + group + "]";
-                if (active && line.section('=', 0, 0).trimmed() == option)
-                    return line.section('=', 1).trimmed();
-            }
-            return QString{};
-        };
-        bool remove = false;
-        if (section.startsWith("app:") && fields.isEmpty()) {
-            out << "Enter to edit or type remove: " << Qt::flush;
-            remove = in.readLine().trimmed() == "remove";
-        }
-        if (!remove)
-            for (const auto& option : options) {
-                QString val = value(current, section, option);
-                if (val.isEmpty())
-                    val = value(effective, section, option);
-                out << option << " [" << val << "]: " << Qt::flush;
-                auto result = in.readLine();
-                if (result.isNull())
-                    return 0;
-                if (!result.trimmed().isEmpty())
-                    fields[section + "/" + option] = result.trimmed();
-            }
-        auto next = remove ? removeSection(current, section) : replaceFields(current, fields);
-        message = commit(current, next, error) ? "Saved " + section : error;
-    }
-}
 } // namespace
 int cli(const QStringList& args) {
-    if (args.value(1) == "tui")
-        return terminal();
     QTextStream out(stdout);
     auto fail = [](QString msg) {
         QTextStream(stderr) << msg << Qt::endl;
