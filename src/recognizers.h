@@ -21,6 +21,9 @@ class Recognizers {
     tesseract::TessBaseAPI& first() {
         return *engines.front();
     }
+    // Tesseract starts threads of its own for every line, which takes longer than one thread needs.
+    // The setting belongs to the calling thread.
+    static void useOneThread();
     // Calls job for every index below count and returns when all calls are done.
     void share(int count, const std::function<void(tesseract::TessBaseAPI&, int)>& job);
 };

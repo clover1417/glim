@@ -411,6 +411,7 @@ static bool blank(const Frame& f) {
 Block Reader::read(const Frame& f) {
     if (!api || f.image.isNull())
         return {};
+    Recognizers::useOneThread();
     if (f.desktop && !f.subtitle && f.surface.pid) {
         auto [block, secret] =
             applications->read(f, [&](const Token& word) { return shows(*api, f, word); });
