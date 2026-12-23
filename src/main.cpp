@@ -13,6 +13,7 @@
 #include <QStandardPaths>
 #include <QThread>
 #include <QTimer>
+#include <unistd.h>
 namespace glim {
 static QString endpoint() {
     return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/glim.sock";
@@ -100,7 +101,8 @@ QJsonObject command(const QString& verb) {
 static const char help[] = R"(Glim   English to Vietnamese screen lookup
 
   glim on | off           Enable or pause the reader
-  glim gui | tui          Open graphical settings or the terminal menu
+  glim [tui]              Live lookups, profiles and settings in a terminal
+  glim gui                Open graphical settings
   glim profiles           Show default, game and application shortcuts
   glim set SECTION k=v    Edit default, silver, widget, general or app:ID
   glim remove ID          Remove a per-application override
@@ -114,6 +116,9 @@ static const char help[] = R"(Glim   English to Vietnamese screen lookup
   glim config edit        Open the configuration in your editor
   glim reload             Reapply glim.conf
   glim quit               Exit the background reader
+
+  Space toggles the reader. Tab switches pages. Enter opens a row.
+  E edits glim.conf. Press ? for keys or Q to leave the terminal view.
 )";
 } // namespace glim
 int main(int argc, char** argv) {
@@ -137,11 +142,13 @@ int main(int argc, char** argv) {
         QTextStream(stderr) << msg << Qt::endl;
         return 1;
     };
+    if (verb == "tui" || (argc == 1 && isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)))
+        return terminal();
     if (verb == "help" || verb == "--help" || verb == "-h") {
         out << help;
         return 0;
     }
-    if (QStringList{"set", "remove", "profiles", "tui"}.contains(verb))
+    if (QStringList{"set", "remove", "profiles"}.contains(verb))
         return cli(args);
     if (verb == "apps") {
         out << applications().join('\n') << Qt::endl;
