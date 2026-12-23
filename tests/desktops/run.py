@@ -151,6 +151,10 @@ class Session:
             time.sleep(.05)
         return keyboard
 
+    def shell(self, method, *arguments):
+        subprocess.run(["gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell",
+                        "--method", method, *arguments], stdout=self.log, stderr=self.log)
+
     def login_again(self, name):
         """GNOME reads new extensions at login, so Glim has to be started once before."""
         self.glim()
@@ -296,9 +300,7 @@ def session(name):
         first = s.page("glim.test.first")
         if name == "gnome":
             # It starts with an overview of all windows.
-            subprocess.run(["gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell",
-                            "--method", "org.freedesktop.DBus.Properties.Set", "org.gnome.Shell", "OverviewActive",
-                            "<false>"], stdout=s.log, stderr=s.log)
+            s.shell("org.freedesktop.DBus.Properties.Set", "org.gnome.Shell", "OverviewActive", "<false>")
             time.sleep(1)
         s.glim()
         state = s.look(first)
@@ -349,6 +351,14 @@ def session(name):
         state = s.look(first)
         s.check("works again after a crash", matches(state), brief(state))
         s.release(ALT)
+        if name == "gnome":
+            # The lock screen switches extensions off and on.
+            for action in ("Disable", "Enable"):
+                s.shell(f"org.gnome.Shell.Extensions.{action}Extension", "glim@clover1417.github.io")
+                time.sleep(.5)
+            state = s.look(first)
+            s.check("works again after the lock screen", matches(state), brief(state))
+            s.release(ALT)
         settings = s.start(["glim", "gui"])
         time.sleep(4)
         s.check("opens the settings", settings.poll() is None, f"exit code {settings.poll()}")

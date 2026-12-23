@@ -7,6 +7,7 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
+#include <QSize>
 #include <iostream>
 #include <memory>
 #include <sys/mman.h>
@@ -22,6 +23,10 @@ struct Device {
     virtual void click(int) {}
     virtual void sync() = 0;
 };
+const QSize screen = [] {
+    const auto size = qgetenv("INPUT_SIZE").split('x');
+    return QSize(size.value(0).toInt(), size.value(1).toInt());
+}();
 class X11 : public Device {
     xcb_connection_t* c = xcb_connect(nullptr, nullptr);
     void send(uint8_t type, uint8_t detail, int x = 0, int y = 0) {
@@ -58,7 +63,6 @@ class Wayland : public Device {
     zwp_virtual_keyboard_v1* keyboard = nullptr;
     zwlr_virtual_pointer_v1* pointer = nullptr;
     xkb_state* state = nullptr;
-    const QList<QByteArray> size = qgetenv("INPUT_SIZE").split('x');
     uint32_t now = 0;
     static void add(void* data, wl_registry* registry, uint32_t id, const char* name,
                     uint32_t version) {
@@ -105,8 +109,8 @@ class Wayland : public Device {
             org_kde_kwin_fake_input_pointer_motion_absolute(kwin, wl_fixed_from_int(x),
                                                             wl_fixed_from_int(y));
         else {
-            zwlr_virtual_pointer_v1_motion_absolute(pointer, ++now, x, y, size.value(0, "1920").toInt(),
-                                                    size.value(1, "1080").toInt());
+            zwlr_virtual_pointer_v1_motion_absolute(pointer, ++now, x, y, screen.width(),
+                                                    screen.height());
             zwlr_virtual_pointer_v1_frame(pointer);
         }
         wl_display_flush(display);
@@ -152,8 +156,10 @@ class Gnome : public Device {
         return !session.isEmpty();
     }
     void move(int x, int y) override {
-        call("NotifyPointerMotionRelative", {-10000., -10000.});
-        call("NotifyPointerMotionRelative", {double(x), double(y)});
+        // The corner at the top left would open the overview.
+        call("NotifyPointerMotionRelative", {10000., 10000.});
+        call("NotifyPointerMotionRelative",
+             {double(x + 1 - screen.width()), double(y + 1 - screen.height())});
     }
     void key(uint32_t code, bool down) override {
         call("NotifyKeyboardKeycode", {code, down});

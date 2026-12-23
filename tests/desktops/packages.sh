@@ -8,7 +8,7 @@ arch)
         kglobalaccel kguiaddons kstatusnotifieritem kirigami kirigami-addons qqc2-desktop-style layer-shell-qt tesseract
         tesseract-data-eng libxcb xcb-util-keysyms xcb-util-wm libxkbcommon"
     desktops="python python-dbusmock noto-fonts ttf-dejavu dbus mesa xorg-server-xvfb xorg-xwayland
-        xfwm4 cinnamon marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm
+        xfwm4 cinnamon marco mate-settings-daemon openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm
         kwin gnome-shell sway niri hyprland xwayland-satellite"
     install="pacman -Syu --noconfirm --needed"
     ;;
@@ -21,7 +21,7 @@ debian | ubuntu | linuxmint)
         libxcb-xtest0-dev libxkbcommon-dev qml6-module-qttest qml6-module-org-kde-kirigami qml6-module-org-kde-desktop
         qml6-module-org-kde-kirigamiaddons-formcard qml6-module-qtquick-controls qml6-module-qtquick-layouts"
     desktops="python3 python3-dbusmock fonts-noto-core dbus dbus-x11 libgl1-mesa-dri xvfb xwayland libcap2-bin
-        libglib2.0-bin xfwm4 cinnamon marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm
+        libglib2.0-bin xfwm4 cinnamon marco mate-settings-daemon openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm
         kwin-wayland gnome-shell sway"
     install="apt-get install -y --no-install-recommends"
     apt-get update
@@ -33,7 +33,7 @@ fedora)
         layer-shell-qt-devel tesseract-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel"
     desktops="python3 python3-dbusmock google-noto-sans-fonts dbus-daemon mesa-dri-drivers
         xorg-x11-server-Xvfb xorg-x11-server-Xwayland libcap
-        xfwm4 cinnamon marco openbox i3 bspwm icewm fluxbox herbstluftwm kwin gnome-shell sway niri xwayland-satellite"
+        xfwm4 cinnamon marco mate-settings-daemon openbox i3 bspwm icewm fluxbox herbstluftwm kwin gnome-shell sway niri xwayland-satellite"
     install="dnf install -y --setopt=install_weak_deps=False"
     ;;
 opensuse*)
@@ -43,7 +43,7 @@ opensuse*)
         layer-shell-qt6-devel tesseract-ocr-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel
         libcurl-devel"
     desktops="python3 python3-python-dbusmock google-noto-sans-fonts dbus-1-daemon Mesa-dri xorg-x11-server-Xvfb
-        xwayland libcap-progs xfwm4 marco openbox i3 icewm fluxbox kwin6 gnome-shell sway niri xwayland-satellite"
+        xwayland libcap-progs xfwm4 marco mate-settings-daemon openbox i3 icewm fluxbox kwin6 gnome-shell sway niri xwayland-satellite"
     install="zypper --non-interactive install --no-recommends"
     ;;
 *)
