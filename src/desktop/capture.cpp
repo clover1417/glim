@@ -5,7 +5,7 @@
 #include "screencopy.h"
 #include <QDeadlineTimer>
 #include <QList>
-#include <QMutex>
+#include <QMutexLocker>
 #include <poll.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -15,7 +15,6 @@ namespace {
 struct Toplevel {
     ext_foreign_toplevel_handle_v1* handle;
     QString identifier;
-    bool closed = false;
 };
 struct Output {
     wl_output* handle;
@@ -121,8 +120,8 @@ const zwlr_screencopy_frame_v1_listener screenEvents{
     [](void* d, auto*, uint32_t, uint32_t, uint32_t) { static_cast<Copy*>(d)->ready = true; },
     [](void* d, auto*) { static_cast<Copy*>(d)->failed = true; }};
 const ext_foreign_toplevel_handle_v1_listener toplevelEvents{
-    [](void* d, auto*) { static_cast<Toplevel*>(d)->closed = true; }, [](void*, auto*) {},
-    [](void*, auto*, const char*) {}, [](void*, auto*, const char*) {},
+    [](void*, auto*) {}, [](void*, auto*) {}, [](void*, auto*, const char*) {},
+    [](void*, auto*, const char*) {},
     [](void* d, auto*, const char* id) {
         static_cast<Toplevel*>(d)->identifier = QString::fromUtf8(id);
     }};
@@ -137,27 +136,19 @@ QImage upright(QImage image, uint32_t transform) {
 }
 } // namespace
 struct WaylandCapture::Connection {
-    QMutex mutex;
     wl_display* display = wl_display_connect(nullptr);
     wl_registry* registry = nullptr;
     wl_shm* shm = nullptr;
-    ext_foreign_toplevel_list_v1* list = nullptr;
+    uint32_t list = 0;
     ext_image_copy_capture_manager_v1* copier = nullptr;
     ext_foreign_toplevel_image_capture_source_manager_v1* windowSource = nullptr;
     ext_output_image_capture_source_manager_v1* outputSource = nullptr;
     zwlr_screencopy_manager_v1* screens = nullptr;
-    std::vector<std::unique_ptr<Toplevel>> toplevels;
     std::vector<std::unique_ptr<Output>> outputs;
     Buffer buffer;
 
     template <typename T> void take(T*& slot, uint32_t id, const wl_interface& type, uint32_t version) {
         slot = static_cast<T*>(wl_registry_bind(registry, id, &type, version));
-    }
-    static void announced(void* data, ext_foreign_toplevel_list_v1*,
-                          ext_foreign_toplevel_handle_v1* handle) {
-        auto& self = *static_cast<Connection*>(data);
-        auto& toplevel = self.toplevels.emplace_back(std::make_unique<Toplevel>(handle));
-        ext_foreign_toplevel_handle_v1_add_listener(handle, &toplevelEvents, toplevel.get());
     }
     static void add(void* data, wl_registry*, uint32_t id, const char* type, uint32_t version) {
         auto& self = *static_cast<Connection*>(data);
@@ -179,12 +170,9 @@ struct WaylandCapture::Connection {
                 },
                 [](void*, wl_output*, const char*) {}};
             wl_output_add_listener(output->handle, &listener, output.get());
-        } else if (name == ext_foreign_toplevel_list_v1_interface.name) {
-            self.take(self.list, id, ext_foreign_toplevel_list_v1_interface, 1);
-            static constexpr ext_foreign_toplevel_list_v1_listener listener{
-                announced, [](void*, ext_foreign_toplevel_list_v1*) {}};
-            ext_foreign_toplevel_list_v1_add_listener(self.list, &listener, &self);
-        } else if (name == ext_image_copy_capture_manager_v1_interface.name)
+        } else if (name == ext_foreign_toplevel_list_v1_interface.name)
+            self.list = id;
+        else if (name == ext_image_copy_capture_manager_v1_interface.name)
             self.take(self.copier, id, ext_image_copy_capture_manager_v1_interface, 1);
         else if (name == ext_foreign_toplevel_image_capture_source_manager_v1_interface.name)
             self.take(self.windowSource, id,
@@ -231,11 +219,17 @@ struct WaylandCapture::Connection {
             }
             if (wl_display_read_events(display) < 0 || wl_display_dispatch_pending(display) < 0)
                 return false;
+            // Closed in the middle of a message, which libwayland does not report.
+            if (fd.revents & POLLHUP)
+                break;
         }
         return done && !failed;
     }
-    // Learns about windows and screens that came or went since the last copy.
-    void refresh() {
+    // Learns about screens that came or went since the last copy, and whether the desktop still
+    // answers.
+    bool refresh() {
+        if (!display)
+            return false;
         bool done = false;
         auto* callback = wl_display_sync(display);
         static constexpr wl_callback_listener listener{
@@ -243,11 +237,37 @@ struct WaylandCapture::Connection {
         wl_callback_add_listener(callback, &listener, &done);
         wait(done, false);
         wl_callback_destroy(callback);
-        std::erase_if(toplevels, [](const auto& toplevel) {
-            if (toplevel->closed)
-                ext_foreign_toplevel_handle_v1_destroy(toplevel->handle);
-            return toplevel->closed;
-        });
+        return done;
+    }
+    // The list of windows is closed again at once. Titles change all day, and a desktop drops a
+    // program that does not read about them.
+    QImage window(const QString& identifier, QString& error) {
+        struct List {
+            std::vector<std::unique_ptr<Toplevel>> windows;
+            bool complete = false;
+        } found;
+        ext_foreign_toplevel_list_v1* handle = nullptr;
+        take(handle, list, ext_foreign_toplevel_list_v1_interface, 1);
+        static constexpr ext_foreign_toplevel_list_v1_listener listener{
+            [](void* d, ext_foreign_toplevel_list_v1*, ext_foreign_toplevel_handle_v1* window) {
+                auto& entry =
+                    static_cast<List*>(d)->windows.emplace_back(std::make_unique<Toplevel>(window));
+                ext_foreign_toplevel_handle_v1_add_listener(window, &toplevelEvents, entry.get());
+            },
+            [](void* d, ext_foreign_toplevel_list_v1*) { static_cast<List*>(d)->complete = true; }};
+        ext_foreign_toplevel_list_v1_add_listener(handle, &listener, &found);
+        ext_foreign_toplevel_list_v1_stop(handle);
+        QImage image;
+        if (wait(found.complete, false))
+            for (const auto& entry : found.windows)
+                if (entry->identifier == identifier)
+                    image = copy(ext_foreign_toplevel_image_capture_source_manager_v1_create_source(
+                                     windowSource, entry->handle),
+                                 false, error);
+        for (const auto& entry : found.windows)
+            ext_foreign_toplevel_handle_v1_destroy(entry->handle);
+        ext_foreign_toplevel_list_v1_destroy(handle);
+        return image;
     }
     QImage copy(ext_image_capture_source_v1* source, bool pointer, QString& error) {
         // The first picture of a session comes at once. Later ones wait until something changes.
@@ -312,31 +332,26 @@ struct WaylandCapture::Connection {
 };
 WaylandCapture::WaylandCapture() : c(std::make_unique<Connection>()) {}
 WaylandCapture::~WaylandCapture() = default;
-bool WaylandCapture::windows() const {
-    return c->shm && c->list && c->copier && c->windowSource;
+void WaylandCapture::connect() const {
+    if (!c->refresh())
+        c = std::make_unique<Connection>();
 }
 QImage WaylandCapture::window(const QString& identifier, QString& error) const {
-    QMutexLocker lock(&c->mutex);
-    if (!windows()) {
-        error = "This desktop does not share the pictures of its windows";
-        return {};
-    }
-    c->refresh();
-    for (const auto& toplevel : c->toplevels)
-        if (toplevel->identifier == identifier)
-            return c->copy(ext_foreign_toplevel_image_capture_source_manager_v1_create_source(
-                               c->windowSource, toplevel->handle),
-                           false, error);
+    QMutexLocker lock(&mutex);
+    connect();
+    if (c->shm && c->list && c->copier && c->windowSource)
+        return c->window(identifier, error);
+    error = "This desktop does not share the pictures of its windows";
     return {};
 }
 QImage WaylandCapture::output(const QString& name, QString& error, QRect part, QSize whole) const {
-    QMutexLocker lock(&c->mutex);
+    QMutexLocker lock(&mutex);
+    connect();
     const bool shared = c->copier && c->outputSource;
     if (!c->shm || !(shared || c->screens)) {
         error = "This desktop does not share its screen";
         return {};
     }
-    c->refresh();
     for (const auto& output : c->outputs) {
         if (output->name != name)
             continue;

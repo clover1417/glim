@@ -1,11 +1,13 @@
 // A page of text that tells which of its words is under the pointer. With --copied FILE or
-// --screen FILE it saves the picture in the clipboard or on the screen instead.
+// --screen FILE it saves the picture in the clipboard or on the screen instead. With --titles COUNT
+// it changes its title that often, like a terminal with a progress display does all day.
 #include <QApplication>
 #include <QClipboard>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScreen>
 #include <QTextStream>
+#include <QTimer>
 #include <QWidget>
 class Page : public QWidget {
     QList<std::pair<QRect, QString>> words;
@@ -65,6 +67,19 @@ int main(int argc, char** argv) {
         return !app.clipboard()->image().save(file);
     if (what == "--screen")
         return !app.primaryScreen()->grabWindow(0).save(file);
+    if (what == "--titles") {
+        QWidget window;
+        window.show();
+        QTimer timer;
+        QObject::connect(&timer, &QTimer::timeout, &window, [&, left = file.toInt()]() mutable {
+            for (int i = 0; i < 50; ++i)
+                window.setWindowTitle(QString("Working on step %1").arg(--left));
+            if (left <= 0)
+                app.quit();
+        });
+        timer.start(0);
+        return app.exec();
+    }
     app.setApplicationName(app.arguments().value(1));
     app.setDesktopFileName(app.arguments().value(1));
     Page page;
