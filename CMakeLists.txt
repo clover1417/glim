@@ -150,6 +150,23 @@ if(BUILD_TESTING)
     add_test(NAME glim-settings COMMAND "${QML_TEST_RUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui")
     set_tests_properties(glim-core glim-hover glim-motion glim-offline glim-settings ${PAGE_TESTS} PROPERTIES ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config")
+    # Tools for tests/desktops/run.py, which needs a desktop to run in.
+    pkg_check_modules(INPUT IMPORTED_TARGET xcb-xtest xkbcommon)
+    if(INPUT_FOUND)
+        foreach(protocol fake-input virtual-input)
+            set(source "${CMAKE_CURRENT_SOURCE_DIR}/tests/desktops/${protocol}.xml")
+            add_custom_command(OUTPUT ${protocol}.h ${protocol}.c
+                COMMAND "${WAYLAND_SCANNER}" client-header "${source}" ${protocol}.h
+                COMMAND "${WAYLAND_SCANNER}" private-code "${source}" ${protocol}.c
+                DEPENDS "${source}" VERBATIM)
+            list(APPEND INPUT_PROTOCOLS ${protocol}.h ${protocol}.c)
+        endforeach()
+        add_executable(glim-test-input tests/desktops/input.cpp ${INPUT_PROTOCOLS})
+        target_include_directories(glim-test-input PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+        target_link_libraries(glim-test-input PRIVATE Qt6::DBus PkgConfig::INPUT PkgConfig::XCB PkgConfig::WAYLAND)
+        add_executable(glim-test-page tests/desktops/page.cpp)
+        target_link_libraries(glim-test-page PRIVATE Qt6::Widgets)
+    endif()
     # These two measure time.
     set_tests_properties(glim-hover glim-motion PROPERTIES RUN_SERIAL ON)
 endif()
