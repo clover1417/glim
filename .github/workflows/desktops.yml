@@ -141,7 +141,7 @@ jobs:
       - name: Build
         run: |
           docker exec system cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          docker exec system cmake --build build
+          docker exec system cmake --build build -- -k 0
           sudo chmod -R a+rX .ccache build
       - uses: actions/cache/save@v6
         if: ${{ !cancelled() }}

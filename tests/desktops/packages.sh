@@ -22,7 +22,7 @@ debian | ubuntu | linuxmint)
         qml6-module-org-kde-kirigamiaddons-formcard qml6-module-qtquick-controls qml6-module-qtquick-layouts"
     desktops="python3 python3-dbusmock fonts-noto-core dbus dbus-x11 libgl1-mesa-dri xvfb xwayland libcap2-bin
         libglib2.0-bin xfwm4 cinnamon marco mate-settings-daemon openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm
-        kwin-wayland gnome-shell sway"
+        kwin-wayland kwin-common gnome-shell sway"
     install="apt-get install -y --no-install-recommends"
     apt-get update
     ;;
@@ -33,7 +33,8 @@ fedora)
         layer-shell-qt-devel tesseract-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel"
     desktops="python3 python3-dbusmock google-noto-sans-fonts dbus-daemon mesa-dri-drivers
         xorg-x11-server-Xvfb xorg-x11-server-Xwayland libcap
-        xfwm4 cinnamon marco mate-settings-daemon openbox i3 bspwm icewm fluxbox herbstluftwm kwin gnome-shell sway niri xwayland-satellite"
+        xfwm4 cinnamon cinnamon-settings-daemon marco mate-settings-daemon openbox i3 bspwm icewm fluxbox herbstluftwm
+        kwin gnome-shell sway niri xwayland-satellite"
     install="dnf install -y --setopt=install_weak_deps=False"
     ;;
 opensuse*)
