@@ -85,7 +85,7 @@ Sway::Sway(std::function<void()> changed) : Overlay(std::move(changed)) {
         running = false;
         modifiers = {};
         focus({});
-        retry.start();
+        retry.start(0);
     });
     connect(&events, &QLocalSocket::connected, this, [this] {
         buffer.clear();
@@ -93,12 +93,11 @@ Sway::Sway(std::function<void()> changed) : Overlay(std::move(changed)) {
         running = true;
         survey();
     });
-    retry.setInterval(500);
+    retry.setSingleShot(true);
     connect(&retry, &QTimer::timeout, this, [this] {
+        events.connectToServer(qEnvironmentVariable("SWAYSOCK"));
         if (events.state() == QLocalSocket::UnconnectedState)
-            events.connectToServer(qEnvironmentVariable("SWAYSOCK"));
-        else
-            retry.stop();
+            retry.start(500);
     });
     settle.setInterval(20);
     settle.setSingleShot(true);

@@ -139,7 +139,8 @@ bool Gnome::reportsKeys() const {
     return ready;
 }
 void Gnome::keys(int held, int x, int y) {
-    look(held, {x, y});
+    place = {x, y};
+    look(held, place);
 }
 void Gnome::windows(const QString& text) {
     const auto state = QJsonDocument::fromJson(text.toUtf8()).object();
@@ -171,8 +172,11 @@ void Gnome::pressed(const QString& name, bool down) {
         if (name == QLatin1String(names[chord]))
             fired(Chord(chord), down);
 }
-// The extension reports the pointer by itself while a modifier key is down.
-void Gnome::watch(bool) {}
+// The extension reports the pointer only when a modifier key is pressed and when it moves.
+void Gnome::watch(bool on) {
+    if (on)
+        find(place);
+}
 bool Gnome::grab(Chord chord, const QString& keys) {
     if (chord == Region)
         return false;
