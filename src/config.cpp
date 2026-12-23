@@ -48,7 +48,12 @@ QString removeSection(const QString& text, const QString& section) {
     return out.join('\n').trimmed() + "\n";
 }
 QString configPath() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/glim/glim.conf";
+    // Qt looks at this variable on Linux only.
+    const auto chosen = qEnvironmentVariable("XDG_CONFIG_HOME");
+    return (QDir::isAbsolutePath(chosen)
+                ? chosen
+                : QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)) +
+           "/glim/glim.conf";
 }
 QString templateText() {
     QFile f(":/assets/glim.conf");

@@ -39,7 +39,11 @@ void Tray::sync() {
     bool on = reader.status()["enabled"].toBool();
     pause->setText(on ? "Pause lookup" : "Resume lookup");
     pause->setIcon(QIcon::fromTheme(on ? "media-playback-pause" : "media-playback-start"));
+#ifdef Q_OS_WIN
+    item.setIconByPixmap(on ? QIcon(":/assets/glim.svg") : QIcon::fromTheme("media-playback-pause"));
+#else
     item.setIconByName(on ? "glim-symbolic" : "media-playback-pause-symbolic");
+#endif
     item.setToolTip("glim", "Glim", on ? "Lookup is on" : "Lookup is paused");
 }
 } // namespace glim
