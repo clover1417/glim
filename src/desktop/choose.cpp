@@ -49,7 +49,8 @@ bool Desktop::lay(QWidget& card, QScreen* screen, QPoint corner) {
         return false;
     // A Wayland window cannot place itself. The layer shell measures from a screen corner.
     using Layer = LayerShellQt::Window;
-    auto* layer = Layer::get(card.windowHandle());
+    auto* window = card.windowHandle();
+    auto* layer = Layer::get(window);
     if (layer->scope() != "glim") {
         layer->setScope("glim");
         layer->setLayer(Layer::LayerOverlay);
@@ -57,9 +58,9 @@ bool Desktop::lay(QWidget& card, QScreen* screen, QPoint corner) {
         layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
         layer->setExclusiveZone(-1);
     }
-    if (layer->screen() != screen) {
+    if (window->screen() != screen) {
         card.hide();
-        layer->setScreen(screen);
+        window->setScreen(screen);
     }
     layer->setMargins({corner.x(), corner.y(), 0, 0});
     return true;

@@ -3,7 +3,7 @@ import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 
-FormCard.FormButtonDelegate {
+FormCard.FormTextDelegate {
     id: root
 
     required property string setting
@@ -25,7 +25,13 @@ FormCard.FormButtonDelegate {
     onActiveFocusChanged: if (!activeFocus)
         recording = false
 
-    trailingLogo.visible: false
+    focusPolicy: Qt.StrongFocus
+    background: FormCard.FormDelegateBackground {
+        control: root
+    }
+    Accessible.role: Accessible.Button
+    Accessible.onPressAction: clicked()
+
     trailing: Controls.Label {
         text: root.recording ? (root.combo || "Press keys") : (editor.values[root.setting] ?? "").replace(/\+/g, " + ")
         color: root.recording ? Kirigami.Theme.highlightColor : Kirigami.Theme.disabledTextColor
