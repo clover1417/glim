@@ -9,6 +9,10 @@ on:
       desktops:
         description: Desktops to start. Those that are not installed are skipped.
         default: xfce cinnamon mate lxqt i3 awesome bspwm icewm fluxbox herbstluftwm kde gnome sway niri
+      logs:
+        description: How much of the log of a failed desktop to print
+        type: choice
+        options: [end, all]
 permissions:
   contents: read
 concurrency:
@@ -88,7 +92,8 @@ jobs:
           qt6-base qt6-declarative qt6-wayland kglobalaccel kguiaddons kstatusnotifieritem kirigami kirigami-addons
           layer-shell-qt tesseract tesseract-data-eng libxcb xcb-util-keysyms xcb-util-wm libxkbcommon
           noto-fonts ttf-dejavu dbus mesa xorg-server-xvfb xorg-xwayland
-          xfwm4 cinnamon marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm kwin gnome-shell sway niri python-dbusmock
+          xfwm4 cinnamon marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm kwin gnome-shell sway niri
+          xwayland-satellite python-dbusmock
       - name: Packages for Debian and Ubuntu
         if: matrix.system == 'debian' || matrix.system == 'ubuntu'
         env:
@@ -112,7 +117,7 @@ jobs:
           layer-shell-qt-devel tesseract-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel
           google-noto-sans-fonts dbus-daemon mesa-dri-drivers xorg-x11-server-Xvfb xorg-x11-server-Xwayland
           xfwm4 cinnamon marco openbox i3 bspwm icewm fluxbox herbstluftwm kwin gnome-shell sway niri
-          python3-dbusmock
+          xwayland-satellite python3-dbusmock
       - name: Packages for openSUSE
         if: matrix.system == 'opensuse'
         run: >-
@@ -140,7 +145,7 @@ jobs:
       - name: Desktops
         env:
           DESKTOPS: ${{ inputs.desktops }}
-          GLIM_LOGS: 1
+          GLIM_LOGS: ${{ inputs.logs }}
         run: |
           # A container has no login service, and it may not raise the priority of a compositor.
           mkdir -p /run/dbus
@@ -149,9 +154,12 @@ jobs:
           for desktop in kwin_wayland sway niri gnome-shell; do
             path=$(command -v $desktop) && setcap -r "$path" 2> /dev/null || true
           done
-          python3 tests/desktops/run.py build $DESKTOPS
+          mkdir -p -m 1777 /tmp/.X11-unix
+          useradd -m tester
+          chown -R tester build
+          runuser -u tester -- python3 tests/desktops/run.py build $DESKTOPS
       - name: Test suites
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.logs != 'all' }}
         env:
           LANG: C.UTF-8
         run: ctest --test-dir build --output-on-failure -E 'hover|motion'
