@@ -61,6 +61,10 @@ int main(int argc, char** argv) {
     Page page;
     page.setWindowTitle("Glim test page");
     page.resize(app.arguments().value(2, "1000").toInt(), app.arguments().value(3, "640").toInt());
+#ifdef Q_OS_WIN
+    page.showMaximized();
+#else
     page.show();
+#endif
     return app.exec();
 }

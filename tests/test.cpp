@@ -1,5 +1,9 @@
 #include "card.h"
+#ifdef Q_OS_LINUX
 #include "desktop/hyprland.h"
+#include "desktop/niri.h"
+#include "desktop/sway.h"
+#endif
 #include "lexicon.h"
 #include "lookups.h"
 #include "meaning.h"
@@ -33,6 +37,7 @@ Block line(const QString& text) {
 Page read(const Block& b, const QString& marked, const QHash<QString, QString>& words = {}) {
     return interpret(b, Rendering::read(marked), words);
 }
+#ifdef Q_OS_LINUX
 // Hyprland lists its windows in no useful order.
 void windowsOnHyprland() {
     const auto client = [](const char* name, int left, const char* more) {
@@ -65,10 +70,64 @@ void windowsOnHyprland() {
     check(order({scratch, tiled, away}) == "tiled", "windows of other workspaces are not on screen");
     check(order({scratch, full}, "special:a") == "full scratch", "a special workspace is on top");
 }
+QJsonDocument json(const char* text) {
+    return QJsonDocument::fromJson(text);
+}
+void windowsOnSway() {
+    const auto windows = Sway::visible(json(R"({"type":"root","nodes":[
+        {"type":"output","scale":1.5,"nodes":[{"type":"workspace",
+            "floating_nodes":[{"id":3,"pid":30,"visible":true,"name":"","app_id":"above",
+                "rect":{"x":50,"y":60,"width":200,"height":100}}],
+            "nodes":[
+                {"id":1,"pid":10,"visible":true,"focused":true,"name":"Text","app_id":"editor",
+                    "rect":{"x":100,"y":0,"width":400,"height":300},
+                    "window_rect":{"x":2,"y":20,"width":396,"height":278}},
+                {"id":2,"pid":20,"visible":false,"name":"","app_id":"hidden",
+                    "rect":{"x":0,"y":0,"width":10,"height":10}},
+                {"id":4,"pid":40,"visible":true,"name":"","app_id":null,
+                    "window_properties":{"class":"Old"},
+                    "rect":{"x":500,"y":0,"width":400,"height":300}}]}]}]})")
+                                           .object());
+    QStringList names;
+    for (const auto& window : windows)
+        names << window.name;
+    check(names.join(' ') == "editor Old above", "Sway shows floating windows on top");
+    check(windows[0].rect == QRect(102, 20, 396, 278) && windows[0].surface.scale == 1.5 &&
+              windows[0].surface.focused,
+          "the frame of a window on Sway is left out");
+}
+void windowsOnNiri() {
+    const auto screens = json(R"([{"id":1,"output":"A","is_active":true,"active_window_id":2},
+                                  {"id":2,"output":"A","is_active":false,"active_window_id":4}])");
+    const auto outputs =
+        json(R"({"A":{"logical":{"x":100,"y":0,"width":1536,"height":864,"scale":1.25}}})").object();
+    const auto windows = Niri::visible(json(R"([
+        {"id":1,"title":"","app_id":"one","pid":10,"workspace_id":1,"is_focused":false,
+            "is_floating":false,"layout":{"tile_pos_in_workspace_view":null}},
+        {"id":2,"title":"","app_id":"two","pid":20,"workspace_id":1,"is_focused":false,
+            "is_floating":false,"layout":{"tile_pos_in_workspace_view":null}},
+        {"id":3,"title":"","app_id":"above","pid":30,"workspace_id":1,"is_focused":true,
+            "is_floating":true,"layout":{"tile_pos_in_workspace_view":[10.0,20.0],
+                "window_offset_in_tile":[2.0,2.0],"window_size":[300,200]}},
+        {"id":4,"title":"","app_id":"away","pid":40,"workspace_id":2,"is_focused":false,
+            "is_floating":false,"layout":{"tile_pos_in_workspace_view":null}}])")
+                                           .array(),
+                                       screens.array(), outputs);
+    check(windows.size() == 2 && windows[0].name == "two" && windows[1].name == "above",
+          "niri reads the tiled windows of the workspace on screen as one");
+    check(windows[0].rect == QRect(100, 0, 1536, 864) && windows[0].others == QStringList{"one", "two"},
+          "every application of the workspace is known");
+    check(windows[1].rect == QRect(112, 22, 300, 200), "a floating window on niri has its own place");
+}
+#endif
 int main(int argc, char** argv) {
     Q_INIT_RESOURCE(defaults);
     QApplication app(argc, argv);
+#ifdef Q_OS_LINUX
     windowsOnHyprland();
+    windowsOnSway();
+    windowsOnNiri();
+#endif
     QString err;
     auto source = templateText();
     check(!source.isEmpty(), "configuration resources");

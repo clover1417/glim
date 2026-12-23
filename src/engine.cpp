@@ -12,8 +12,10 @@
 #include <QScreen>
 #include <QStandardPaths>
 #include <QtConcurrentRun>
+#ifdef Q_OS_LINUX
 #include <sys/resource.h>
 #include <unistd.h>
+#endif
 namespace glim {
 Engine::Slot* Engine::at(QPoint position) {
     if (visible && visible->block.indexAt(position) >= 0)
@@ -72,7 +74,12 @@ Engine::Engine(Config cfg) : config(std::move(cfg)) {
     pool.setExpiryTimeout(-1);
     gentle.setMaxThreadCount(1);
     gentle.setExpiryTimeout(-1);
+#ifdef Q_OS_LINUX
+    // Qt leaves the priority of a thread alone here.
     gentle.start([] { setpriority(PRIO_PROCESS, gettid(), 8); });
+#else
+    gentle.setThreadPriority(QThread::LowPriority);
+#endif
     tick.setTimerType(Qt::PreciseTimer);
     tick.setSingleShot(true);
     connect(&tick, &QTimer::timeout, this, [this] { tick.start(step()); });

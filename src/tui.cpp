@@ -912,7 +912,7 @@ struct View {
 namespace glim {
 int terminal() {
     using namespace tui;
-    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
+    if (!Console::attached()) {
         QTextStream(stderr) << "glim tui needs a terminal. Use glim status or glim recent.\n";
         return 1;
     }
@@ -930,10 +930,9 @@ int terminal() {
         auto k = view.term.key(view.request.isValid() ? 25 : idle);
         if (!k.isEmpty())
             view.key(k);
-        if (interrupted == SIGTSTP) {
+        if (Console::paused()) {
             view.term.leave();
-            interrupted = 0;
-            raise(SIGSTOP);
+            Console::pause();
             if (!view.term.enter())
                 return 1;
         }

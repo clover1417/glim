@@ -2,6 +2,7 @@
 #include "engine.h"
 #include "preferences.h"
 #include "tray.h"
+#include "tui/console.h"
 #include <QApplication>
 #include <QFile>
 #include <QJsonArray>
@@ -13,7 +14,6 @@
 #include <QStandardPaths>
 #include <QThread>
 #include <QTimer>
-#include <unistd.h>
 namespace glim {
 static QString endpoint() {
     return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/glim.sock";
@@ -146,7 +146,7 @@ int main(int argc, char** argv) {
         QTextStream(stderr) << msg << Qt::endl;
         return 1;
     };
-    if (verb == "tui" || (argc == 1 && isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)))
+    if (verb == "tui" || (argc == 1 && tui::Console::attached()))
         return terminal();
     if (verb == "help" || verb == "--help" || verb == "-h") {
         out << help;
@@ -215,6 +215,10 @@ int main(int argc, char** argv) {
         if (!cfg && verb != "gui")
             return fail(error);
         if (verb == "serve") {
+#ifdef Q_OS_WIN
+            // The reader outlives the terminal it was started from.
+            FreeConsole();
+#endif
             QApplication::setQuitOnLastWindowClosed(false);
             return serve(*cfg);
         }

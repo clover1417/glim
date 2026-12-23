@@ -9,6 +9,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+class QScreen;
+class QWidget;
 namespace glim {
 struct Target {
     quint32 id = 0;
@@ -76,7 +78,9 @@ class Desktop : public QObject {
     QVector<Window> stack; // The windows on screen, the topmost last.
     QRect area;            // The whole desktop, in the units of its windows.
     enum Key { Alt = 1, Control = 2, Shift = 4, Meta = 8 };
-    void arrange(QVector<Window> windows);
+    // Orders the windows from the lowest to the topmost. On some desktops the picture of a window
+    // is the screen, so that others can be in front of it.
+    void arrange(QVector<Window> windows, bool shared = false);
     void look(int keys, QPoint position);
     void find(QPoint position);
     // How long the keys have to be down before the card opens.
@@ -99,6 +103,8 @@ class Desktop : public QObject {
     // Tell where the pointer is until this is called again.
     virtual void watch(bool on) = 0;
     virtual Capture capture(const Window& window) const = 0;
+    // Where a point of the desktop is for the card.
+    virtual QPoint logical(QPoint position) const;
 
   public:
     explicit Desktop(std::function<void()> changed);
@@ -106,6 +112,8 @@ class Desktop : public QObject {
     static std::unique_ptr<Desktop> open(std::function<void()> changed);
     // Whether the card is part of the desktop instead of an X11 window.
     static bool layered();
+    // Places the card if a window cannot do that itself.
+    static bool lay(QWidget& card, QScreen* screen, QPoint corner);
     virtual QString name() const = 0;
     virtual bool available() const = 0;
     // Whether modifier keys are announced.
