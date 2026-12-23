@@ -40,7 +40,8 @@ void Tray::sync() {
     pause->setText(on ? "Pause lookup" : "Resume lookup");
     pause->setIcon(QIcon::fromTheme(on ? "media-playback-pause" : "media-playback-start"));
 #ifdef Q_OS_WIN
-    item.setIconByPixmap(on ? QIcon(":/assets/glim.svg") : QIcon::fromTheme("media-playback-pause"));
+    const QIcon icon(":/assets/glim.svg");
+    item.setIconByPixmap(on ? icon : QIcon(icon.pixmap(64, QIcon::Disabled)));
 #else
     item.setIconByName(on ? "glim-symbolic" : "media-playback-pause-symbolic");
 #endif

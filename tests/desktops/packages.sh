@@ -5,7 +5,7 @@ set -e
 case "$ID" in
 arch)
     libraries="gcc cmake ninja ccache pkgconf wayland wayland-protocols qt6-base qt6-declarative qt6-wayland
-        kglobalaccel kguiaddons kstatusnotifieritem kirigami kirigami-addons layer-shell-qt tesseract
+        kglobalaccel kguiaddons kstatusnotifieritem kirigami kirigami-addons qqc2-desktop-style layer-shell-qt tesseract
         tesseract-data-eng libxcb xcb-util-keysyms xcb-util-wm libxkbcommon"
     desktops="python python-dbusmock noto-fonts ttf-dejavu dbus mesa xorg-server-xvfb xorg-xwayland
         xfwm4 cinnamon marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm
@@ -18,10 +18,10 @@ debian | ubuntu | linuxmint)
         qt6-base-dev qt6-declarative-dev qt6-wayland qt6-declarative-dev-tools libqt6sql6-sqlite
         libkf6globalaccel-dev libkf6guiaddons-dev libkf6statusnotifieritem-dev libkirigami-dev
         kirigami-addons-dev liblayershellqtinterface-dev libtesseract-dev libxcb-xinput-dev libxcb-keysyms1-dev
-        libxcb-xtest0-dev libxkbcommon-dev qml6-module-qttest qml6-module-org-kde-kirigami
+        libxcb-xtest0-dev libxkbcommon-dev qml6-module-qttest qml6-module-org-kde-kirigami qml6-module-org-kde-desktop
         qml6-module-org-kde-kirigamiaddons-formcard qml6-module-qtquick-controls qml6-module-qtquick-layouts"
     desktops="python3 python3-dbusmock fonts-noto-core dbus dbus-x11 libgl1-mesa-dri xvfb xwayland libcap2-bin
-        libglib2.0-bin xfwm4 muffin marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm
+        libglib2.0-bin xfwm4 cinnamon marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm
         kwin-wayland gnome-shell sway"
     install="apt-get install -y --no-install-recommends"
     apt-get update
@@ -29,8 +29,8 @@ debian | ubuntu | linuxmint)
 fedora)
     libraries="git gcc-c++ cmake ninja-build ccache pkgconf-pkg-config wayland-devel qt6-qtbase-devel
         qt6-qtdeclarative-devel qt6-qtwayland kf6-kglobalaccel-devel kf6-kguiaddons-devel
-        kf6-kstatusnotifieritem-devel kf6-kirigami-devel kf6-kirigami-addons-devel layer-shell-qt-devel
-        tesseract-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel"
+        kf6-kstatusnotifieritem-devel kf6-kirigami-devel kf6-kirigami-addons-devel kf6-qqc2-desktop-style
+        layer-shell-qt-devel tesseract-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel"
     desktops="python3 python3-dbusmock google-noto-sans-fonts dbus-daemon mesa-dri-drivers
         xorg-x11-server-Xvfb xorg-x11-server-Xwayland libcap
         xfwm4 cinnamon marco openbox i3 bspwm icewm fluxbox herbstluftwm kwin gnome-shell sway niri xwayland-satellite"
@@ -39,8 +39,8 @@ fedora)
 opensuse*)
     libraries="git gcc-c++ cmake ninja ccache pkgconf gzip tar wayland-devel qt6-base-devel qt6-declarative-devel
         qt6-wayland qt6-declarative-tools qt6-sql-sqlite kf6-kglobalaccel-devel kf6-kguiaddons-devel
-        kf6-kstatusnotifieritem-devel kf6-kirigami-devel kirigami-addons6-devel layer-shell-qt6-devel
-        tesseract-ocr-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel"
+        kf6-kstatusnotifieritem-devel kf6-kirigami-devel kirigami-addons6-devel kf6-qqc2-desktop-style
+        layer-shell-qt6-devel tesseract-ocr-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel"
     desktops="python3 python3-python-dbusmock google-noto-sans-fonts dbus-1-daemon Mesa-dri xorg-x11-server-Xvfb
         xwayland libcap-progs xfwm4 marco openbox i3 icewm fluxbox kwin6 gnome-shell sway niri xwayland-satellite"
     install="zypper --non-interactive install --no-recommends"

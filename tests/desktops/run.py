@@ -12,13 +12,14 @@ import os
 import select
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-ESC, ALT, CTRL, F6, F8 = 1, 56, 29, 64, 66
+ALT, CTRL, F6, F8 = 56, 29, 64, 66
 WIDTH, HEIGHT = 1920, 1080
 WINDOWS = sys.platform == "win32"
 if WINDOWS:
@@ -49,6 +50,24 @@ WAYLAND = {
     "niri": (["niri", "-c", str(HERE / "niri.kdl")], "kde", "wayland"),
     "hyprland": (["Hyprland", "--config", str(HERE / "hyprland.lua")], "kde", "wayland"),
 }
+# The shortcuts of the outer desktop would never reach the inner one.
+OUTER = {
+    "kwinrulesrc": """[General]
+count=1
+rules=1
+[1]
+Description=The inner desktop fills the screen
+fullscreen=true
+fullscreenrule=2
+wmclassmatch=0
+""",
+    "kglobalshortcutsrc": """[kwin]
+Window Resize=none,Alt+F8,Resize Window
+""",
+}
+# A pointer of one clear pixel, in the format of libXcursor.
+CLEAR = struct.pack("<4s3I3I9II", b"Xcur", 16, 0x10000, 1, 0xfffd0002, 24, 28,
+                    36, 0xfffd0002, 24, 1, 1, 1, 0, 0, 0, 0)
 DESKTOP_NAME = {"kde": "KDE", "gnome": "GNOME", "hyprland": "Hyprland", "plasma-x11": "KDE"}
 
 
@@ -86,7 +105,17 @@ class Session:
     def wayland(self, name, outer=None):
         command, inside, keyboard = WAYLAND[name]
         if inside and not outer:
+            settings = Path(os.environ["HOME"]) / ".config"
+            settings.mkdir()
+            for file, text in OUTER.items():
+                (settings / file).write_text(text)
             self.wayland(inside, name)
+            self.outer = os.environ["WAYLAND_DISPLAY"]
+        if name == "sway":
+            pointers = Path(os.environ["HOME"]) / ".icons/clear/cursors"
+            pointers.mkdir(parents=True)
+            for shape in ("default", "left_ptr", "text"):
+                (pointers / shape).write_bytes(CLEAR)
         taken = displays()
         sockets = set(self.runtime.glob("wayland-*[0-9]")) | set(self.runtime.glob("glim-test"))
         os.environ["XDG_CURRENT_DESKTOP"] = DESKTOP_NAME.get(name, name)
@@ -237,16 +266,24 @@ def session(name):
     try:
         kind = name if WINDOWS else s.wayland(name) if name in WAYLAND else s.x11(name)
         if name == "gnome":
+            # A new user is greeted by a dialog that takes the keyboard and the pointer.
+            subprocess.run(["gsettings", "set", "org.gnome.shell", "welcome-dialog-last-shown-version", "999"],
+                           stderr=s.log)
             kind = s.login_again(name)
-        s.keyboard = subprocess.Popen(["glim-test-input", kind], stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, stderr=s.log, text=True)
+        # niri hands the keys of a virtual keyboard to the application without looking at them.
+        display = {"WAYLAND_DISPLAY": s.outer} if name == "niri" else {}
+        s.keyboard = subprocess.Popen(["glim-test-input", kind], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=s.log, text=True, env={**os.environ, **display})
         s.children.append(s.keyboard)
         if s.answer() != "ready":
             raise RuntimeError("no fake keyboard on this desktop")
         first = s.page("glim.test.first")
         if name == "gnome":
             # It starts with an overview of all windows.
-            s.input("down", ESC, "up", ESC, "wait", 500)
+            subprocess.run(["gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell",
+                            "--method", "org.freedesktop.DBus.Properties.Set", "org.gnome.Shell", "OverviewActive",
+                            "<false>"], stdout=s.log, stderr=s.log)
+            time.sleep(1)
         s.glim()
         state = s.look(first)
         s.check(f"looks up a word ({state.get('backend')}, first card after {state['card_open_ms']:.0f} ms)",
@@ -317,7 +354,7 @@ def main():
         sys.exit(session(sys.argv[3]) > 0)
     if WINDOWS:
         home = tempfile.mkdtemp(prefix="glim-")
-        os.environ.update(HOME=home, XDG_CONFIG_HOME=home, PATH=f"{build};{os.environ['PATH']}")
+        os.environ.update(HOME=home, XDG_CONFIG_HOME=home, QT_FORCE_STDERR_LOGGING="1", PATH=f"{build};{os.environ['PATH']}")
         print("windows", flush=True)
         failed = session("windows")
         print((Path(home) / "log.txt").read_text(errors="replace")[-3000:] if failed else "all passed")

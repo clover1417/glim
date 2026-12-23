@@ -125,7 +125,11 @@ class Gnome : public Device {
         auto message = QDBusMessage::createMethodCall("org.gnome.Mutter.RemoteDesktop", session,
                                                       "org.gnome.Mutter.RemoteDesktop.Session", method);
         message.setArguments(arguments);
-        return QDBusConnection::sessionBus().call(message).type() == QDBusMessage::ReplyMessage;
+        const auto answer = QDBusConnection::sessionBus().call(message);
+        if (answer.type() == QDBusMessage::ReplyMessage)
+            return true;
+        std::cerr << method << ": " << answer.errorMessage().toStdString() << std::endl;
+        return false;
     }
 
   public:
