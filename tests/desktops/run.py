@@ -49,6 +49,21 @@ WAYLAND = {
     "niri": (["niri", "-c", str(HERE / "niri.kdl")], "kde", "wayland"),
     "hyprland": (["Hyprland", "--config", str(HERE / "hyprland.lua")], "kde", "wayland"),
 }
+# The shortcuts of the outer desktop would never reach the inner one.
+OUTER = {
+    "kwinrulesrc": """[General]
+count=1
+rules=1
+[1]
+Description=The inner desktop fills the screen
+fullscreen=true
+fullscreenrule=2
+wmclassmatch=0
+""",
+    "kglobalshortcutsrc": """[kwin]
+Window Resize=none,Alt+F8,Resize Window
+""",
+}
 DESKTOP_NAME = {"kde": "KDE", "gnome": "GNOME", "hyprland": "Hyprland", "plasma-x11": "KDE"}
 
 
@@ -86,7 +101,12 @@ class Session:
     def wayland(self, name, outer=None):
         command, inside, keyboard = WAYLAND[name]
         if inside and not outer:
+            settings = Path(os.environ["HOME"]) / ".config"
+            settings.mkdir()
+            for file, text in OUTER.items():
+                (settings / file).write_text(text)
             self.wayland(inside, name)
+            self.outer = os.environ["WAYLAND_DISPLAY"]
         taken = displays()
         sockets = set(self.runtime.glob("wayland-*[0-9]")) | set(self.runtime.glob("glim-test"))
         os.environ["XDG_CURRENT_DESKTOP"] = DESKTOP_NAME.get(name, name)
@@ -238,8 +258,10 @@ def session(name):
         kind = name if WINDOWS else s.wayland(name) if name in WAYLAND else s.x11(name)
         if name == "gnome":
             kind = s.login_again(name)
-        s.keyboard = subprocess.Popen(["glim-test-input", kind], stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, stderr=s.log, text=True)
+        # niri hands the keys of a virtual keyboard to the application without looking at them.
+        display = {"WAYLAND_DISPLAY": s.outer} if name == "niri" else {}
+        s.keyboard = subprocess.Popen(["glim-test-input", kind], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=s.log, text=True, env={**os.environ, **display})
         s.children.append(s.keyboard)
         if s.answer() != "ready":
             raise RuntimeError("no fake keyboard on this desktop")

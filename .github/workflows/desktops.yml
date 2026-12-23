@@ -13,6 +13,7 @@ on:
         description: How much of the log of a failed desktop to print
         type: choice
         options: [end, all]
+        default: end
 permissions:
   contents: read
 concurrency:
