@@ -127,8 +127,12 @@ int main(int argc, char** argv) {
     QString verb = argc > 1 ? QString::fromLocal8Bit(argv[1]) : "help";
     bool ui = verb == "serve" || verb == "gui";
     qputenv("OMP_THREAD_LIMIT", "1");
-    if (verb == "serve" && !qEnvironmentVariableIsEmpty("DISPLAY"))
-        qputenv("QT_QPA_PLATFORM", "xcb");
+    if (verb == "serve") {
+        if (Desktop::layered())
+            qputenv("QT_QPA_PLATFORM", "wayland");
+        else if (!qEnvironmentVariableIsEmpty("DISPLAY"))
+            qputenv("QT_QPA_PLATFORM", "xcb");
+    }
     QCoreApplication::setApplicationName("glim");
     QCoreApplication::setOrganizationName("glim");
     std::unique_ptr<QCoreApplication> app;
