@@ -6,9 +6,13 @@
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QRegularExpression>
+#include <QSslConfiguration>
 #include <QUrlQuery>
 namespace glim {
 namespace {
+const QString service = "translate.googleapis.com";
+// Qt closes an unused connection after two minutes.
+constexpr int connectionLife = 110000;
 QString clean(QString s) {
     return s.remove(QChar(0x200b)).normalized(QString::NormalizationForm_C).trimmed();
 }
@@ -37,7 +41,7 @@ Definition definition(const QJsonArray& a) {
     return d;
 }
 QNetworkRequest query(const QString& method, const QList<QPair<QString, QString>>& options) {
-    QUrl url("https://translate.googleapis.com/translate_a/" + method);
+    QUrl url("https://" + service + "/translate_a/" + method);
     QUrlQuery args("client=gtx&sl=en&tl=vi");
     for (const auto& [name, value] : options)
         args.addQueryItem(name, value);
@@ -52,6 +56,14 @@ Translation::Translation() {
     taggerReady();
     dictionaryReady();
 }
+void Translation::connect() {
+    if (!connected.hasExpired() || !resting.hasExpired())
+        return;
+    connected.setRemainingTime(connectionLife);
+    auto ssl = QSslConfiguration::defaultConfiguration();
+    ssl.setAllowedNextProtocols({QSslConfiguration::ALPNProtocolHTTP2, "http/1.1"});
+    http.connectToHostEncrypted(service, 443, ssl);
+}
 void Translation::rest(int asked) {
     constexpr int first = 2000, longest = 60000;
     resting.setRemainingTime(
@@ -59,10 +71,13 @@ void Translation::rest(int asked) {
 }
 void Translation::receive(QNetworkReply* reply, Reply done) {
     ++requests;
+    connected.setRemainingTime(connectionLife);
     QObject::connect(reply, &QNetworkReply::finished, reply, [this, reply, done] {
         QJsonArray payload;
         if (reply->error() == QNetworkReply::NoError)
             payload = QJsonDocument::fromJson(reply->readAll()).array();
+        if (reply->error() != QNetworkReply::NoError)
+            connected.setRemainingTime(0);
         if (payload.isEmpty())
             rest(reply->rawHeader("Retry-After").toInt() * 1000);
         else

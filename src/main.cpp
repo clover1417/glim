@@ -13,7 +13,6 @@
 #include <QStandardPaths>
 #include <QThread>
 #include <QTimer>
-#include <unistd.h>
 namespace glim {
 static QString endpoint() {
     return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/glim.sock";
@@ -29,6 +28,7 @@ static int serve(Config cfg) {
         return 1;
     Engine engine(std::move(cfg));
     Tray tray(engine);
+    engine.shareText([&](const QString& message) { tray.tell(message); });
     QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
         auto* socket = server.nextPendingConnection();
         if (!socket)
@@ -204,7 +204,6 @@ int main(int argc, char** argv) {
         if (!cfg && verb != "gui")
             return fail(error);
         if (verb == "serve") {
-            nice(8);
             QApplication::setQuitOnLastWindowClosed(false);
             return serve(*cfg);
         }
@@ -238,6 +237,8 @@ int main(int argc, char** argv) {
                 << response["expand"].toString() << Qt::endl;
         if (!response["warning"].toString().isEmpty())
             out << response["warning"].toString() << Qt::endl;
+        if (!response["notice"].toString().isEmpty())
+            out << response["notice"].toString() << Qt::endl;
     }
     return 0;
 }

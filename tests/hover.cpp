@@ -102,6 +102,7 @@ QStringList Screen::apps() const {
     return {};
 }
 Translation::Translation() = default;
+void Translation::connect() {}
 void Translation::translate(const Block& b, std::function<void(const Page&)> done, Page*) {
     ++sent;
     prepared = b.text;
@@ -243,16 +244,22 @@ int main(int argc, char** argv) {
     cfg.prefetch = false;
     Engine patient(cfg);
     const QPoint word(150, 714);
+    const int translated = sent;
     pointer = {word, true};
-    until([] { return false; }, 150);
+    bool shown = false;
+    until([&] { return shown |= patient.status()["visible"].toBool(); }, 150);
     pointer.held = false;
-    until([] { return false; }, 200);
-    check(patient.status()["scans"].toInt() == 0, "a quick press never reads the screen");
+    until([&] { return shown |= patient.status()["visible"].toBool(); }, 400);
+    check(!shown && sent == translated, "a quick press shows nothing and sends nothing");
     QElapsedTimer hold;
     hold.start();
     pointer = {word, true};
-    check(until([&] { return patient.status()["visible"].toBool(); }, 1500) && hold.elapsed() >= 260,
-          "a longer press shows the card");
+    until([] { return false; }, 200);
+    const int read = patient.status()["scans"].toInt();
+    check(read > 0 && sent == translated, "the text is read while the delay runs");
+    check(until([&] { return patient.status()["visible"].toBool(); }, 1500) && hold.elapsed() >= 260 &&
+              patient.status()["scans"].toInt() == read,
+          "a longer press shows that reading");
     pointer.held = false;
     check(until([&] { return !patient.status()["visible"].toBool(); }, 500), "release after the delay");
     hold.restart();

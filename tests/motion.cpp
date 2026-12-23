@@ -126,6 +126,7 @@ QStringList Screen::apps() const {
     return {};
 }
 Translation::Translation() = default;
+void Translation::connect() {}
 void Translation::translate(const Block& b, std::function<void(const Page&)> done, Page*) {
     sent++;
     prepared = b.text;

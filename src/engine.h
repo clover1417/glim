@@ -14,6 +14,7 @@
 #include <QTimer>
 #include <array>
 #include <atomic>
+#include <functional>
 #include <optional>
 namespace glim {
 class Engine : public QObject {
@@ -55,12 +56,18 @@ class Engine : public QObject {
         QRect area;
         QImage pixels;
     } review;
+    // Read while the hold delay runs. Shown once the keys have stayed down.
+    std::optional<Look> ahead;
     Config config;
     Screen screen;
     Translation web;
     Reader reader;
     Card card;
-    QThreadPool pool, glance;
+    // Games are read on a thread of low priority. Elsewhere the user waits for the answer.
+    QThreadPool pool, glance, gentle;
+    QThreadPool& readers() {
+        return target.game ? gentle : pool;
+    }
     QTimer tick, debounce;
     QElapsedTimer clock;
     QFileSystemWatcher files;
@@ -78,15 +85,16 @@ class Engine : public QObject {
     QString detailKey;
     bool expanded = false, enabled = true, busy = false, verifying = false, early = false;
     qint64 nextPrefetch = 0, nextVerify = 0, nextHover = 0;
+    int misses = 0;
     quint64 generation = 0;
     std::atomic<quint64> scans = 0;
     qint64 alertUntil = 0;
     QDateTime terms;
     double lastPrep = 0, lastPaint = 0;
     qint64 heldAt = 0;
-    bool timing = false, firstMeaning = false;
-    double firstPaint = 0;
-    QString warning, shotError;
+    bool timing = false, opened = false, firstMeaning = false;
+    double firstCard = 0, firstPaint = 0;
+    QString warning, shotError, notice;
     qint64 keepUntil = 0;
     int copies = 0;
     qint64 reportDue = -1;
@@ -129,6 +137,9 @@ class Engine : public QObject {
     ~Engine() override;
     QString reload();
     void setEnabled(bool value);
+    // Lets applications hand over their exact text. Calls told with a message for the user
+    // if open applications have to start again first.
+    void shareText(std::function<void(const QString&)> told);
     QJsonObject status() const;
     QStringList apps() const;
 };

@@ -15,7 +15,7 @@ class Translation {
     QHash<QString, QList<std::function<void(const Page&)>>> waiting;
     QHash<QString, QList<std::function<void(const Definition&)>>> details;
     int failures = 0;
-    QDeadlineTimer resting{0};
+    QDeadlineTimer resting{0}, connected{0};
     using Reply = std::function<void(const QJsonArray&)>;
     void receive(QNetworkReply* reply, Reply done);
     void rest(int asked = 0);
@@ -32,6 +32,8 @@ class Translation {
     int size() const {
         return pages.size();
     }
+    // Opens the connection, so that the first request does not wait for the handshakes.
+    void connect();
     // Milliseconds until the service should be asked again after a failure.
     int pause() const {
         return int(resting.remainingTime());
