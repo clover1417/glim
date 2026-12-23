@@ -1,4 +1,5 @@
 #include "card.h"
+#include "acronyms.h"
 #include "meaning.h"
 #include <QApplication>
 #include <QPainter>
@@ -21,6 +22,10 @@ struct Row {
     int gap;
 };
 
+QColor mixed(const QColor& a, const QColor& b) {
+    return QColor::fromRgbF((a.redF() + b.redF()) / 2, (a.greenF() + b.greenF()) / 2,
+                            (a.blueF() + b.blueF()) / 2);
+}
 QTextLayout::FormatRange underline(const Gloss& gloss, bool compact, const QColor& ink) {
     int first = 0, end = gloss.word.size();
     while (first < end && !gloss.word[first].isLetterOrNumber())
@@ -54,8 +59,9 @@ QImage Card::render(const Style& s, const Gloss& g, bool expanded, const Definit
     const auto original = g.original.isEmpty() ? entry.original : g.original;
     const auto headline = g.contextual.isEmpty() ? original : g.contextual;
     const auto title = g.provisional && !original.isEmpty() ? "Gốc: " + original : headline;
-    add(title.isEmpty() ? QStringLiteral("…") : title, qRound(em * 1.3125), QFont::DemiBold, s.accent,
-        0);
+    // The meaning takes its full colour once the service has confirmed it.
+    add(title.isEmpty() ? QStringLiteral("…") : title, qRound(em * 1.3125), QFont::DemiBold,
+        g.draft ? mixed(s.accent, s.muted) : s.accent, 0);
     auto same = [](QString a, QString b) {
         static const QRegularExpression terminal(R"([.,;:!?]+$)");
         return a.simplified().remove(terminal).compare(b.simplified().remove(terminal),
@@ -63,8 +69,12 @@ QImage Card::render(const Style& s, const Gloss& g, bool expanded, const Definit
     };
     if (!same(g.usage, headline))
         add(g.usage, em, QFont::Medium, s.foreground, 1);
-    if (!g.expansion.isEmpty())
+    if (!sameLetters(g.expansion, headline))
         add(g.expansion, em - 2, QFont::Normal, s.foreground, 2);
+    // A name that is the same in both languages needs a word of explanation.
+    const bool unexplained = sameLetters(g.expansion, headline) || sameLetters(g.word, headline);
+    if (unexplained || expanded)
+        add(g.about, em - 2, QFont::Normal, s.foreground, 2);
     if (!g.provisional && g.expansion.isEmpty() &&
         (expanded || (!original.isEmpty() && !same(original, headline) && !same(original, g.usage))))
         add("Gốc: " + (original.isEmpty() ? QStringLiteral("…") : original), em - 2, QFont::Normal,
@@ -77,16 +87,20 @@ QImage Card::render(const Style& s, const Gloss& g, bool expanded, const Definit
         rule = rows.size();
         auto detail = g.word;
         detail.remove(QRegularExpression(R"([.,!?;:]+$)"));
-        if (!entry.type.isEmpty())
+        if (!entry.type.isEmpty() && g.expansion.isEmpty())
             detail += "   " + entry.type;
         if (!entry.sound.isEmpty())
             detail += "   /" + entry.sound + "/";
         add(detail, em, QFont::DemiBold, s.foreground, 20);
         add(g.note, em - 1, QFont::Normal, s.foreground, 5);
-        add(entry.meaning, em - 1, QFont::Normal, s.foreground, 6);
-        add(entry.example, em - 2, QFont::Normal, s.muted, 5);
-        if (!same(entry.alternatives, headline) && !same(entry.alternatives, original))
-            add(entry.alternatives, em - 1, QFont::Normal, s.accent, 6);
+        // A dictionary entry for the letters of an acronym is about another word.
+        if (g.expansion.isEmpty()) {
+            add(entry.meaning, em - 1, QFont::Normal, s.foreground, 6);
+            add(entry.example, em - 2, QFont::Normal, s.muted, 5);
+            if (!same(entry.alternatives, headline) && !same(entry.alternatives, original))
+                add(entry.alternatives, em - 1, QFont::Normal, s.accent, 6);
+        } else if (!g.others.isEmpty())
+            add("Nghĩa khác: " + g.others, em - 1, QFont::Normal, s.foreground, 6);
         if (!g.before.isEmpty() || !g.after.isEmpty()) {
             sentenceRow = rows.size();
             add(g.before + g.word + g.after, em - 1, QFont::Normal, s.muted, 12);

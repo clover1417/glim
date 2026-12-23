@@ -120,4 +120,29 @@ Definition localEntry(const QString& key, const QString& part) {
     entries.insert(cacheKey, new Definition(result));
     return result;
 }
+QVector<AcronymSense> acronymSenses(const QString& spelling) {
+    QVector<AcronymSense> result;
+    if (!dictionaryReady())
+        return result;
+    QSqlQuery row(lexicon());
+    row.prepare("SELECT expansion,meaning,note,about,field,spread,evidence,unit FROM acronyms "
+                "WHERE spelling = ? ORDER BY rowid");
+    row.addBindValue(spelling);
+    if (row.exec())
+        while (row.next())
+            result.append({row.value(0).toString(), row.value(1).toString(), row.value(2).toString(),
+                           row.value(3).toString(), row.value(4).toString(), row.value(5).toInt(),
+                           row.value(6).toInt(), row.value(7).toBool()});
+    return result;
+}
+QHash<QString, QStringList> fieldWords() {
+    QHash<QString, QStringList> result;
+    if (!dictionaryReady())
+        return result;
+    QSqlQuery row(lexicon());
+    if (row.exec("SELECT name,words FROM fields"))
+        while (row.next())
+            result.insert(row.value(0).toString(), row.value(1).toString().split(' '));
+    return result;
+}
 } // namespace glim

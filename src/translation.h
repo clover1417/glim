@@ -3,6 +3,7 @@
 #include <QCache>
 #include <QDeadlineTimer>
 #include <QNetworkAccessManager>
+#include <QThreadPool>
 class QNetworkReply;
 #include <functional>
 namespace glim {
@@ -16,6 +17,7 @@ class Translation {
     QHash<QString, QList<std::function<void(const Definition&)>>> details;
     int failures = 0;
     QDeadlineTimer resting{0}, connected{0};
+    QThreadPool worker;
     using Reply = std::function<void(const QJsonArray&)>;
     void receive(QNetworkReply* reply, Reply done);
     void rest(int asked = 0);

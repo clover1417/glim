@@ -1,5 +1,6 @@
 #include "engine.h"
 #include "lexicon.h"
+#include "offline.h"
 #include "phrases.h"
 #include <QClipboard>
 #include <QCursor>
@@ -495,6 +496,9 @@ Engine::Look Engine::inspect(Look look, const Camera& camera) {
         const auto current = camera(rect);
         look.state = current.isNull() ? Change::Gone : look.track.compare(current, rect.topLeft());
     }
+    // The card can then open with the meaning in this sentence.
+    if (look.block.indexAt(point) >= 0)
+        Offline::shared().prepare(look.block);
     look.outcome = Look::Outcome::Read;
     return look;
 }

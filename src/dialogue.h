@@ -31,8 +31,11 @@ struct Gloss {
     QString before, word, after;
     QString contextual, original, sentence;
     QString phrase, usage, note, part, expansion;
+    QString about;  // What the thing behind an acronym is.
+    QString others; // What else its letters stand for.
     int focus = 0, length = 0;
-    bool provisional = false;
+    bool provisional = false; // Only a dictionary sense, before the sentence is translated.
+    bool draft = false;       // Translated on this computer, before the service answers.
 };
 struct Definition {
     QString sound, type, meaning, example, alternatives, original;
