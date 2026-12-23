@@ -45,8 +45,7 @@ WAYLAND = {
     "kde": (["kwin_wayland", "--no-lockscreen", "--no-kactivities", "--virtual", "--xwayland",
              "--width", str(WIDTH), "--height", str(HEIGHT), "--socket", "glim-test"], None, "wayland"),
     "gnome": (["gnome-shell", "--headless", "--wayland", "--wayland-display", "glim-test",
-               "--virtual-monitor", f"{WIDTH}x{HEIGHT}",
-               *(["--unsafe-mode"] if os.environ.get("GLIM_LOGS") else [])], None, "gnome"),
+               "--virtual-monitor", f"{WIDTH}x{HEIGHT}"], None, "gnome"),
     "sway": (["sway", "-c", str(HERE / "sway.conf")], None, "wayland"),
     "niri": (["niri", "-c", str(HERE / "niri.kdl")], "kde", "wayland"),
     "hyprland": (["Hyprland", "--config", str(HERE / "hyprland.lua")], "kde", "wayland"),
@@ -153,8 +152,9 @@ class Session:
         return keyboard
 
     def shell(self, method, *arguments):
-        subprocess.run(["gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell",
-                        "--method", method, *arguments], stdout=self.log, stderr=self.log)
+        return subprocess.run(["gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path",
+                               "/org/gnome/Shell", "--method", method, *arguments], stdout=subprocess.PIPE,
+                              stderr=self.log, text=True).stdout
 
     def login_again(self, name):
         """GNOME reads new extensions at login, so Glim has to be started once before."""
@@ -300,19 +300,16 @@ def session(name):
             raise RuntimeError("no fake keyboard on this desktop")
         first = s.page("glim.test.first")
         if name == "gnome":
-            # It starts with an overview of all windows.
-            s.shell("org.freedesktop.DBus.Properties.Set", "org.gnome.Shell", "OverviewActive", "<false>")
-            time.sleep(1)
+            # It starts with an overview of all windows, which cannot be closed while it opens.
+            for _ in range(20):
+                s.shell("org.freedesktop.DBus.Properties.Set", "org.gnome.Shell", "OverviewActive", "<false>")
+                time.sleep(.5)
+                if "false" in s.shell("org.freedesktop.DBus.Properties.Get", "org.gnome.Shell", "OverviewActive"):
+                    break
         s.glim()
         state = s.look(first)
         s.check(f"looks up a word ({state.get('backend')}, first card after {state['card_open_ms']:.0f} ms)",
                 matches(state) and state["app"].lower().endswith("glim.test.first"), brief(state))
-        if name == "gnome" and os.environ.get("GLIM_LOGS"):
-            s.shell("org.gnome.Shell.Eval", """const [x, y] = global.get_pointer(); JSON.stringify({
-                x, y, overview: Main.overview.visible, modal: Main.modalCount, mode: Main.sessionMode.currentMode,
-                starting: Main.layoutManager._startingUp, focus: `${global.display.focus_window?.title}`,
-                under: `${global.stage.get_actor_at_pos(1, x, y)}`,
-                windows: global.get_window_actors().map(a => `${a} ${a.x} ${a.y} ${a.width} ${a.height}`)})""")
         s.input("down", F6, "wait", 40, "up", F6)
         state = s.until(lambda s: s.get("expanded"), 1.5)
         s.check("Alt+F6 opens the details", state.get("expanded"), brief(state))
