@@ -45,7 +45,8 @@ WAYLAND = {
     "kde": (["kwin_wayland", "--no-lockscreen", "--no-kactivities", "--virtual", "--xwayland",
              "--width", str(WIDTH), "--height", str(HEIGHT), "--socket", "glim-test"], None, "wayland"),
     "gnome": (["gnome-shell", "--headless", "--wayland", "--wayland-display", "glim-test",
-               "--virtual-monitor", f"{WIDTH}x{HEIGHT}"], None, "gnome"),
+               "--virtual-monitor", f"{WIDTH}x{HEIGHT}",
+               *(["--unsafe-mode"] if os.environ.get("GLIM_LOGS") else [])], None, "gnome"),
     "sway": (["sway", "-c", str(HERE / "sway.conf")], None, "wayland"),
     "niri": (["niri", "-c", str(HERE / "niri.kdl")], "kde", "wayland"),
     "hyprland": (["Hyprland", "--config", str(HERE / "hyprland.lua")], "kde", "wayland"),
@@ -158,7 +159,7 @@ class Session:
     def login_again(self, name):
         """GNOME reads new extensions at login, so Glim has to be started once before."""
         self.glim()
-        warning = self.status().get("warning", "")
+        warning = self.until(lambda s: s.get("warning"), 2).get("warning", "")
         if "Xorg" in warning:
             self.check("asks for the X11 session", True)
             return None
@@ -306,6 +307,12 @@ def session(name):
         state = s.look(first)
         s.check(f"looks up a word ({state.get('backend')}, first card after {state['card_open_ms']:.0f} ms)",
                 matches(state) and state["app"].lower().endswith("glim.test.first"), brief(state))
+        if name == "gnome" and os.environ.get("GLIM_LOGS"):
+            s.shell("org.gnome.Shell.Eval", """const [x, y] = global.get_pointer(); JSON.stringify({
+                x, y, overview: Main.overview.visible, modal: Main.modalCount, mode: Main.sessionMode.currentMode,
+                starting: Main.layoutManager._startingUp, focus: `${global.display.focus_window?.title}`,
+                under: `${global.stage.get_actor_at_pos(1, x, y)}`,
+                windows: global.get_window_actors().map(a => `${a} ${a.x} ${a.y} ${a.width} ${a.height}`)})""")
         s.input("down", F6, "wait", 40, "up", F6)
         state = s.until(lambda s: s.get("expanded"), 1.5)
         s.check("Alt+F6 opens the details", state.get("expanded"), brief(state))
