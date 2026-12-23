@@ -10,13 +10,14 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QRegularExpression>
+#include <QSet>
 #include <algorithm>
 #include <cmath>
 
 namespace glim {
 namespace {
 constexpr uint windowCoordinates = 1, passwordRole = 40, activeState = 1;
-constexpr int callLimit = 80, readLimit = 250, retryAfter = 10000;
+constexpr int callLimit = 80, readLimit = 150, retryAfter = 10000, serviceLimit = 1000;
 // Editors keep a whole file in one object. Only this much around the pointer is read.
 constexpr int longText = 8000, nearby = 1500, mostPieces = 1200;
 const QString accessibleApi = "org.a11y.atspi.Accessible", componentApi = "org.a11y.atspi.Component",
@@ -92,6 +93,7 @@ struct Accessible::Session {
     QHash<int, Node> applications;
     QHash<int, qint64> silent;
     QHash<int, double> units; // Confirmed on screen for each application.
+    QSet<int> asked;
     QElapsedTimer clock, reading;
 
     static QDBusMessage message(const Node& node, const QString& api, const QString& method,
@@ -152,20 +154,45 @@ struct Accessible::Session {
         return value.isValid() ? value.toInt() : -1;
     }
 
-    // The bus runs only when the desktop has accessibility enabled. Glim never enables it.
+    // Applications share their text only while the desktop announces an assistive program.
+    // The announcement outlives the session, so later logins need nothing.
+    bool announce() {
+        const auto desktop = QDBusConnection::sessionBus();
+        const auto properties = [](const QString& method, const QVariantList& args) {
+            auto msg = QDBusMessage::createMethodCall("org.a11y.Bus", "/org/a11y/bus",
+                                                      "org.freedesktop.DBus.Properties", method);
+            msg.setArguments(QVariantList{"org.a11y.Status", "IsEnabled"} + args);
+            return msg;
+        };
+        const QDBusReply<QDBusVariant> state =
+            desktop.call(properties("Get", {}), QDBus::Block, serviceLimit);
+        if (!state.isValid() || state.value().variant().toBool())
+            return false;
+        const auto reply = desktop.call(properties("Set", {QVariant::fromValue(QDBusVariant(true))}),
+                                        QDBus::Block, serviceLimit);
+        return reply.type() == QDBusMessage::ReplyMessage;
+    }
     bool connect() {
         if (bus.isConnected())
             return true;
         auto desktop = QDBusConnection::sessionBus();
-        if (!desktop.isConnected() || !desktop.interface()->isServiceRegistered("org.a11y.Bus"))
+        if (!desktop.isConnected())
             return false;
         auto msg = QDBusMessage::createMethodCall("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus",
                                                   "GetAddress");
-        const QDBusReply<QString> address = desktop.call(msg, QDBus::Block, callLimit);
+        const QDBusReply<QString> address = desktop.call(msg, QDBus::Block, serviceLimit);
         if (!address.isValid() || address.value().isEmpty())
             return false;
         bus = QDBusConnection::connectToBus(address.value(), "glim-accessibility");
         return bus.isConnected();
+    }
+    // Chrome and Electron build the text of their pages after an assistive program has asked
+    // a window for its attributes. The answer itself does not matter.
+    void wake(int pid, const Node& window) {
+        if (asked.contains(pid))
+            return;
+        asked.insert(pid);
+        bus.asyncCall(message(window, accessibleApi, "GetAttributes", {}), callLimit);
     }
     Node application(int pid) {
         if (const auto known = applications.value(pid))
@@ -262,6 +289,9 @@ Accessible::Accessible() : session(std::make_unique<Session>()) {
     session->clock.start();
 }
 Accessible::~Accessible() = default;
+bool Accessible::enable() {
+    return session->connect() && session->announce();
+}
 
 Accessible::Reading Accessible::Session::find(const Frame& f, const Node& window, const Scale& scale) {
     const auto point = scale.toWindow(f.point);
@@ -375,55 +405,55 @@ Accessible::Reading Accessible::read(const Frame& f, const Check& shown) {
     const auto app = s.application(surface.pid);
     if (!app)
         return silence();
-    Node window;
-    const auto windows = s.children(app);
-    for (const auto& candidate : windows)
-        if (windows.size() == 1 || s.active(candidate)) {
-            window = candidate;
-            break;
+    auto windows = s.children(app);
+    if (windows.size() > 1)
+        // The state tells the focused window from the others. Their size and text do the rest.
+        std::ranges::stable_partition(
+            windows, [&](const Node& window) { return s.active(window) == surface.focused; });
+    bool fits = false;
+    for (const auto& window : windows) {
+        // Toolkits measure from different corners and in different units. The window's own size
+        // tells which of KWin's rectangles it describes and how large one of its units is.
+        const auto whole = s.extents(window);
+        QPointF corner;
+        double unit = 0;
+        for (const auto& rect : {surface.frame, surface.client, surface.buffer}) {
+            if (rect.isEmpty() || whole.isEmpty())
+                continue;
+            const double across = double(whole.width()) / rect.width(),
+                         down = double(whole.height()) / rect.height();
+            if (std::abs(across - down) < .01 && across > .4 && across < 4.1) {
+                corner = rect.topLeft();
+                unit = across;
+                break;
+            }
         }
-    if (!window)
-        return silence();
-
-    // Toolkits measure from different corners and in different units. The window's own size
-    // tells which of KWin's rectangles it describes and how large one of its units is.
-    const auto whole = s.extents(window);
-    QPointF corner;
-    double unit = 0;
-    for (const auto& rect : {surface.frame, surface.client, surface.buffer}) {
-        if (rect.isEmpty() || whole.isEmpty())
+        if (unit == 0)
             continue;
-        const double across = double(whole.width()) / rect.width(),
-                     down = double(whole.height()) / rect.height();
-        if (std::abs(across - down) < .01 && across > .4 && across < 4.1) {
-            corner = rect.topLeft();
-            unit = across;
-            break;
-        }
-    }
-    if (unit == 0)
-        return silence();
-    // Chrome on a scaled display reports its window in logical units and the page in pixels.
-    // The first word that matches the picture settles which unit an application uses.
-    const QPointF shift = corner - QPointF(surface.frame.topLeft());
-    const auto known = s.units.constFind(surface.pid);
-    QVector<double> candidates{unit};
-    if (surface.scale != 1)
-        candidates.append(unit * surface.scale);
-    if (known != s.units.constEnd() && candidates.contains(*known))
-        candidates = {*known};
-    for (const double candidate : candidates) {
-        auto reading = s.find(f, window, {shift, QPointF(whole.topLeft()), candidate});
-        if (reading.secret)
+        fits = true;
+        s.wake(surface.pid, window);
+        // Chrome on a scaled display reports its window in logical units and the page in pixels.
+        // The first word that matches the picture settles which unit an application uses.
+        const QPointF shift = corner - QPointF(surface.frame.topLeft());
+        const auto known = s.units.constFind(surface.pid);
+        QVector<double> candidates{unit};
+        if (surface.scale != 1)
+            candidates.append(unit * surface.scale);
+        if (known != s.units.constEnd() && candidates.contains(*known))
+            candidates = {*known};
+        for (const double candidate : candidates) {
+            auto reading = s.find(f, window, {shift, QPointF(whole.topLeft()), candidate});
+            if (reading.secret)
+                return reading;
+            const int hit = reading.block.indexAt(f.point);
+            if (hit < 0 || (candidates.size() > 1 && reading.block.words[hit].key().size() < 3) ||
+                !shown(reading.block.words[hit]))
+                continue;
+            s.units[surface.pid] = candidate;
             return reading;
-        const int hit = reading.block.indexAt(f.point);
-        if (hit < 0 || (candidates.size() > 1 && reading.block.words[hit].key().size() < 3) ||
-            !shown(reading.block.words[hit]))
-            continue;
-        s.units[surface.pid] = candidate;
-        return reading;
+        }
     }
-    return {};
+    return fits ? Reading{} : silence();
 }
 
 } // namespace glim

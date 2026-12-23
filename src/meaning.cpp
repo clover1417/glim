@@ -2,6 +2,7 @@
 #include "lexicon.h"
 #include "phrases.h"
 #include <QRegularExpression>
+#include <QSet>
 #include <algorithm>
 #include <optional>
 
@@ -86,14 +87,13 @@ struct Span {
     bool has(int i) const {
         return i >= begin && i < end;
     }
+    Span sharedWith(Span other) const {
+        return {std::max(begin, other.begin), std::min(end, other.end)};
+    }
     bool meets(Span other) const {
         return valid() && other.valid() && begin < other.end && other.begin < end;
     }
 };
-bool stop(const QString& s) {
-    static const QRegularExpression end(R"([.?!…]["”')\]]*$)");
-    return end.match(s).hasMatch();
-}
 QString spanText(const QStringList& vi, Span range) {
     if (!range.valid())
         return {};
@@ -125,7 +125,7 @@ class Alignment {
     QStringList senses(int i, const QString& part) const {
         const auto key = english[i].key();
         QStringList result{bases.value(key)};
-        if (particles().contains(key))
+        if (isParticle(key))
             return result + particles().value(key);
         static const QRegularExpression separator("[,;\n]"), aside(R"(\([^)]*\))");
         for (auto sense : localEntry(key, part).alternatives.remove(aside).split(separator))
@@ -143,20 +143,27 @@ class Alignment {
         sure[i] = confirmed;
         std::fill(owner.begin() + range.begin, owner.begin() + range.end, i);
     }
+    // The one English word that a place belongs to, wholly or in part.
+    int holder(Span place) const {
+        return *std::max_element(owner.cbegin() + place.begin, owner.cbegin() + place.end);
+    }
     // A mark often swallows a small word next to it.
     bool spare(Span place) const {
-        const int i = owner[place.begin];
+        const int i = holder(place);
         if (i < 0)
-            return free(place);
-        const auto mark = spans[i];
-        return mark.begin <= place.begin && mark.end >= place.end && mark.size() > place.size() &&
-               (mark.begin == place.begin || mark.end == place.end) && !place.meets(sure[i]);
+            return true;
+        const auto mark = spans[i], part = mark.sharedWith(place);
+        return part.valid() && mark.size() > part.size() &&
+               (mark.begin == part.begin || mark.end == part.end) && !part.meets(sure[i]) &&
+               std::all_of(owner.cbegin() + place.begin, owner.cbegin() + place.end,
+                           [i](int other) { return other < 0 || other == i; });
     }
     void take(int i, Span place) {
-        if (const int other = owner[place.begin]; other >= 0) {
+        if (const int other = holder(place); other >= 0) {
             auto& mark = spans[other];
-            (mark.begin == place.begin ? mark.begin : mark.end) =
-                mark.begin == place.begin ? place.end : place.begin;
+            const auto part = mark.sharedWith(place);
+            (mark.begin == part.begin ? mark.begin : mark.end) =
+                mark.begin == part.begin ? part.end : part.begin;
         }
         claim(i, place, place);
     }
@@ -168,6 +175,9 @@ class Alignment {
                     return spans[j];
         return {};
     }
+    static int distance(const std::optional<Span>& near, Span place) {
+        return near ? std::max(near->begin - place.end, place.begin - near->end) : 0;
+    }
     template <class Allowed>
     std::optional<Span> nearest(int i, const QStringList& options, Allowed allowed) const {
         const auto near = neighbour(i);
@@ -178,11 +188,8 @@ class Alignment {
             });
             if (places.isEmpty() || (!near && places.size() > 1))
                 continue;
-            auto distance = [&](Span place) {
-                return near ? std::max(near->begin - place.end, place.begin - near->end) : 0;
-            };
-            return *std::min_element(places.cbegin(), places.cend(),
-                                     [&](Span a, Span b) { return distance(a) < distance(b); });
+            return *std::ranges::min_element(places, {},
+                                             [&](Span place) { return distance(near, place); });
         }
         return {};
     }
@@ -235,13 +242,13 @@ class Alignment {
         int row = 0;
         for (const auto& word : english) {
             line << row;
-            row += stop(word.text);
+            row += endsSentence(word.text);
         }
         row = 0;
         for (const auto& word : vi.words) {
             keys << wordKey(word);
             sentence << row;
-            row += stop(word);
+            row += endsSentence(word);
         }
         readMarks();
         struct Match {
@@ -268,7 +275,7 @@ class Alignment {
         }
         readMarks();
         for (int i = 0; i < english.size(); ++i)
-            if (!sure[i].valid() && !particles().contains(english[i].key()))
+            if (!sure[i].valid() && !isParticle(english[i].key()))
                 if (auto place = nearest(i, options[i], [&](Span at) { return free(at); })) {
                     const auto mark = spans[i];
                     const bool touching =
@@ -288,28 +295,65 @@ class Alignment {
             if (spans[owner[k]].size() > 1)
                 spans[i] = spans[owner[k]];
         }
-        // The longest first, so "of" cannot take a syllable of "của tôi".
-        for (int length : {3, 2, 1})
-            for (int i = 0; i < english.size(); ++i) {
-                if (spans[i].valid() || !particles().contains(english[i].key()))
-                    continue;
-                auto place =
+        // The longest first, so "of" cannot take a syllable of "của tôi". Then the closest, so
+        // "your" cannot take the "bạn" of a "you" further on.
+        for (int length : {3, 2, 1}) {
+            auto place = [&](int i) {
+                const auto open =
                     nearest(i, options[i], [&](Span at) { return at.size() == length && free(at); });
-                if (!place)
-                    place = nearest(i, options[i],
-                                    [&](Span at) { return at.size() == length && spare(at); });
-                if (place)
-                    take(i, *place);
-            }
+                return open ? open : nearest(i, options[i], [&](Span at) {
+                    return at.size() == length && spare(at);
+                });
+            };
+            QVector<std::pair<int, int>> waiting;
+            for (int i = 0; i < english.size(); ++i)
+                if (!spans[i].valid() && isParticle(english[i].key()))
+                    if (const auto found = place(i))
+                        waiting.append({distance(neighbour(i), *found), i});
+            std::ranges::sort(waiting);
+            for (const auto& [away, i] : waiting)
+                if (const auto found = place(i))
+                    take(i, *found);
+        }
     }
     QString word(int i) const {
         return spanText(vi.words, spans[i]);
+    }
+    // Whether these words only do grammar in Vietnamese, like "sẽ" or "của".
+    bool grammatical(Span range) const {
+        static const auto forms = [] {
+            QSet<QString> result;
+            for (const auto& options : particles())
+                for (const auto& option : options)
+                    for (const auto& word : option.split(' '))
+                        result << word;
+            return result;
+        }();
+        return std::all_of(keys.cbegin() + range.begin, keys.cbegin() + range.end,
+                           [](const QString& key) { return forms.contains(key); });
+    }
+    // The marks fit the words more tightly than the second opinion does, but they can slip to
+    // a neighbour. A known sense decides between two places.
+    QVector<int> correctedBy(const Alignment& second) const {
+        auto source = vi.source;
+        for (int i = 0; i < english.size(); ++i) {
+            const auto mine = spans[i], other = second.spans[i];
+            const bool known = second.sure[i].valid();
+            if (isParticle(english[i].key()) || !other.valid() || other.meets(mine) ||
+                (!known && (sure[i].valid() || second.grammatical(other))))
+                continue;
+            for (int k = 0; k < source.size(); ++k)
+                if (source[k] == i)
+                    source[k] = second.vi.source[k];
+            std::fill(source.begin() + other.begin, source.begin() + other.end, i);
+        }
+        return source;
     }
     QString phrase(int first, int last) const {
         Span whole;
         for (int i = first; i <= last; ++i) {
             if (!spans[i].valid()) {
-                if (particles().contains(english[i].key()))
+                if (isParticle(english[i].key()))
                     continue;
                 return {};
             }
@@ -335,6 +379,13 @@ class Alignment {
 };
 } // namespace
 
+bool isParticle(const QString& key) {
+    return particles().contains(key);
+}
+bool endsSentence(const QString& word) {
+    static const QRegularExpression end(R"([.?!…]["”')\]]*$)");
+    return end.match(word).hasMatch();
+}
 QString markup(const Block& block, const QHash<int, QString>& replacements) {
     static const QRegularExpression parts(R"(^(["'“‘(\[{]*)(.*?)([.,;:!?…"'”’)\]}]*)$)");
     static const QRegularExpression letter(R"([\p{L}\p{N}])");
@@ -343,7 +394,7 @@ QString markup(const Block& block, const QHash<int, QString>& replacements) {
         const auto word = replacements.value(i, block.words[i].text);
         const auto match = parts.match(word);
         const auto core = match.captured(2);
-        if (particles().contains(block.words[i].key()) || !core.contains(letter))
+        if (isParticle(block.words[i].key()) || !core.contains(letter))
             result << word.toHtmlEscaped();
         else
             result << match.captured(1).toHtmlEscaped() +
@@ -428,10 +479,22 @@ void Rendering::replace(int index, const QString& meaning) {
     const auto lead = before.match(words[first]).captured(), tail = after.match(words[last]).captured();
     const auto fresh = (lead + meaning + tail).split(' ', Qt::SkipEmptyParts);
     words = words.mid(0, first) + fresh + words.mid(last + 1);
-    source = source.mid(0, first) + QVector<int>(fresh.size(), index) + source.mid(last + 1);
+    for (auto* sources : {&source, &located})
+        if (sources->size() > last)
+            *sources =
+                sources->mid(0, first) + QVector<int>(fresh.size(), index) + sources->mid(last + 1);
     text = words.join(' ');
 }
 Page interpret(const Block& block, const Rendering& vi, const QHash<QString, QString>& bases) {
+    if (!vi.located.isEmpty() && vi.located.size() == vi.words.size()) {
+        const auto cues = phrases(block);
+        auto other = vi;
+        other.source = other.located;
+        other.located.clear();
+        const Alignment marked(block, vi, cues, bases), located(block, other, cues, bases);
+        other.source = marked.correctedBy(located);
+        return interpret(block, other, bases);
+    }
     Page page;
     page.translated = vi.text;
     const auto& words = block.words;
@@ -439,11 +502,11 @@ Page interpret(const Block& block, const Rendering& vi, const QHash<QString, QSt
     const Alignment aligned(block, vi, cues, bases);
     int rows = 0;
     for (int i = 0; i < words.size(); ++i)
-        rows += stop(words[i].text) || i + 1 == words.size();
+        rows += endsSentence(words[i].text) || i + 1 == words.size();
     int row = 0;
     for (int begin = 0; begin < words.size(); ++row) {
         int end = begin;
-        while (end + 1 < words.size() && !stop(words[end].text))
+        while (end + 1 < words.size() && !endsSentence(words[end].text))
             ++end;
         const auto sentence = aligned.sentences() == rows ? aligned.sentenceAt(row) : vi.text;
         for (int i = begin; i <= end; ++i) {
@@ -461,9 +524,10 @@ Page interpret(const Block& block, const Rendering& vi, const QHash<QString, QSt
             g.note = cue.note;
             g.part = cue.part;
             g.contextual = aligned.word(i);
-            // Only the start of a Vietnamese sentence is capitalised there.
+            // Only the start of a Vietnamese sentence is capitalised there. "VPN" stays.
             auto matchCase = [](QString& text, const QString& source) {
-                if (!text.isEmpty() && source.front().isLower())
+                if (!text.isEmpty() && source.front().isLower() &&
+                    !(text.size() > 1 && text[1].isUpper()))
                     text.front() = text.front().toLower();
             };
             matchCase(g.contextual, word.text);

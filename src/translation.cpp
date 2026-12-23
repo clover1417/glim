@@ -1,14 +1,20 @@
 #include "translation.h"
 #include "lexicon.h"
+#include "offline.h"
 #include "phrases.h"
 #include "terminology.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QRegularExpression>
+#include <QSslConfiguration>
 #include <QUrlQuery>
+#include <QtConcurrentRun>
 namespace glim {
 namespace {
+const QString service = "translate.googleapis.com";
+// Qt closes an unused connection after two minutes.
+constexpr int connectionLife = 110000;
 QString clean(QString s) {
     return s.remove(QChar(0x200b)).normalized(QString::NormalizationForm_C).trimmed();
 }
@@ -37,7 +43,7 @@ Definition definition(const QJsonArray& a) {
     return d;
 }
 QNetworkRequest query(const QString& method, const QList<QPair<QString, QString>>& options) {
-    QUrl url("https://translate.googleapis.com/translate_a/" + method);
+    QUrl url("https://" + service + "/translate_a/" + method);
     QUrlQuery args("client=gtx&sl=en&tl=vi");
     for (const auto& [name, value] : options)
         args.addQueryItem(name, value);
@@ -51,6 +57,17 @@ QNetworkRequest query(const QString& method, const QList<QPair<QString, QString>
 Translation::Translation() {
     taggerReady();
     dictionaryReady();
+    Offline::shared();
+    worker.setMaxThreadCount(1);
+    worker.start(prepareAcronyms);
+}
+void Translation::connect() {
+    if (!connected.hasExpired() || !resting.hasExpired())
+        return;
+    connected.setRemainingTime(connectionLife);
+    auto ssl = QSslConfiguration::defaultConfiguration();
+    ssl.setAllowedNextProtocols({QSslConfiguration::ALPNProtocolHTTP2, "http/1.1"});
+    http.connectToHostEncrypted(service, 443, ssl);
 }
 void Translation::rest(int asked) {
     constexpr int first = 2000, longest = 60000;
@@ -59,10 +76,13 @@ void Translation::rest(int asked) {
 }
 void Translation::receive(QNetworkReply* reply, Reply done) {
     ++requests;
+    connected.setRemainingTime(connectionLife);
     QObject::connect(reply, &QNetworkReply::finished, reply, [this, reply, done] {
         QJsonArray payload;
         if (reply->error() == QNetworkReply::NoError)
             payload = QJsonDocument::fromJson(reply->readAll()).array();
+        if (reply->error() != QNetworkReply::NoError)
+            connected.setRemainingTime(0);
         if (payload.isEmpty())
             rest(reply->rawHeader("Retry-After").toInt() * 1000);
         else
@@ -88,19 +108,16 @@ void Translation::lookUp(const QString& word, Reply done) {
                                       {"q", QString::fromLatin1(QUrl::toPercentEncoding(word))}})),
             std::move(done));
 }
-static Page decode(const Block& b, const Terminology& plan, const QJsonArray& answers,
-                   const QStringList& keys, QHash<QString, QString>& bases) {
-    if (answers.size() != keys.size() + 1)
-        return {};
-    auto text = [&](int i) {
-        const auto answer = answers[i];
-        return Rendering::read(answer.isArray() ? answer[0].toString() : answer.toString());
-    };
-    const auto body = text(0);
-    if (body.words.isEmpty())
+static Rendering answer(const QJsonArray& answers, int i) {
+    const auto entry = item(answers, i);
+    return Rendering::read(entry.isArray() ? entry[0].toString() : entry.toString());
+}
+static Page decode(const Block& b, const Terminology& plan, const Rendering& body,
+                   const QJsonArray& answers, const QStringList& keys, QHash<QString, QString>& bases) {
+    if (answers.size() != keys.size() + 1 || body.words.isEmpty())
         return {};
     for (int i = 0; i < keys.size(); ++i)
-        if (auto meaning = text(i + 1).text; !meaning.isEmpty()) {
+        if (auto meaning = answer(answers, i + 1).text; !meaning.isEmpty()) {
             // Some short words come back in capitals.
             if (meaning.size() > 1 && meaning == meaning.toUpper())
                 meaning = meaning.toLower();
@@ -111,7 +128,7 @@ static Page decode(const Block& b, const Terminology& plan, const QJsonArray& an
 Page Translation::parse(const Block& b, const QJsonArray& answers) {
     QHash<QString, QString> empty;
     Terminology plan(b);
-    return decode(b, plan, answers, plan.keys, empty);
+    return decode(b, plan, answer(answers, 0), answers, plan.keys, empty);
 }
 void Translation::translate(const Block& b, std::function<void(const Page&)> done, Page* preview) {
     const auto cacheKey = QString::number(revision) + Terminology::cacheKey(b);
@@ -129,15 +146,14 @@ void Translation::translate(const Block& b, std::function<void(const Page&)> don
             missing << key;
     }
     if (preview) {
-        *preview = plan.resolve(b, {}, bases);
-        for (int i = 0; i < preview->glosses.size(); ++i) {
-            auto& g = preview->glosses[i];
-            if (g.original.isEmpty())
-                g.original = localEntry(b.words[i].key(), g.part).original;
-            g.contextual = g.original;
-            g.usage.clear();
-            g.provisional = g.expansion.isEmpty();
-        }
+        auto senses = bases;
+        for (const auto& word : b.words)
+            if (const auto key = word.key(); !senses.contains(key))
+                senses.insert(key, localEntry(key).original);
+        *preview = plan.resolve(b, Offline::shared().translate(b), senses);
+        for (auto& gloss : preview->glosses)
+            (Offline::shared().available() ? gloss.draft : gloss.provisional) =
+                gloss.expansion.isEmpty();
     }
     if (!resting.hasExpired()) {
         done({});
@@ -150,19 +166,27 @@ void Translation::translate(const Block& b, std::function<void(const Page&)> don
     QStringList texts{plan.body};
     for (const auto& key : missing)
         texts << key.toHtmlEscaped();
-    request(texts, [this, b, missing, bases, plan, cacheKey,
-                    version = revision](const QJsonArray& result) mutable {
-        auto page = decode(b, plan, result, missing, bases);
-        if (!result.isEmpty() && page.glosses.isEmpty())
-            rest();
-        if (version == revision && !page.translated.isEmpty()) {
-            pages.insert(cacheKey, new Page(page));
-            for (const auto& key : missing)
-                if (bases.contains(key))
-                    hints.insert(key, new QString(bases.value(key)));
-        }
-        for (auto& notify : waiting.take(cacheKey))
-            notify(page);
+    request(texts, [this, b, missing, bases, plan, cacheKey, version = revision](const auto& result) {
+        // The marks tell where each word went, and the model on this computer checks them.
+        QtConcurrent::run(&worker,
+                          [b, body = answer(result, 0)]() mutable {
+                              body.located = Offline::shared().align(b, body);
+                              return body;
+                          })
+            .then(&http, [this, b, missing, bases, plan, cacheKey, version,
+                          result](const Rendering& body) mutable {
+                const auto page = decode(b, plan, body, result, missing, bases);
+                if (!result.isEmpty() && page.glosses.isEmpty())
+                    rest();
+                if (version == revision && !page.translated.isEmpty()) {
+                    pages.insert(cacheKey, new Page(page));
+                    for (const auto& key : missing)
+                        if (bases.contains(key))
+                            hints.insert(key, new QString(bases.value(key)));
+                }
+                for (auto& notify : waiting.take(cacheKey))
+                    notify(page);
+            });
     });
 }
 void Translation::define(const QString& key, std::function<void(const Definition&)> done) {

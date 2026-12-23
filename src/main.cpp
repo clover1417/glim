@@ -29,6 +29,7 @@ static int serve(Config cfg) {
         return 1;
     Engine engine(std::move(cfg));
     Tray tray(engine);
+    engine.shareText([&](const QString& message) { tray.tell(message); });
     QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
         auto* socket = server.nextPendingConnection();
         if (!socket)
@@ -100,7 +101,8 @@ QJsonObject command(const QString& verb) {
 static const char help[] = R"(Glim   English to Vietnamese screen lookup
 
   glim on | off           Enable or pause the reader
-  glim gui | tui          Open graphical settings or the terminal menu
+  glim [tui]              Live lookups, profiles and settings in a terminal
+  glim gui                Open graphical settings
   glim profiles           Show default, game and application shortcuts
   glim set SECTION k=v    Edit default, silver, widget, general or app:ID
   glim remove ID          Remove a per-application override
@@ -114,6 +116,9 @@ static const char help[] = R"(Glim   English to Vietnamese screen lookup
   glim config edit        Open the configuration in your editor
   glim reload             Reapply glim.conf
   glim quit               Exit the background reader
+
+  Space toggles the reader. Tab switches pages. Enter opens a row.
+  E edits glim.conf. Press ? for keys or Q to leave the terminal view.
 )";
 } // namespace glim
 int main(int argc, char** argv) {
@@ -137,11 +142,13 @@ int main(int argc, char** argv) {
         QTextStream(stderr) << msg << Qt::endl;
         return 1;
     };
+    if (verb == "tui" || (argc == 1 && isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)))
+        return terminal();
     if (verb == "help" || verb == "--help" || verb == "-h") {
         out << help;
         return 0;
     }
-    if (QStringList{"set", "remove", "profiles", "tui"}.contains(verb))
+    if (QStringList{"set", "remove", "profiles"}.contains(verb))
         return cli(args);
     if (verb == "apps") {
         out << applications().join('\n') << Qt::endl;
@@ -204,7 +211,6 @@ int main(int argc, char** argv) {
         if (!cfg && verb != "gui")
             return fail(error);
         if (verb == "serve") {
-            nice(8);
             QApplication::setQuitOnLastWindowClosed(false);
             return serve(*cfg);
         }
@@ -238,6 +244,8 @@ int main(int argc, char** argv) {
                 << response["expand"].toString() << Qt::endl;
         if (!response["warning"].toString().isEmpty())
             out << response["warning"].toString() << Qt::endl;
+        if (!response["notice"].toString().isEmpty())
+            out << response["notice"].toString() << Qt::endl;
     }
     return 0;
 }

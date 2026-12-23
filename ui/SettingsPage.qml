@@ -19,6 +19,13 @@ FormCard.FormCardPage {
         visible: text.length > 0
     }
 
+    Kirigami.InlineMessage {
+        Layout.fillWidth: true
+        Layout.margins: Kirigami.Units.largeSpacing
+        text: editor.runtime.notice || ""
+        visible: text.length > 0
+    }
+
     PreviewStrip {
         Layout.fillWidth: true
         Layout.topMargin: Kirigami.Units.largeSpacing
@@ -55,7 +62,7 @@ FormCard.FormCardPage {
         }
         FormCard.FormDelegateSeparator {}
         NumberDelegate {
-            text: "Wait before reading"
+            text: "Hold before showing"
             setting: "default/delay_ms"
             unit: "ms"
             from: 0

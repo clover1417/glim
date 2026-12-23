@@ -59,17 +59,46 @@ endif()
 set(DICT_DB "${CMAKE_CURRENT_BINARY_DIR}/english-vi.sqlite")
 set(DICT_LICENSE "${CMAKE_CURRENT_BINARY_DIR}/dict-LICENSE")
 add_custom_command(OUTPUT "${DICT_DB}" "${DICT_LICENSE}"
-    COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tools/lexicon.py" "${DICT_ARCHIVE}" "${DICT_DB}"
-    DEPENDS tools/lexicon.py "${DICT_ARCHIVE}" VERBATIM)
+    COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tools/lexicon.py" "${DICT_ARCHIVE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/acronyms.tsv.gz" "${DICT_DB}"
+    DEPENDS tools/lexicon.py assets/acronyms.tsv.gz "${DICT_ARCHIVE}" VERBATIM)
 add_custom_target(glim-lexicon DEPENDS "${DICT_DB}" "${DICT_LICENSE}")
 install(FILES "${DICT_DB}" "${DICT_LICENSE}" DESTINATION ${CMAKE_INSTALL_DATADIR}/glim)
-add_library(glim_core STATIC src/lexicon.cpp src/lookups.cpp src/phrases.cpp src/dialogue.cpp src/meaning.cpp src/accessible.cpp src/reader.cpp src/document.cpp src/textlines.cpp src/texttrack.cpp src/translation.cpp src/terminology.cpp src/config.cpp src/card.cpp src/screen.cpp src/plasma.cpp src/engine.cpp keystate.h keystate.c)
+# Mozilla's English to Vietnamese model for Firefox, under the MPL 2.0.
+set(TRANSLATOR "${CMAKE_CURRENT_BINARY_DIR}/en-vi")
+set(TRANSLATOR_SOURCE https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-vi/test_prompsit_Ep8JhBQ3QRizDT91JVy8KQ/exported)
+foreach(spec
+    "model.bin;model.envi.intgemm.alphas.bin;04fa6044593a404c2aa02b3096f203880852df6f8f41e5eb966ed9f2b4366737"
+    "shortlist.bin;lex.50.50.envi.s2t.bin;18116817fcd3d24dcdfd97cb57e9e60472800dae3b8a007f6f36d61d645f699c"
+    "vocab.spm;vocab.envi.spm;76daa9a49e393e50c865c889290e4dc36e9453e5e1ec9df7b9f3bc39ea782537")
+    list(GET spec 0 name)
+    list(GET spec 1 source)
+    list(GET spec 2 digest)
+    if(NOT EXISTS "${TRANSLATOR}/${name}")
+        file(DOWNLOAD "${TRANSLATOR_SOURCE}/${source}.gz" "${TRANSLATOR}/${name}.gz" TLS_VERIFY ON)
+        execute_process(COMMAND "${Python3_EXECUTABLE}" -c
+            "import gzip,shutil,sys; shutil.copyfileobj(gzip.open(sys.argv[1]), open(sys.argv[2], 'wb'))"
+            "${TRANSLATOR}/${name}.gz" "${TRANSLATOR}/${name}" COMMAND_ERROR_IS_FATAL ANY)
+        file(REMOVE "${TRANSLATOR}/${name}.gz")
+    endif()
+    file(SHA256 "${TRANSLATOR}/${name}" actual)
+    if(NOT actual STREQUAL digest)
+        message(FATAL_ERROR "Unexpected translation model. Remove ${TRANSLATOR} and reconfigure.")
+    endif()
+endforeach()
+install(DIRECTORY "${TRANSLATOR}" DESTINATION ${CMAKE_INSTALL_DATADIR}/glim)
+add_library(glim_core STATIC src/lexicon.cpp src/lookups.cpp src/phrases.cpp src/dialogue.cpp src/meaning.cpp src/pieces.cpp src/network.cpp src/offline.cpp src/acronyms.cpp src/accessible.cpp src/reader.cpp src/recognizers.cpp src/document.cpp src/textlines.cpp src/texttrack.cpp src/translation.cpp src/terminology.cpp src/config.cpp src/card.cpp src/screen.cpp src/plasma.cpp src/engine.cpp keystate.h keystate.c)
 set_target_properties(glim_core PROPERTIES AUTOMOC ON)
 add_dependencies(glim_core glim-lexicon)
 target_include_directories(glim_core PUBLIC src PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_options(glim_core PRIVATE -Wall -Wextra -Wpedantic)
+# Sums become vector instructions only when their order may change.
+set_source_files_properties(src/network.cpp PROPERTIES COMPILE_OPTIONS
+    "-O3;-fno-math-errno;-fno-trapping-math;-fno-signed-zeros;-fassociative-math;-freciprocal-math")
 target_link_libraries(glim_core PUBLIC Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::Sql Qt6::DBus KF6::GlobalAccel PkgConfig::WAYLAND PkgConfig::OCR PkgConfig::XCB)
 add_executable(glim src/main.cpp src/tray.cpp src/commands.cpp src/preferences.cpp)
+target_sources(glim PRIVATE src/tui.cpp src/tui/banner.cpp)
+qt_add_resources(glim terminal PREFIX "/" FILES assets/bay.png)
 set_target_properties(glim PROPERTIES AUTOMOC ON)
 target_link_libraries(glim PRIVATE glim_core Qt6::Quick Qt6::QuickControls2 KF6::StatusNotifierItem)
 target_compile_options(glim PRIVATE -Wall -Wextra -Wpedantic)
@@ -89,9 +118,13 @@ if(BUILD_TESTING)
     add_executable(glim-tests tests/test.cpp)
     target_link_libraries(glim-tests PRIVATE glim_core)
     add_test(NAME glim-core COMMAND glim-tests)
+    add_test(NAME glim-tui COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/tui.py" $<TARGET_FILE:glim>)
     add_executable(glim-hover-tests tests/hover.cpp)
     target_link_libraries(glim-hover-tests PRIVATE glim_core)
     add_test(NAME glim-hover COMMAND glim-hover-tests)
+    add_executable(glim-offline-tests tests/offline.cpp)
+    target_link_libraries(glim-offline-tests PRIVATE glim_core)
+    add_test(NAME glim-offline COMMAND glim-offline-tests)
     add_executable(glim-motion-tests tests/motion.cpp)
     target_link_libraries(glim-motion-tests PRIVATE glim_core)
     add_test(NAME glim-motion COMMAND glim-motion-tests)
@@ -110,6 +143,8 @@ if(BUILD_TESTING)
     endif()
     find_program(QML_TEST_RUNNER qmltestrunner HINTS "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS}" REQUIRED)
     add_test(NAME glim-settings COMMAND "${QML_TEST_RUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui")
-    set_tests_properties(glim-core glim-hover glim-motion glim-settings ${PAGE_TESTS} PROPERTIES ENVIRONMENT
+    set_tests_properties(glim-core glim-hover glim-motion glim-offline glim-settings ${PAGE_TESTS} PROPERTIES ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config")
+    # These two measure time.
+    set_tests_properties(glim-hover glim-motion PROPERTIES RUN_SERIAL ON)
 endif()

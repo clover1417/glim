@@ -19,7 +19,8 @@ struct Block {
     bool game = false;
     int quality = 100;
     bool partial = false;
-    bool exact = false; // Text from the application itself.
+    bool exact = false;    // Text from the application itself.
+    bool verified = false; // Independent readings agree on the word under the pointer.
     bool isWeakReadOf(const Block& previous) const;
     void append(const Token& token);
     int indexAt(QPoint pos) const;
@@ -30,8 +31,11 @@ struct Gloss {
     QString before, word, after;
     QString contextual, original, sentence;
     QString phrase, usage, note, part, expansion;
+    QString about;  // What the thing behind an acronym is.
+    QString others; // What else its letters stand for.
     int focus = 0, length = 0;
-    bool provisional = false;
+    bool provisional = false; // Only a dictionary sense, before the sentence is translated.
+    bool draft = false;       // Translated on this computer, before the service answers.
 };
 struct Definition {
     QString sound, type, meaning, example, alternatives, original;

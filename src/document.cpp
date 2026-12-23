@@ -11,6 +11,8 @@ namespace glim {
 namespace {
 // Interface text is usually 11 to 20 pixels high. The model expects about twice that.
 constexpr int scale = 2;
+// The lengths of the pieces a line is cut into, in line heights. Sixteen are about 35 letters.
+constexpr int shortest = 7, longest = 16;
 
 QImage enlarged(const QImage& image, int factor) {
     return image.scaled(image.size() * factor, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
@@ -31,7 +33,7 @@ QImage normalized(const Frame& f) {
     return gray;
 }
 
-QVector<QRect> layout(tesseract::TessBaseAPI& api) {
+QVector<QRect> layout(tesseract::TessBaseAPI& api, QVector<QRect>& words) {
     QVector<QRect> pieces;
     api.SetPageSegMode(tesseract::PSM_SPARSE_TEXT);
     std::unique_ptr<tesseract::PageIterator> it(api.AnalyseLayout());
@@ -42,6 +44,13 @@ QVector<QRect> layout(tesseract::TessBaseAPI& api) {
         if (it->BoundingBox(tesseract::RIL_TEXTLINE, &l, &t, &r, &b))
             pieces.append(QRect(QPoint(l, t), QPoint(r - 1, b - 1)));
     } while (it->Next(tesseract::RIL_TEXTLINE));
+    it->Begin();
+    do {
+        int l, t, r, b;
+        if (it->BoundingBox(tesseract::RIL_WORD, &l, &t, &r, &b))
+            words.append(QRect(QPoint(l, t), QPoint(r - 1, b - 1)));
+    } while (it->Next(tesseract::RIL_WORD));
+    std::sort(words.begin(), words.end(), [](QRect a, QRect b) { return a.left() < b.left(); });
     // Sparse layout can cut one line at a wide word space.
     std::sort(pieces.begin(), pieces.end(), [](QRect a, QRect b) { return a.left() < b.left(); });
     for (int i = 0; i < pieces.size(); ++i)
@@ -108,11 +117,51 @@ QVector<QRect> paragraph(const QVector<QRect>& lines, QPoint point, int bottom) 
         }
     return group;
 }
+
+// Cuts a line at its widest spaces, so that several cores can share it.
+QVector<QRect> divided(QRect line, const QVector<QRect>& words) {
+    QVector<QRect> pieces;
+    const int height = line.height();
+    int left = line.left();
+    while (line.right() - left > height * longest) {
+        int cut = -1, widest = height / 6, end = left;
+        for (const auto& word : words) {
+            if (!line.contains(word.center()) || word.right() < left)
+                continue;
+            const int gap = word.left() - end, middle = end + gap / 2;
+            end = std::max(end, word.right());
+            if (middle - left > height * longest)
+                break;
+            if (middle - left >= height * shortest && gap > widest) {
+                widest = gap;
+                cut = middle;
+            }
+        }
+        if (cut < 0)
+            break;
+        pieces.append(QRect(QPoint(left, line.top()), QPoint(cut - 1, line.bottom())));
+        left = cut;
+    }
+    pieces.append(QRect(QPoint(left, line.top()), line.bottomRight()));
+    // Room around the line, but none at a cut, where the next letter is close.
+    for (auto& piece : pieces)
+        piece = QRect(piece.topLeft() / scale, piece.size() / scale).adjusted(0, -3, 0, 3);
+    pieces.first().adjust(-4, 0, 0, 0);
+    pieces.last().adjust(0, 0, 4, 0);
+    return pieces;
+}
+
 struct Line {
     QVector<Token> words;
     int unknown = 0, confidence = 0;
     bool betterThan(const Line& other) const {
         return unknown != other.unknown ? unknown < other.unknown : confidence > other.confidence;
+    }
+    const Token* at(QPoint point) const {
+        for (const auto& word : words)
+            if (word.box.adjusted(-3, -3, 3, 3).contains(point))
+                return &word;
+        return nullptr;
     }
 };
 
@@ -196,28 +245,70 @@ bool shows(tesseract::TessBaseAPI& api, const Frame& f, const Token& word) {
     return row.last() * 2 <= std::max(wanted.size(), seen.size());
 }
 
-Block readDocument(tesseract::TessBaseAPI& api, const Frame& f) {
+Block readDocument(Recognizers& recognizers, const Frame& f) {
     const auto gray = normalized(f);
-    const auto page = enlarged(gray, scale);
     const auto point = f.point - f.origin;
+    auto& api = recognizers.first();
+    const auto page = enlarged(gray, scale);
     api.SetImage(page.constBits(), page.width(), page.height(), 1, page.bytesPerLine());
-    const auto lines = paragraph(layout(api), point * scale, page.height());
+    QVector<QRect> spaced;
+    const auto lines = paragraph(layout(api, spaced), point * scale, page.height());
     api.SetPageSegMode(tesseract::PSM_SINGLE_LINE);
-    Block block;
-    bool unfamiliar = false;
-    for (const auto& line : lines) {
-        const auto area = QRect(line.topLeft() / scale, line.size() / scale)
-                              .adjusted(-4, -3, 4, 3)
-                              .intersected(gray.rect());
-        // A review reads at another size, so an accidental spelling does not repeat.
-        const int size = scale + std::min(f.review, 2);
-        auto reading = recognize(api, gray, area, size);
+
+    struct Piece {
+        int line;
+        QRect area;
+        Line reading{};
+        bool verified = false, doubtful = false;
+    };
+    std::vector<Piece> pieces;
+    for (int i = 0; i < lines.size(); ++i)
+        for (const auto& part : divided(lines[i], spaced))
+            pieces.push_back({i, part.intersected(gray.rect())});
+    // A review reads at another size, so an accidental spelling does not repeat.
+    const int size = scale + std::min(f.review, 2);
+    recognizers.share(int(pieces.size()), [&](tesseract::TessBaseAPI& engine, int i) {
+        auto& [line, area, reading, verified, doubtful] = pieces[i];
+        reading = recognize(engine, gray, area, size);
+        const auto* word = lines[line].contains(point * scale) ? reading.at(point) : nullptr;
+        const bool unsure = word && (!knownWord(word->key()) || word->confidence < 80);
+        if (!reading.unknown && !unsure)
+            return;
         // A second size settles most unfamiliar spellings, such as an l read as an exclamation mark.
-        if (reading.unknown)
-            if (auto second = recognize(api, gray, area, size + 1); second.betterThan(reading))
-                reading = second;
-        unfamiliar |= reading.unknown > 0;
-        for (auto& word : run(reading.words, point.x())) {
+        QVector<Line> readings{reading, recognize(engine, gray, area, size + 1)};
+        if (readings[1].betterThan(readings[0]))
+            std::swap(readings[0], readings[1]);
+        reading = readings[0];
+        if (!unsure || !reading.at(point))
+            return;
+        // The first spelling that two sizes agree on wins.
+        auto settled = [&] {
+            const auto* latest = readings.last().at(point);
+            for (int i = 0; latest && i + 1 < readings.size(); ++i) {
+                const auto* same = readings[i].at(point);
+                if (!same || same->text != latest->text)
+                    continue;
+                reading = readings[i];
+                return true;
+            }
+            return false;
+        };
+        verified = settled();
+        for (int other = 4; other > 0 && !verified; --other) {
+            if (other == size || other == size + 1)
+                continue;
+            readings.append(recognize(engine, gray, area, other));
+            verified = settled();
+        }
+        doubtful = !verified;
+    });
+    Block block;
+    for (int i = 0; i < lines.size(); ++i) {
+        QVector<Token> words;
+        for (const auto& piece : pieces)
+            if (piece.line == i)
+                words += piece.reading.words;
+        for (auto& word : run(words, point.x())) {
             word.box.translate(f.origin);
             block.append(word);
         }
@@ -226,13 +317,19 @@ Block readDocument(tesseract::TessBaseAPI& api, const Frame& f) {
     const int hit = block.indexAt(f.point);
     if (hit < 0)
         return {};
+    const bool verified = std::ranges::any_of(pieces, &Piece::verified);
+    const bool doubtful = std::ranges::any_of(pieces, &Piece::doubtful);
     int sum = 0;
     for (const auto& word : block.words)
         sum += word.confidence;
-    block.quality = (sum / int(block.words.size()) + 2 * block.words[hit].confidence) / 3;
-    // Below 78 the engine waits for a second reading before it shows a word.
-    if (unfamiliar)
-        block.quality = std::min(block.quality, 77);
+    const int clarity = sum / int(block.words.size());
+    block.quality = (clarity + 2 * block.words[hit].confidence) / 3;
+    // Below 78 the engine waits for another look at the screen before it shows a word.
+    block.verified = verified;
+    if (verified)
+        block.quality = std::max(block.quality, 80);
+    else if (doubtful)
+        block.quality = std::min(clarity, 77);
     return block;
 }
 } // namespace glim

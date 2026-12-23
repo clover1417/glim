@@ -12,19 +12,16 @@
 #include <tesseract/resultiterator.h>
 namespace glim {
 Reader::Reader()
-    : api(std::make_unique<tesseract::TessBaseAPI>()), applications(std::make_unique<Accessible>()) {
-    const auto dir = QCoreApplication::applicationDirPath();
-    const auto path = QFile::exists(dir + "/eng.traineddata") ? dir : dir + "/../share/glim";
-    if (api->Init(QFile::encodeName(path).constData(), "eng", tesseract::OEM_LSTM_ONLY)) {
-        api.reset();
-        return;
-    }
-    api->SetPageSegMode(tesseract::PSM_SINGLE_LINE);
-    api->SetVariable("debug_file", "/dev/null");
+    : recognizers(std::make_unique<Recognizers>()), applications(std::make_unique<Accessible>()) {
+    if (recognizers->available())
+        api = &recognizers->first();
 }
 Reader::~Reader() = default;
 bool Reader::available() const {
-    return bool(api);
+    return api;
+}
+bool Reader::shareText() {
+    return applications->enable();
 }
 QRect subtitleArea(QSize size) {
     int w = size.width(), h = size.height();
@@ -398,6 +395,19 @@ quint64 signature(const QImage& image) {
     }
     return count >= 3 ? value : 0;
 }
+// Whether there is nothing but background around the pointer.
+static bool blank(const Frame& f) {
+    const auto near = f.image.copy(QRect(f.point - f.origin - QPoint(30, 14), QSize(61, 29)))
+                          .convertToFormat(QImage::Format_Grayscale8);
+    int low = 255, high = 0;
+    for (int y = 0; y < near.height(); ++y) {
+        const auto [least, most] =
+            std::minmax_element(near.constScanLine(y), near.constScanLine(y) + near.width());
+        low = std::min<int>(low, *least);
+        high = std::max<int>(high, *most);
+    }
+    return high - low < 16;
+}
 Block Reader::read(const Frame& f) {
     if (!api || f.image.isNull())
         return {};
@@ -410,7 +420,9 @@ Block Reader::read(const Frame& f) {
     // Pictures and videos inside an application read like a game.
     Block flat;
     if (f.desktop) {
-        flat = readDocument(*api, f);
+        flat = readDocument(*recognizers, f);
+        if (flat.words.isEmpty() && blank(f))
+            return {};
         if (!f.fallback || (!flat.words.isEmpty() && flat.quality >= 76))
             return flat;
     }
@@ -753,7 +765,7 @@ Block Reader::read(const Frame& f) {
     }
     // Menus inside a game read like a document.
     if (f.fallback && !f.desktop && (best.words.isEmpty() || best.quality < 76))
-        consider(readDocument(*api, f));
+        consider(readDocument(*recognizers, f));
     return best;
 }
 } // namespace glim

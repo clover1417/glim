@@ -45,7 +45,7 @@ FormCard.FormCardPage {
         }
         FormCard.FormDelegateSeparator {}
         NumberDelegate {
-            text: "Wait before reading"
+            text: "Hold before showing"
             setting: root.profile + "/delay_ms"
             unit: "ms"
             from: 0
