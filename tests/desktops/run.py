@@ -300,7 +300,7 @@ def main():
         sys.exit(session(sys.argv[3]) > 0)
     if WINDOWS:
         home = tempfile.mkdtemp(prefix="glim-")
-        os.environ.update(HOME=home, PATH=f"{build};{os.environ['PATH']}")
+        os.environ.update(HOME=home, XDG_CONFIG_HOME=home, PATH=f"{build};{os.environ['PATH']}")
         print("windows", flush=True)
         failed = session("windows")
         print((Path(home) / "log.txt").read_text(errors="replace")[-3000:] if failed else "all passed")
