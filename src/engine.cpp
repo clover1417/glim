@@ -10,6 +10,8 @@
 #include <QScreen>
 #include <QStandardPaths>
 #include <QtConcurrentRun>
+#include <sys/resource.h>
+#include <unistd.h>
 namespace glim {
 Engine::Slot* Engine::at(QPoint position) {
     if (visible && visible->block.indexAt(position) >= 0)
@@ -65,7 +67,9 @@ Engine::Engine(Config cfg) : config(std::move(cfg)) {
     glance.setMaxThreadCount(1);
     // The reader keeps connections that belong to its thread.
     pool.setExpiryTimeout(-1);
-    pool.setThreadPriority(QThread::LowPriority);
+    gentle.setMaxThreadCount(1);
+    gentle.setExpiryTimeout(-1);
+    gentle.start([] { setpriority(PRIO_PROCESS, gettid(), 8); });
     tick.setTimerType(Qt::PreciseTimer);
     tick.setSingleShot(true);
     connect(&tick, &QTimer::timeout, this, [this] { tick.start(step()); });
@@ -90,6 +94,7 @@ Engine::~Engine() {
     }
     clear();
     glance.waitForDone();
+    gentle.waitForDone();
     pool.waitForDone();
 }
 // Keeps words the user stopped on, in memory only. Words passed on the way do not count.
@@ -116,6 +121,7 @@ void Engine::dismiss() {
     expanded = false;
     early = false;
     review = {};
+    ahead.reset();
     detailKey.clear();
     detail = {};
     timing = false;
@@ -178,6 +184,16 @@ void Engine::setEnabled(bool on) {
         screen.suspend();
     }
 }
+void Engine::shareText(std::function<void(const QString&)> told) {
+    QtConcurrent::run(&pool, [this] {
+        return reader.shareText();
+    }).then(this, [this, told = std::move(told)](bool switchedOn) {
+        if (!switchedOn)
+            return;
+        notice = "Restart your browser once. Glim can then read its exact text.";
+        told(notice);
+    });
+}
 QJsonObject Engine::status() const {
     return {{"enabled", enabled},
             {"app", target.name},
@@ -206,9 +222,14 @@ QJsonObject Engine::status() const {
             {"requests", web.requests},
             {"blocks", web.size()},
             {"scans", qint64(scans.load())},
+            {"source", !visible               ? QString{}
+                       : visible->block.exact ? "application"
+                                              : "screen"},
             {"translation_ms", lastPrep},
+            {"card_open_ms", firstCard},
             {"first_meaning_ms", firstPaint},
             {"card_ready_ms", lastPaint},
+            {"notice", notice},
             {"warning", warning.isEmpty() ? screen.warning : warning}};
 }
 QStringList Engine::apps() const {
@@ -241,12 +262,12 @@ void Engine::draw() {
     const auto word = g.expansion.isEmpty() ? s.block.words[selected].key() : g.expansion;
     if ((expanded || g.original.isEmpty()) && detailKey != word)
         detail = localEntry(word, g.part);
-    if (!expanded && g.provisional && g.contextual.isEmpty() && detail.original.isEmpty()) {
-        card.hide();
-        return;
-    }
     card.present(config.style, g, expanded, detail,
                  target.wayland ? std::optional<QPoint>(pointer.global) : std::nullopt);
+    if (timing && !opened) {
+        firstCard = (clock.nsecsElapsed() - heldAt) / 1e6;
+        opened = true;
+    }
     if (!g.provisional && !g.contextual.isEmpty() && !s.page.glosses.isEmpty()) {
         if (shown.gloss.word != g.word || shown.gloss.before != g.before) {
             remember();
@@ -315,7 +336,7 @@ void Engine::showAtPointer(Slot* fresh) {
     if (visible || !timing)
         heldAt = clock.nsecsElapsed();
     timing = true;
-    firstMeaning = false;
+    opened = firstMeaning = false;
     slot->used = clock.nsecsElapsed();
     visible = slot;
     selected = index;
@@ -378,7 +399,7 @@ void Engine::prefetch() {
     };
     const int w = target.size.width(), h = target.size.height();
     busy = true;
-    QtConcurrent::run(&pool, [this, w, h, camera = screen.camera(target), last = headerStamp] {
+    QtConcurrent::run(&readers(), [this, w, h, camera = screen.camera(target), last = headerStamp] {
         const auto image = camera(QRect(0, 0, w / 5, h / 10));
         Header header{signature(image)};
         if (header.stamp && header.stamp != last)
@@ -515,12 +536,16 @@ void Engine::prepare(bool band, bool automatic) {
     if (!target.game)
         look.frame.surface = target.surface;
     busy = true;
-    QtConcurrent::run(&pool, [this, look = std::move(look), camera = screen.camera(target)] {
+    QtConcurrent::run(&readers(), [this, look = std::move(look), camera = screen.camera(target)] {
         return inspect(look, camera);
     }).then(this, [this, gen = generation, s = &slot](const Look& look) {
         busy = false;
-        if (gen == generation && target.id && (look.automatic || pointer.held))
+        if (gen != generation || !target.id)
+            return;
+        if (look.automatic || pointer.held)
             finish(*s, look);
+        else if (pressedAt >= 0)
+            ahead = look;
     });
 }
 void Engine::finish(Slot& slot, const Look& look) {
@@ -555,6 +580,7 @@ void Engine::finish(Slot& slot, const Look& look) {
         slot = {};
         return;
     case Look::Outcome::Read:
+        misses = look.block.words.empty() ? misses + 1 : 0;
         if (screen.active(config).id == target.id)
             accept(slot, look);
         else
@@ -763,9 +789,10 @@ int Engine::step() {
     auto now = clock.elapsed();
     auto next = screen.poll(target);
     const bool pressed = next.held;
-    if (!pressed)
+    if (!pressed && !next.waiting) {
         pressedAt = -1;
-    else if (pressedAt < 0)
+        ahead.reset();
+    } else if (pressedAt < 0)
         pressedAt = now;
     // Alt+Tab and similar shortcuts end within the delay. F6 and F8 ask for Glim at once.
     if (next.toggle || next.shot != Shot::NoneRequested)
@@ -801,6 +828,11 @@ int Engine::step() {
                 nextPrefetch = now + 85;
         }
         pointer = next;
+        if (pressed && !busy && !at(next.pos) &&
+            (!ahead || (ahead->frame.point - next.pos).manhattanLength() > 5)) {
+            web.connect();
+            prepare(false);
+        }
         if (config.prefetch && target.silver && target.game && !busy && now >= nextPrefetch) {
             nextPrefetch = now + config.interval;
             prefetch();
@@ -812,10 +844,12 @@ int Engine::step() {
     const auto sampled = clock.nsecsElapsed();
     if (first || moved) {
         if (!visible) {
-            heldAt = sampled;
+            // The wait before a lookup counts, because the user feels it.
+            heldAt = first ? pressedAt * 1000000 : sampled;
             timing = true;
         }
         nextHover = now;
+        misses = 0;
         if (first || !visible)
             nextVerify = now + (target.game ? 88 : 180);
     }
@@ -824,11 +858,21 @@ int Engine::step() {
         expand();
     if (expanded)
         return following;
+    if (const auto look = std::exchange(ahead, {});
+        look && look->generation == generation &&
+        (look->frame.point - pointer.pos).manhattanLength() <= 5) {
+        if (target.silver)
+            screen.arm(target);
+        finish(nextSlot(), *look);
+        if (visible)
+            return following;
+    }
     showAtPointer();
     if (busy || verifying)
         return following;
     if (!visible && now >= nextHover) {
-        nextHover = now + (first || moved ? 70 : 210);
+        // Empty space on a page stays empty. A game can bring text under the pointer at any time.
+        nextHover = now + (first || moved ? 70 : 210 << (target.game ? 0 : std::min(misses, 3)));
         prepare(false);
     } else if (visible && now >= nextVerify) {
         nextVerify = now + (target.game ? 120 : 250);

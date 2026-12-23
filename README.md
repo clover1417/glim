@@ -48,7 +48,7 @@ The preview at the top of the window uses words you looked up recently. They sta
 | `glim config edit`, `glim config check` | Edit or validate the file |
 | `glim quit` | Close the reader |
 
-The keys must stay down for `delay_ms` (150) before Glim reads anything, so Alt+Tab does not start a lookup. Common password managers are excluded from the start.
+The keys must stay down for `delay_ms` (150) before the card opens. A shorter press, such as Alt+Tab, shows nothing and sends nothing. Common password managers are excluded from the start.
 
 ## How it reads text
 
@@ -58,15 +58,20 @@ Glim uses the first source that works:
 2. **Document recognition** for ordinary windows, with the layout analysis of Tesseract. Words that look misspelled are read again at another size.
 3. **Game recognition**, which separates letters from moving backgrounds.
 
-Chrome and Electron applications offer their text only with a flag, which costs them some performance. For Google Chrome on Arch Linux, add this line to `~/.config/chrome-flags.conf` and restart it:
+There is nothing to set up for this. Glim announces itself to the desktop as an assistive program, the way a screen reader does, and asks each window for its text on your first lookup there. Chrome, Chromium and Electron applications then share their pages without any start-up flag.
 
-```
---force-renderer-accessibility
-```
-
-Without the flag, or when an application reports positions that do not match the screen, Glim recognises the pixels instead. KWrite and Konsole are such cases.
+* That first lookup in an application still reads the pixels. The next ones use the exact text.
+* The desktop remembers the announcement. If it was off, applications that were already open notice it when they next start, and Glim shows a message once.
+* A browser does some extra work for each page while it shares text. It starts with your first lookup in that browser.
+* When an application reports positions that do not match the screen, Glim recognises the pixels instead. KWrite and Konsole are such cases.
 
 In Silver Palace, Glim prepares subtitles and the hovered Interaction Log entry in advance. Set `prefetch = false` under `[silver]` to read only while the keys are held.
+
+## Speed
+
+Glim reads the text while the hold delay runs, so the card opens right after it. The word, its phrase and the dictionary meaning come from your computer. The meaning in this sentence follows when the translation service answers. Every other word of that text is then ready at once.
+
+`glim status --json` reports the last lookup, counted from the key press: `card_open_ms`, `first_meaning_ms` and `card_ready_ms`. `source` tells whether the text came from the `application` or the `screen`.
 
 ## Supported desktops
 
@@ -109,7 +114,7 @@ build/glim-motion-tests clip.mov
 | --- | --- |
 | `engine` | Lookup life cycle, caches and timing |
 | `screen`, `plasma` | Windows, keys, pointer and capture |
-| `accessible`, `document`, `reader`, `textlines` | Sources of text |
+| `accessible`, `document`, `reader`, `recognizers`, `textlines` | Sources of text |
 | `texttrack` | Notices when text on screen changes |
 | `phrases`, `lexicon`, `terminology` | English grammar and dictionaries |
 | `translation`, `meaning` | Requests and matching of words |

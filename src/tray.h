@@ -11,5 +11,6 @@ class Tray {
   public:
     explicit Tray(Engine& engine);
     void sync();
+    void tell(const QString& message);
 };
 } // namespace glim

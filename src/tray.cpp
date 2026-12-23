@@ -32,6 +32,9 @@ Tray::Tray(Engine& engine) : reader(engine) {
     QObject::connect(&item, &KStatusNotifierItem::secondaryActivateRequested, &item, toggle);
     sync();
 }
+void Tray::tell(const QString& message) {
+    item.showMessage("Glim", message, "glim", 15000);
+}
 void Tray::sync() {
     bool on = reader.status()["enabled"].toBool();
     pause->setText(on ? "Pause lookup" : "Resume lookup");
