@@ -51,6 +51,10 @@ WAYLAND = {
     "hyprland": (["Hyprland", "--config", str(HERE / "hyprland.lua")], "kde", "wayland"),
 }
 # The shortcuts of the outer desktop would never reach the inner one.
+# KWin draws an enlarged pointer into every picture after quick movement, which is all this test does.
+KWIN = {"kwinrc": """[Plugins]
+shakecursorEnabled=false
+"""}
 OUTER = {
     "kwinrulesrc": """[General]
 count=1
@@ -104,11 +108,12 @@ class Session:
 
     def wayland(self, name, outer=None):
         command, inside, keyboard = WAYLAND[name]
-        if inside and not outer:
+        if not outer:
             settings = Path(os.environ["HOME"]) / ".config"
-            settings.mkdir()
-            for file, text in OUTER.items():
+            settings.mkdir(exist_ok=True)
+            for file, text in (KWIN | (OUTER if inside else {})).items():
                 (settings / file).write_text(text)
+        if inside and not outer:
             self.wayland(inside, name)
             self.outer = os.environ["WAYLAND_DISPLAY"]
         if name == "sway":

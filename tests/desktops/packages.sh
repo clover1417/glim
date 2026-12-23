@@ -40,7 +40,8 @@ opensuse*)
     libraries="git gcc-c++ cmake ninja ccache pkgconf gzip tar wayland-devel qt6-base-devel qt6-declarative-devel
         qt6-wayland qt6-declarative-tools qt6-sql-sqlite kf6-kglobalaccel-devel kf6-kguiaddons-devel
         kf6-kstatusnotifieritem-devel kf6-kirigami-devel kirigami-addons6-devel kf6-qqc2-desktop-style
-        layer-shell-qt6-devel tesseract-ocr-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel"
+        layer-shell-qt6-devel tesseract-ocr-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel
+        libcurl-devel"
     desktops="python3 python3-python-dbusmock google-noto-sans-fonts dbus-1-daemon Mesa-dri xorg-x11-server-Xvfb
         xwayland libcap-progs xfwm4 marco openbox i3 icewm fluxbox kwin6 gnome-shell sway niri xwayland-satellite"
     install="zypper --non-interactive install --no-recommends"

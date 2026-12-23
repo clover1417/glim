@@ -5,15 +5,16 @@
 namespace glim {
 class Sway final : public Overlay {
     QLocalSocket events;
-    QTimer settle, patience, pace, nudge;
+    QTimer retry, settle, patience, pace, nudge;
     QStringList keys, listened; // The modifiers Glim hears about, and their shortcuts.
     std::array<QString, Chords> taken;
+    QSet<QString> releases;
     QByteArray buffer;
     bool running = false;
     QByteArray request(quint32 type, const QByteArray& text = {}) const;
     bool run(const QString& command) const;
     void hear(quint32 type, const QByteArray& text);
-    bool bind(const QString& combination, const QString& word) const;
+    bool bind(const QString& combination);
     void unbind(const QString& combination) const;
     void listen(const QString& chord);
     void forget();
