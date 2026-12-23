@@ -75,8 +75,8 @@ Glim reads the text while the hold delay runs, so the card opens right after it.
 
 ## Supported desktops
 
-* **KDE Plasma on Wayland**: native and XWayland windows. KWin reports the focused window, the modifier keys and, during a lookup, the pointer. Glim sleeps in between. Set `wayland = false` under `[general]` to turn this off.
-* **X11**: window managers that announce the active window. Right-click can also open the details here and in XWayland windows.
+* **KDE Plasma on Wayland**: native and XWayland windows. Glim reads the window under the pointer, whichever window has the focus. KWin reports the modifier keys, the focused window and, during a lookup, the pointer with the window below it. Glim sleeps in between. Set `wayland = false` under `[general]` to turn this off.
+* **X11**: window managers that announce the active window. Glim reads the focused window. Right-click can also open the details here and in XWayland windows that have the focus.
 
 Other Wayland compositors are not supported.
 

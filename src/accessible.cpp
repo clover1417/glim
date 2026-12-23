@@ -405,56 +405,55 @@ Accessible::Reading Accessible::read(const Frame& f, const Check& shown) {
     const auto app = s.application(surface.pid);
     if (!app)
         return silence();
-    Node window;
-    const auto windows = s.children(app);
-    for (const auto& candidate : windows)
-        if (windows.size() == 1 || s.active(candidate)) {
-            window = candidate;
-            break;
+    auto windows = s.children(app);
+    if (windows.size() > 1)
+        // The state tells the focused window from the others. Their size and text do the rest.
+        std::ranges::stable_partition(
+            windows, [&](const Node& window) { return s.active(window) == surface.focused; });
+    bool fits = false;
+    for (const auto& window : windows) {
+        // Toolkits measure from different corners and in different units. The window's own size
+        // tells which of KWin's rectangles it describes and how large one of its units is.
+        const auto whole = s.extents(window);
+        QPointF corner;
+        double unit = 0;
+        for (const auto& rect : {surface.frame, surface.client, surface.buffer}) {
+            if (rect.isEmpty() || whole.isEmpty())
+                continue;
+            const double across = double(whole.width()) / rect.width(),
+                         down = double(whole.height()) / rect.height();
+            if (std::abs(across - down) < .01 && across > .4 && across < 4.1) {
+                corner = rect.topLeft();
+                unit = across;
+                break;
+            }
         }
-    if (!window)
-        return silence();
-    s.wake(surface.pid, window);
-
-    // Toolkits measure from different corners and in different units. The window's own size
-    // tells which of KWin's rectangles it describes and how large one of its units is.
-    const auto whole = s.extents(window);
-    QPointF corner;
-    double unit = 0;
-    for (const auto& rect : {surface.frame, surface.client, surface.buffer}) {
-        if (rect.isEmpty() || whole.isEmpty())
+        if (unit == 0)
             continue;
-        const double across = double(whole.width()) / rect.width(),
-                     down = double(whole.height()) / rect.height();
-        if (std::abs(across - down) < .01 && across > .4 && across < 4.1) {
-            corner = rect.topLeft();
-            unit = across;
-            break;
-        }
-    }
-    if (unit == 0)
-        return silence();
-    // Chrome on a scaled display reports its window in logical units and the page in pixels.
-    // The first word that matches the picture settles which unit an application uses.
-    const QPointF shift = corner - QPointF(surface.frame.topLeft());
-    const auto known = s.units.constFind(surface.pid);
-    QVector<double> candidates{unit};
-    if (surface.scale != 1)
-        candidates.append(unit * surface.scale);
-    if (known != s.units.constEnd() && candidates.contains(*known))
-        candidates = {*known};
-    for (const double candidate : candidates) {
-        auto reading = s.find(f, window, {shift, QPointF(whole.topLeft()), candidate});
-        if (reading.secret)
+        fits = true;
+        s.wake(surface.pid, window);
+        // Chrome on a scaled display reports its window in logical units and the page in pixels.
+        // The first word that matches the picture settles which unit an application uses.
+        const QPointF shift = corner - QPointF(surface.frame.topLeft());
+        const auto known = s.units.constFind(surface.pid);
+        QVector<double> candidates{unit};
+        if (surface.scale != 1)
+            candidates.append(unit * surface.scale);
+        if (known != s.units.constEnd() && candidates.contains(*known))
+            candidates = {*known};
+        for (const double candidate : candidates) {
+            auto reading = s.find(f, window, {shift, QPointF(whole.topLeft()), candidate});
+            if (reading.secret)
+                return reading;
+            const int hit = reading.block.indexAt(f.point);
+            if (hit < 0 || (candidates.size() > 1 && reading.block.words[hit].key().size() < 3) ||
+                !shown(reading.block.words[hit]))
+                continue;
+            s.units[surface.pid] = candidate;
             return reading;
-        const int hit = reading.block.indexAt(f.point);
-        if (hit < 0 || (candidates.size() > 1 && reading.block.words[hit].key().size() < 3) ||
-            !shown(reading.block.words[hit]))
-            continue;
-        s.units[surface.pid] = candidate;
-        return reading;
+        }
     }
-    return {};
+    return fits ? Reading{} : silence();
 }
 
 } // namespace glim

@@ -781,8 +781,12 @@ int Engine::step() {
     auto current = screen.active(config);
     if (current.id != target.id || current.size != target.size || current.name != target.name ||
         current.silver != target.silver || current.game != target.game) {
+        // Another window came under the pointer. The keys have been down since before that.
+        const bool crossed = !target.surface.focused || !current.surface.focused;
+        const auto since = crossed ? pressedAt : -1;
         clear();
         target = current;
+        pressedAt = since;
     }
     if (!target.id)
         return idle();

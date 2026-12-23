@@ -7,5 +7,6 @@ struct Surface {
     // With decorations, without them, and with the shadow an application draws itself.
     QRect frame, client, buffer;
     double scale = 1;
+    bool focused = true;
 };
 } // namespace glim

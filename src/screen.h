@@ -28,6 +28,7 @@ using Camera = std::function<QImage(QRect)>;
 class Screen {
     struct Connection;
     std::unique_ptr<Connection> x;
+    Target focused(const Config& cfg, quint32 id, const QString& name);
     Target resolve(const Config& cfg);
 
   public:

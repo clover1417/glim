@@ -11,6 +11,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPainter>
+#include <QRegion>
 #include <QScreen>
 #include <QSocketNotifier>
 #include <fcntl.h>
@@ -94,16 +96,44 @@ void unbind(QAction& action) {
         action.setData({});
     }
 }
+struct Window {
+    QString id, name;
+    QRect rect;
+    Surface surface;
+    QVector<QRect> covers; // Where other windows hide this one, measured from its corner.
+    bool sameAs(const Window& other) const {
+        return id == other.id && name == other.name && rect == other.rect;
+    }
+    static Window from(const QJsonObject& object) {
+        auto area = [](const QJsonValue& value) {
+            const auto sides = value.toArray();
+            return QRect(qRound(sides.at(0).toDouble()), qRound(sides.at(1).toDouble()),
+                         qRound(sides.at(2).toDouble()), qRound(sides.at(3).toDouble()));
+        };
+        Window w{object["id"].toString(), object["app"].toString(), area(object["rect"]), {}, {}};
+        w.surface = {object["pid"].toInt(), w.rect, area(object["client"]), area(object["buffer"]),
+                     object["scale"].toDouble(1)};
+        for (const auto& cover : object["covers"].toArray())
+            w.covers << area(cover).translated(-w.rect.topLeft());
+        return w;
+    }
+};
+bool readable(const Window& window, const Profile& profile) {
+    return !window.id.isEmpty() && validName(window.name) && !window.rect.isEmpty() &&
+           profile.enabled && window.name.compare("glim", Qt::CaseInsensitive) != 0;
+}
+bool plays(const Profile& profile, const QString& app) {
+    return profile.mode == "game" || (profile.mode == "auto" && app.startsWith("steam_app_"));
+}
 } // namespace
 struct Plasma::State {
     std::function<void()> changed;
     Modifiers modifiers;
     QAction lookup, expand, copy, print, region;
     Shot pending = Shot::NoneRequested;
-    QString owner, id, name, hold, reportChord, profileChord;
+    QString owner, hold, reportChord, profileChord;
+    Window focused, window; // The window with the keyboard, and the one that is looked at.
     quint32 reportTarget = 0;
-    QRect rect;
-    Surface surface;
     QPoint pointer;
     QElapsedTimer positionWait, retryCopy;
     QString copyError;
@@ -111,7 +141,7 @@ struct Plasma::State {
     QSize desktop;
     quint32 serial = 0x80000000u;
     bool registered = false, active = false, tracking = false, held = false, positioned = false,
-         toggle = false, following = false, switching = false;
+         toggle = false, following = false, switching = false, lost = false;
 };
 Plasma::Plasma(std::function<void()> changed) : d(std::make_unique<State>()) {
     d->changed = std::move(changed);
@@ -192,31 +222,29 @@ void Plasma::Focus(const QString& payload) {
     for (auto item : obj["apps"].toArray())
         if (validName(item.toString()))
             apps << item.toString();
-    const auto id = obj["id"].toString();
-    const auto name = obj["app"].toString();
-    auto area = [&](const char* key) {
-        const auto values = obj[QLatin1String(key)].toArray();
-        return QRect(qRound(values.at(0).toDouble()), qRound(values.at(1).toDouble()),
-                     qRound(values.at(2).toDouble()), qRound(values.at(3).toDouble()));
-    };
-    const auto rect = area("rect");
-    d->surface = {obj["pid"].toInt(), rect, area("client"), area("buffer"), obj["scale"].toDouble(1)};
-    if (id != d->id || name != d->name || rect != d->rect) {
-        d->id = id;
-        d->name = name;
-        d->rect = rect;
+    const auto next = Window::from(obj);
+    if (!next.sameAs(d->focused)) {
+        d->focused = d->window = next;
         ++d->serial;
         d->held = false;
-        d->positioned = false;
         track(false);
     }
     d->changed();
 }
-void Plasma::Position(const QString& id, const QString& x, const QString& y) {
-    if (!trusted() || !d->tracking || id != d->id)
+void Plasma::Point(const QString& payload) {
+    if (!trusted() || !d->tracking)
         return;
-    d->pointer = {x.toInt(), y.toInt()};
+    const auto obj = QJsonDocument::fromJson(payload.toUtf8()).object();
+    d->pointer = {obj["x"].toInt(), obj["y"].toInt()};
+    if (obj.contains("window")) {
+        auto next = Window::from(obj["window"].toObject());
+        next.surface.focused = next.id == d->focused.id;
+        if (!next.sameAs(d->window))
+            ++d->serial;
+        d->window = next;
+    }
     d->positioned = true;
+    d->lost = false;
     d->changed();
 }
 bool Plasma::bind(QAction& action, const QString& shortcut, bool optional) {
@@ -288,22 +316,65 @@ void Plasma::syncPointer() {
         syncPointer();
     });
 }
-void Plasma::suspend() {
-    track(false);
+void Plasma::release() {
     unbind(d->lookup);
     unbind(d->expand);
     d->held = false;
     d->hold.clear();
 }
-Target Plasma::target(const Config& cfg) {
-    auto profile = cfg.profile(d->name);
-    if (!d->active || !cfg.native || d->id.isEmpty() || !validName(d->name) || d->rect.isEmpty() ||
-        !profile.enabled || d->name.compare("glim", Qt::CaseInsensitive) == 0) {
+void Plasma::suspend() {
+    track(false);
+    release();
+    d->window = d->focused;
+}
+bool Plasma::pressing(const Config& cfg) const {
+    if (d->held)
+        return true;
+    auto down = [this](const Profile& profile) {
+        return profile.enabled && triggerOf(profile.hold).isEmpty() && modifiersDown(profile.hold);
+    };
+    return d->modifiers.pressed &&
+           (down(cfg.standard) || std::any_of(cfg.apps.cbegin(), cfg.apps.cend(), down));
+}
+bool Plasma::elsewhere() const {
+    return d->window.id != d->focused.id;
+}
+bool Plasma::seeking() const {
+    return d->tracking && !d->positioned && !d->lost;
+}
+void Plasma::follow(const Config& cfg) {
+    const bool pressed = pressing(cfg);
+    if (pressed && d->tracking && !d->positioned && d->positionWait.elapsed() > 250) {
+        d->lost = true;
+        track(false);
+    }
+    track(pressed);
+    if (pressed)
+        return;
+    d->lost = false;
+    // The window that was read last stays ready for the next look. A game prepares its text
+    // while it has the focus, and a window with other keys must not take over the keyboard.
+    const auto mine = cfg.profile(d->focused.name), other = cfg.profile(d->window.name);
+    if (elsewhere() &&
+        (!readable(d->window, other) || plays(mine, d->focused.name) || mine.hold != other.hold)) {
+        d->window = d->focused;
+        ++d->serial;
+    }
+}
+Target Plasma::target(const Config& cfg, bool foreign) {
+    if (!d->active || !cfg.native) {
         suspend();
         return {};
     }
+    follow(cfg);
+    const auto& w = d->window;
+    const auto profile = cfg.profile(w.name);
+    if ((foreign && !elsewhere()) || !readable(w, profile)) {
+        release();
+        return {};
+    }
     if (d->hold != profile.hold) {
-        suspend();
+        release();
         issue.clear();
         d->hold = profile.hold;
         if (!triggerOf(d->hold).isEmpty())
@@ -311,9 +382,13 @@ Target Plasma::target(const Config& cfg) {
         else if (!d->modifiers.keys)
             issue = "Choose a shortcut with a letter on this desktop";
     }
-    const bool game =
-        profile.mode == "game" || (profile.mode == "auto" && d->name.startsWith("steam_app_"));
-    return {d->serial, d->name, false, d->rect.size(), profile, true, game, d->surface};
+    return {.id = d->serial,
+            .name = w.name,
+            .size = w.rect.size(),
+            .keys = profile,
+            .wayland = true,
+            .game = plays(profile, w.name),
+            .surface = w.surface};
 }
 bool Plasma::modifiersDown(const QString& hold) const {
     if (!d->modifiers.keys || !d->modifiers.pressed)
@@ -331,12 +406,9 @@ bool Plasma::modifiersDown(const QString& hold) const {
 Pointer Plasma::pollNative(const Target& t) {
     const bool held = triggerOf(t.keys.hold).isEmpty() ? modifiersDown(t.keys.hold) : d->held;
     // Bind on the modifier edge, before pointer delivery, OCR or translation.
-    if (held && !d->positioned && d->tracking && d->positionWait.elapsed() > 250)
-        track(false);
     if (held)
         reports(&t);
-    track(held);
-    auto pos = d->pointer - d->rect.topLeft();
+    auto pos = d->pointer - d->window.rect.topLeft();
     auto absolute = d->pointer;
     auto screen = QGuiApplication::primaryScreen();
     if (screen && !d->desktop.isEmpty()) {
@@ -345,7 +417,7 @@ Pointer Plasma::pollNative(const Target& t) {
                    QPoint(qRound(double(d->pointer.x()) * area.width() / d->desktop.width()),
                           qRound(double(d->pointer.y()) * area.height() / d->desktop.height()));
     }
-    const bool ready = d->positioned && d->rect.contains(d->pointer);
+    const bool ready = d->positioned && d->window.rect.contains(d->pointer);
     auto shot = ready || !held ? takeShot() : Shot::NoneRequested;
     if (!held && !d->reportChord.isEmpty())
         reports(nullptr);
@@ -460,9 +532,31 @@ QImage capturePixels(QRect region, QString& issue) {
         copy = copy.copy();
     return whole ? copy : copy.scaled(region.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 }
+// Text of a window on top does not belong to the one under the pointer. It gives way to the
+// commonest colour around it, so that it reads as empty space.
+void hide(const QVector<QRect>& covers, QRect region, QImage& image) {
+    QRegion covered;
+    for (const auto& cover : covers)
+        covered += cover.intersected(region).translated(-region.topLeft());
+    if (covered.isEmpty() || image.isNull())
+        return;
+    QHash<QRgb, int> colours;
+    constexpr int step = 5;
+    for (const auto& part : QRegion(image.rect()) - covered)
+        for (int y = part.top(); y <= part.bottom(); y += step)
+            for (int x = part.left(); x <= part.right(); x += step)
+                ++colours[image.pixel(x, y)];
+    const auto common = std::ranges::max_element(colours);
+    if (common == colours.end())
+        return;
+    QPainter painter(&image);
+    for (const auto& part : covered)
+        painter.fillRect(part, QColor(common.key()));
+}
 } // namespace
 Camera Plasma::camera() const {
-    return [origin = d->rect.topLeft(), error = d->captureError](QRect region) -> QImage {
+    return [origin = d->window.rect.topLeft(), covers = d->window.covers,
+            error = d->captureError](QRect region) -> QImage {
         if (region.isEmpty())
             return {};
         QString problem;
@@ -470,6 +564,8 @@ Camera Plasma::camera() const {
         if (!problem.isEmpty())
             QMetaObject::invokeMethod(
                 qApp, [error, problem] { *error = problem; }, Qt::QueuedConnection);
+        else
+            hide(covers, region, image);
         return image;
     };
 }
