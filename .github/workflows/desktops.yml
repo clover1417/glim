@@ -5,7 +5,7 @@ on:
     inputs:
       systems:
         description: Systems to test, separated by spaces
-        default: arch debian fedora ubuntu opensuse windows
+        default: arch debian fedora ubuntu opensuse mint ubuntu-24.04 debian-12 leap windows
       desktops:
         description: Desktops to start. Those that are not installed are skipped.
         default: xfce cinnamon mate lxqt i3 awesome bspwm icewm fluxbox herbstluftwm kde gnome sway niri hyprland
@@ -23,11 +23,15 @@ jobs:
     runs-on: ubuntu-slim
     outputs:
       systems: ${{ steps.list.outputs.systems }}
+      older: ${{ steps.list.outputs.older }}
     steps:
       - id: list
         env:
           SYSTEMS: ${{ inputs.systems }}
-        run: echo "systems=$(jq -cnR --arg s "$SYSTEMS" '$s | split(" ") | map(select(. != "" and . != "windows"))')" >> "$GITHUB_OUTPUT"
+        run: |
+          pick() { jq -cn --arg s "$SYSTEMS" --argjson known "$1" '$s | split(" ") | map(select(IN($known[])))'; }
+          echo "systems=$(pick '["arch","debian","fedora","ubuntu","opensuse"]')" >> "$GITHUB_OUTPUT"
+          echo "older=$(pick '["mint","ubuntu-24.04","debian-12","leap"]')" >> "$GITHUB_OUTPUT"
   windows:
     if: contains(inputs.systems, 'windows')
     runs-on: windows-latest
@@ -46,7 +50,7 @@ jobs:
           update: true
           pacboy: >-
             gcc:p cmake:p ninja:p ccache:p pkgconf:p python:p qt6-base:p qt6-declarative:p qt6-svg:p
-            kirigami:p kirigami-addons:p kstatusnotifieritem:p kguiaddons:p tesseract-ocr:p
+            qqc2-desktop-style:p breeze-icons:p kirigami:p kirigami-addons:p kstatusnotifieritem:p kguiaddons:p tesseract-ocr:p
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
         id: cache
@@ -73,8 +77,29 @@ jobs:
             build/thichhoc.tar.gz
             build/en-vi
           key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Package
+        run: |
+          sh tools/windows.sh build "$PWD/dist/Glim"
+          cp build/glim-test-*.exe dist/Glim/bin
       - name: Desktop
-        run: python tests/desktops/run.py build windows
+        shell: pwsh
+        env:
+          GLIM_PICTURES: ${{ github.workspace }}/pictures
+        run: python tests/desktops/run.py dist/Glim/bin windows
+      - name: Remove the test programs
+        if: ${{ !cancelled() }}
+        run: rm -f dist/Glim/bin/glim-test-*.exe dist/Glim/bin/glim.test.*.exe dist/Glim/bin/org.keepassxc.*.exe
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-windows
+          path: pictures
+          retention-days: 5
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Glim-Windows
+          path: dist
+          retention-days: 5
       - name: Test suites
         if: ${{ !cancelled() }}
         run: ctest --test-dir build --output-on-failure -E 'hover|motion'
@@ -108,8 +133,9 @@ jobs:
         run: |
           docker run -d --name system --shm-size=1g --device /dev/dri -v "$PWD:/glim" -w /glim \
             -e CCACHE_DIR=/glim/.ccache -e CMAKE_CXX_COMPILER_LAUNCHER=ccache -e CMAKE_C_COMPILER_LAUNCHER=ccache \
-            -e LIBGL_ALWAYS_SOFTWARE=1 -e LANG=C.UTF-8 -e GLIM_LOGS=${{ inputs.logs }} "$IMAGE" sleep infinity
-          docker exec system sh tests/desktops/packages.sh
+            -e LIBGL_ALWAYS_SOFTWARE=1 -e LANG=C.UTF-8 -e GLIM_LOGS=${{ inputs.logs }} \
+            -e GLIM_PICTURES=/glim/pictures "$IMAGE" sleep infinity
+          docker exec system sh tests/desktops/packages.sh build
       - name: Build
         run: |
           docker exec system cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -126,7 +152,98 @@ jobs:
             build/en-vi
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Desktops
-        run: docker exec system sh tests/desktops/inside.sh ${{ inputs.desktops }}
+        run: docker exec system sh tests/desktops/inside.sh build ${{ inputs.desktops }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-${{ matrix.system }}
+          path: pictures
+          retention-days: 5
       - name: Test suites
         if: ${{ !cancelled() && inputs.logs != 'all' }}
         run: docker exec system ctest --test-dir build --output-on-failure -E 'hover|motion'
+  package:
+    needs: choose
+    if: needs.choose.outputs.older != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: archlinux:latest
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+    steps:
+      - run: pacman -Syu --noconfirm --needed git
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            .ccache
+            build/eng.traineddata
+            build/english-pos.zip
+            build/thichhoc.tar.gz
+            build/en-vi
+          key: arch-${{ github.run_id }}
+          restore-keys: arch-
+      - name: Build
+        run: |
+          sh tests/desktops/packages.sh libraries
+          pacman -S --noconfirm --needed patchelf qqc2-desktop-style breeze-icons noto-fonts
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+      - name: Package
+        run: |
+          bash tools/linux.sh build dist
+          mkdir tools-for-tests
+          for tool in page input; do
+            cp build/glim-test-$tool tools-for-tests
+            patchelf --set-interpreter /opt/glim/lib/ld-linux-x86-64.so.2 --force-rpath --set-rpath /opt/glim/lib tools-for-tests/glim-test-$tool
+          done
+          rm -r dist/root
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Glim-Linux
+          path: dist
+          retention-days: 5
+      - uses: actions/upload-artifact@v7
+        with:
+          name: test-tools
+          path: tools-for-tests
+          retention-days: 1
+  older:
+    needs: [choose, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(needs.choose.outputs.older) }}
+    env:
+      IMAGE: ${{ fromJSON('{"mint":"linuxmintd/mint22-amd64:latest","ubuntu-24.04":"ubuntu:24.04","debian-12":"debian:12","leap":"opensuse/leap:16"}')[matrix.system] }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: parts
+      - name: Graphics device
+        run: sudo bash tests/desktops/graphics.sh
+      - name: Packages
+        run: |
+          docker run -d --name system --shm-size=1g --device /dev/dri -v "$PWD:/glim" -w /glim \
+            -e LIBGL_ALWAYS_SOFTWARE=1 -e LANG=C.UTF-8 -e GLIM_LOGS=${{ inputs.logs }} \
+            -e GLIM_PICTURES=/glim/pictures "$IMAGE" sleep infinity
+          docker exec system sh tests/desktops/packages.sh desktops
+          if docker exec system sh -c 'command -v dpkg'; then
+            docker exec system dpkg -i parts/Glim-Linux/glim_amd64.deb
+          else
+            docker exec system tar -C / -xJf parts/Glim-Linux/glim-linux-x86_64.tar.xz
+          fi
+          docker exec system sh -c 'install -m 755 parts/test-tools/* /opt/glim/bin'
+      - name: Desktops
+        run: docker exec system sh tests/desktops/inside.sh /opt/glim ${{ inputs.desktops }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-${{ matrix.system }}
+          path: pictures
+          retention-days: 5
