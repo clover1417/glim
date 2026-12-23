@@ -123,23 +123,24 @@ Niri::Niri(std::function<void()> changed) : Overlay(std::move(changed)) {
     });
     connect(&events, &QLocalSocket::disconnected, this, [this] {
         running = false;
-        modifiers = {};
         focus({});
+    });
+    connect(&events, &QLocalSocket::connected, this, [this] {
+        events.write("\"EventStream\"\n");
+        running = true;
+        survey();
     });
     settle.setInterval(20);
     settle.setSingleShot(true);
     connect(&settle, &QTimer::timeout, this, &Niri::survey);
-    events.connectToServer(qEnvironmentVariable("NIRI_SOCKET"));
-    running = events.waitForConnected(500);
-    if (!running)
+    events.call();
+    if (!events.waitForConnected(500))
         return;
-    events.write("\"EventStream\"\n");
     QDBusConnection::sessionBus().connect(service, path, api, "KeyEvent", this,
                                           SLOT(key(bool, uint, uint, uint, ushort)));
     keyboard = call("WatchKeyboard");
     if (!keyboard)
         fail("Glim needs niri 25.08 or newer, started as a session");
-    survey();
 }
 Niri::~Niri() {
     events.disconnect(this);

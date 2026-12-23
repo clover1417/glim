@@ -1,7 +1,7 @@
 #pragma once
+#include "events.h"
 #include "overlay.h"
 #include <QJsonArray>
-#include <QLocalSocket>
 #include <QTimer>
 namespace glim {
 class Niri final : public Overlay {
@@ -9,7 +9,7 @@ class Niri final : public Overlay {
     struct Stroke {
         uint symbol = 0, modifiers = 0;
     };
-    QLocalSocket events;
+    Events events{qEnvironmentVariable("NIRI_SOCKET")};
     QTimer settle;
     std::array<Stroke, Chords> strokes;
     bool running = false, keyboard = false;
