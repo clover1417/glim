@@ -1,0 +1,48 @@
+#!/bin/sh
+# Installs what Glim and its desktop tests need on this distribution.
+set -e
+. /etc/os-release
+case "$ID" in
+arch)
+    pacman -Syu --noconfirm --needed git gcc cmake ninja ccache pkgconf python wayland wayland-protocols \
+        qt6-base qt6-declarative qt6-wayland kglobalaccel kguiaddons kstatusnotifieritem kirigami kirigami-addons \
+        layer-shell-qt tesseract tesseract-data-eng libxcb xcb-util-keysyms xcb-util-wm libxkbcommon \
+        noto-fonts ttf-dejavu dbus mesa xorg-server-xvfb xorg-xwayland python-dbusmock \
+        xfwm4 cinnamon marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm \
+        kwin gnome-shell sway niri hyprland xwayland-satellite
+    ;;
+debian | ubuntu)
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends git ca-certificates g++ cmake ninja-build ccache pkg-config python3 \
+        libwayland-dev libwayland-bin qt6-base-dev qt6-declarative-dev qt6-wayland qt6-declarative-dev-tools \
+        libqt6sql6-sqlite libkf6globalaccel-dev libkf6guiaddons-dev libkf6statusnotifieritem-dev libkirigami-dev \
+        kirigami-addons-dev liblayershellqtinterface-dev libtesseract-dev libxcb-xinput-dev libxcb-keysyms1-dev \
+        libxcb-xtest0-dev libxkbcommon-dev qml6-module-qttest qml6-module-org-kde-kirigami \
+        qml6-module-org-kde-kirigamiaddons-formcard qml6-module-qtquick-controls qml6-module-qtquick-layouts \
+        fonts-noto-core dbus dbus-daemon libgl1-mesa-dri xvfb xwayland libcap2-bin python3-dbusmock \
+        xfwm4 muffin marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm kwin-wayland gnome-shell sway
+    ;;
+fedora)
+    dnf install -y --setopt=install_weak_deps=False git gcc-c++ cmake ninja-build ccache pkgconf-pkg-config python3 \
+        wayland-devel qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwayland kf6-kglobalaccel-devel \
+        kf6-kguiaddons-devel kf6-kstatusnotifieritem-devel kf6-kirigami-devel kf6-kirigami-addons-devel \
+        layer-shell-qt-devel tesseract-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel \
+        google-noto-sans-fonts dbus-daemon mesa-dri-drivers xorg-x11-server-Xvfb xorg-x11-server-Xwayland \
+        libcap python3-dbusmock \
+        xfwm4 cinnamon marco openbox i3 bspwm icewm fluxbox herbstluftwm kwin gnome-shell sway niri xwayland-satellite
+    ;;
+opensuse*)
+    zypper --non-interactive install --no-recommends git gcc-c++ cmake ninja ccache pkgconf python3 gzip tar \
+        wayland-devel qt6-base-devel qt6-declarative-devel qt6-wayland qt6-declarative-tools qt6-sql-sqlite \
+        kf6-kglobalaccel-devel kf6-kguiaddons-devel kf6-kstatusnotifieritem-devel kf6-kirigami-devel \
+        kirigami-addons6-devel layer-shell-qt6-devel tesseract-ocr-devel libxcb-devel xcb-util-keysyms-devel \
+        libxkbcommon-devel google-noto-sans-fonts dbus-1-daemon Mesa-dri xorg-x11-server-Xvfb xwayland \
+        libcap-progs python3-python-dbusmock \
+        xfwm4 marco openbox i3 icewm fluxbox kwin6 gnome-shell sway niri xwayland-satellite
+    ;;
+*)
+    echo "No package list for $ID" >&2
+    exit 1
+    ;;
+esac

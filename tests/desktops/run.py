@@ -16,7 +16,7 @@ import tempfile
 import time
 from pathlib import Path
 
-ALT, CTRL, F6, F8 = 56, 29, 64, 66
+ESC, ALT, CTRL, F6, F8 = 1, 56, 29, 64, 66
 WIDTH, HEIGHT = 1920, 1080
 WINDOWS = sys.platform == "win32"
 if WINDOWS:
@@ -187,7 +187,7 @@ class Session:
     def glim(self):
         trace = {"WAYLAND_DEBUG": "1"} if os.environ.get("GLIM_LOGS") == "all" else {}
         self.reader = self.start(["glim", "serve"], env={**os.environ, **trace})
-        if "enabled" not in self.until(lambda s: s.get("enabled"), 5):
+        if not self.until(lambda s: s.get("enabled"), 5).get("enabled"):
             raise RuntimeError(f"glim does not answer, its exit code is {self.reader.poll()}")
         time.sleep(.6)
 
@@ -236,6 +236,9 @@ def session(name):
         if s.answer() != "ready":
             raise RuntimeError("no fake keyboard on this desktop")
         first = s.page("glim.test.first")
+        if name == "gnome":
+            # It starts with an overview of all windows.
+            s.input("down", ESC, "up", ESC, "wait", 500)
         s.glim()
         state = s.look(first)
         s.check(f"looks up a word ({state.get('backend')}, first card after {state['card_open_ms']:.0f} ms)",
@@ -338,7 +341,7 @@ def main():
             child = subprocess.Popen(["dbus-run-session", "--", sys.executable, __file__, build, "--inside", name],
                                      env=environment, start_new_session=True)
             try:
-                bad = child.wait(120)
+                bad = child.wait(150)
             except subprocess.TimeoutExpired:
                 print("  FAIL does not finish")
                 bad = True

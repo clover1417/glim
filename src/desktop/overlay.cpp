@@ -51,13 +51,19 @@ void Overlay::enter(Sheet* sheet, QPoint position) {
     find(sheet->output->geometry().topLeft() + position);
 }
 void Overlay::takeKeyboard() {
-    if (!current)
+    if (sheets.empty())
         return;
-    current->layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
-    current->update();
+    auto* sheet = current ? current : sheets.front().get();
+    sheet->layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
+    sheet->update();
 }
 bool Overlay::hasKeyboard() const {
-    return current && QGuiApplication::focusWindow() == current->windowHandle();
+    return std::ranges::any_of(sheets, [window = QGuiApplication::focusWindow()](const auto& sheet) {
+        return sheet->windowHandle() == window;
+    });
+}
+bool Overlay::knowsPointer() const {
+    return current;
 }
 void Overlay::watch(bool on) {
     current = nullptr;
