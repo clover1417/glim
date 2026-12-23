@@ -10,13 +10,14 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QRegularExpression>
+#include <QSet>
 #include <algorithm>
 #include <cmath>
 
 namespace glim {
 namespace {
 constexpr uint windowCoordinates = 1, passwordRole = 40, activeState = 1;
-constexpr int callLimit = 80, readLimit = 250, retryAfter = 10000;
+constexpr int callLimit = 80, readLimit = 150, retryAfter = 10000, serviceLimit = 1000;
 // Editors keep a whole file in one object. Only this much around the pointer is read.
 constexpr int longText = 8000, nearby = 1500, mostPieces = 1200;
 const QString accessibleApi = "org.a11y.atspi.Accessible", componentApi = "org.a11y.atspi.Component",
@@ -92,6 +93,7 @@ struct Accessible::Session {
     QHash<int, Node> applications;
     QHash<int, qint64> silent;
     QHash<int, double> units; // Confirmed on screen for each application.
+    QSet<int> asked;
     QElapsedTimer clock, reading;
 
     static QDBusMessage message(const Node& node, const QString& api, const QString& method,
@@ -152,20 +154,45 @@ struct Accessible::Session {
         return value.isValid() ? value.toInt() : -1;
     }
 
-    // The bus runs only when the desktop has accessibility enabled. Glim never enables it.
+    // Applications share their text only while the desktop announces an assistive program.
+    // The announcement outlives the session, so later logins need nothing.
+    bool announce() {
+        const auto desktop = QDBusConnection::sessionBus();
+        const auto properties = [](const QString& method, const QVariantList& args) {
+            auto msg = QDBusMessage::createMethodCall("org.a11y.Bus", "/org/a11y/bus",
+                                                      "org.freedesktop.DBus.Properties", method);
+            msg.setArguments(QVariantList{"org.a11y.Status", "IsEnabled"} + args);
+            return msg;
+        };
+        const QDBusReply<QDBusVariant> state =
+            desktop.call(properties("Get", {}), QDBus::Block, serviceLimit);
+        if (!state.isValid() || state.value().variant().toBool())
+            return false;
+        const auto reply = desktop.call(properties("Set", {QVariant::fromValue(QDBusVariant(true))}),
+                                        QDBus::Block, serviceLimit);
+        return reply.type() == QDBusMessage::ReplyMessage;
+    }
     bool connect() {
         if (bus.isConnected())
             return true;
         auto desktop = QDBusConnection::sessionBus();
-        if (!desktop.isConnected() || !desktop.interface()->isServiceRegistered("org.a11y.Bus"))
+        if (!desktop.isConnected())
             return false;
         auto msg = QDBusMessage::createMethodCall("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus",
                                                   "GetAddress");
-        const QDBusReply<QString> address = desktop.call(msg, QDBus::Block, callLimit);
+        const QDBusReply<QString> address = desktop.call(msg, QDBus::Block, serviceLimit);
         if (!address.isValid() || address.value().isEmpty())
             return false;
         bus = QDBusConnection::connectToBus(address.value(), "glim-accessibility");
         return bus.isConnected();
+    }
+    // Chrome and Electron build the text of their pages after an assistive program has asked
+    // a window for its attributes. The answer itself does not matter.
+    void wake(int pid, const Node& window) {
+        if (asked.contains(pid))
+            return;
+        asked.insert(pid);
+        bus.asyncCall(message(window, accessibleApi, "GetAttributes", {}), callLimit);
     }
     Node application(int pid) {
         if (const auto known = applications.value(pid))
@@ -262,6 +289,9 @@ Accessible::Accessible() : session(std::make_unique<Session>()) {
     session->clock.start();
 }
 Accessible::~Accessible() = default;
+bool Accessible::enable() {
+    return session->connect() && session->announce();
+}
 
 Accessible::Reading Accessible::Session::find(const Frame& f, const Node& window, const Scale& scale) {
     const auto point = scale.toWindow(f.point);
@@ -384,6 +414,7 @@ Accessible::Reading Accessible::read(const Frame& f, const Check& shown) {
         }
     if (!window)
         return silence();
+    s.wake(surface.pid, window);
 
     // Toolkits measure from different corners and in different units. The window's own size
     // tells which of KWin's rectangles it describes and how large one of its units is.

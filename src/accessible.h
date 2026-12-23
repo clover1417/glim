@@ -17,6 +17,9 @@ class Accessible {
     ~Accessible();
     // Tells whether the picture can show a word where the application places it.
     using Check = std::function<bool(const Token&)>;
+    // Asks the desktop to let applications share their text. Returns true if that was off.
+    // Applications that are already open notice it the next time they start.
+    bool enable();
     Reading read(const Frame& frame, const Check& shown);
 };
 } // namespace glim
