@@ -10,7 +10,6 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QStandardPaths>
-#include <QThread>
 namespace glim {
 namespace {
 const QString shell = "org.gnome.Shell", path = "/org/glim/Desktop", api = "org.glim.Desktop",
@@ -94,24 +93,19 @@ Gnome::Gnome(std::function<void()> changed) : Desktop(std::move(changed)) {
         fail("Another Glim is running");
         return;
     }
+    bus.connect(shell, path, api, "Ready", this, SLOT(greeted()));
     bus.connect(shell, path, api, "Keys", this, SLOT(keys(int, int, int)));
     bus.connect(shell, path, api, "Windows", this, SLOT(windows(QString)));
     bus.connect(shell, path, api, "Pressed", this, SLOT(pressed(QString, bool)));
     connectShell();
 }
 void Gnome::connectShell() {
-    // The extension learns about this program's name a moment after the name is taken.
-    QDBusMessage answer;
-    for (int attempt = 0; attempt < 10; ++attempt) {
-        answer = call("Open");
-        if (answer.errorName() != "org.freedesktop.DBus.Error.AccessDenied")
-            break;
-        QThread::msleep(20);
-    }
+    const auto answer = call("Open");
     ready =
         answer.type() == QDBusMessage::ReplyMessage && answer.arguments().value(0).toInt() == version;
-    if (ready)
-        return;
+    // The extension greets as soon as it knows this program's name.
+    if (ready || answer.errorName() == "org.freedesktop.DBus.Error.AccessDenied")
+        return fail({});
     if (const int found = shellRelease(); found && found < oldest)
         return fail(
             QString("Glim reads Wayland windows from GNOME %1 on. With GNOME %2, choose the Xorg "
@@ -121,9 +115,15 @@ void Gnome::connectShell() {
     fail(install() ? "Log out and in once. Glim can then read windows on GNOME."
                    : "Glim could not add its extension to GNOME");
 }
+// GNOME starts its extensions late at login, and again after every unlock of the screen.
+void Gnome::greeted() {
+    close();
+    connectShell();
+}
 Gnome::~Gnome() {
     auto bus = QDBusConnection::sessionBus();
     close();
+    bus.disconnect(shell, path, api, "Ready", this, SLOT(greeted()));
     bus.disconnect(shell, path, api, "Keys", this, SLOT(keys(int, int, int)));
     bus.disconnect(shell, path, api, "Windows", this, SLOT(windows(QString)));
     bus.disconnect(shell, path, api, "Pressed", this, SLOT(pressed(QString, bool)));

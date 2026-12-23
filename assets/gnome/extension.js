@@ -27,7 +27,10 @@ export default class Glim extends Extension {
         this._bus.export(Gio.DBus.session, PATH);
         // Only the program that owns this name is answered, and nothing runs without it.
         this._name = Gio.bus_watch_name(Gio.BusType.SESSION, READER, Gio.BusNameWatcherFlags.NONE,
-            (_bus, _name, owner) => (this._owner = owner), () => this._close());
+            (_bus, _name, owner) => {
+                this._owner = owner;
+                this._emit('Ready', '()', []);
+            }, () => this._close());
     }
 
     disable() {
