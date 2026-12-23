@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Looks words up on private desktops: run.py BUILD DESKTOP...
 
+BUILD can also be the folder where Glim is installed.
+
 On Windows the only desktop is the one in use: run.py BUILD windows.
 
 Every desktop gets its own bus, home, screen, keyboard and pointer, so nothing
@@ -173,6 +175,12 @@ class Session:
         time.sleep(1.2)
         return child
 
+    def picture(self, what):
+        path = Path(os.environ.get("GLIM_PICTURES", os.environ["HOME"])) / f"{self.name}-{what}.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        done = subprocess.run(["glim-test-page", f"--{what}", path], stderr=self.log, timeout=20)
+        return done.returncode == 0
+
     def status(self):
         text = subprocess.run(["glim", "status", "--json"], capture_output=True, text=True).stdout
         nothing = {"visible": False, "app": "", "word": "", "card_open_ms": 0, "scans": 0, "screenshot_error": ""}
@@ -248,8 +256,8 @@ def session(name):
         s.check("Alt+F6 opens the details", state.get("expanded"), brief(state))
         s.input("down", F8, "wait", 40, "up", F8)
         state = s.until(lambda s: s.get("screenshots"), 3)
-        s.check("Alt+F8 copies the screen", state.get("screenshots") == 1 and not state["screenshot_error"],
-                brief(state))
+        s.check("Alt+F8 copies the screen", state.get("screenshots") == 1 and not state["screenshot_error"]
+                and (kind not in ("x11", "windows") or s.picture("copied")), brief(state))
         state = s.release(ALT)
         s.check("closes with the key", not state["visible"], brief(state))
         state = s.look(first, (.4, .4))
@@ -283,6 +291,12 @@ def session(name):
         state = s.look(first)
         s.check("works again after a crash", matches(state), brief(state))
         s.release(ALT)
+        settings = s.start(["glim", "gui"])
+        time.sleep(4)
+        s.check("opens the settings", settings.poll() is None, f"exit code {settings.poll()}")
+        if kind in ("x11", "windows"):
+            s.picture("screen")
+        settings.kill()
         subprocess.run(["glim", "quit"], stdout=s.log)
         try:
             s.reader.wait(5)
@@ -314,10 +328,12 @@ def main():
         sockets.mkdir()
         sockets.chmod(0o1777)
     with tempfile.TemporaryDirectory(prefix="glim-") as temp:
-        prefix = Path(temp) / "prefix"
-        subprocess.run(["cmake", "--install", build, "--prefix", prefix], check=True, stdout=subprocess.DEVNULL)
-        for tool in ("glim-test-input", "glim-test-page"):
-            shutil.copy(build / tool, prefix / "bin" / tool)
+        prefix = build
+        if (build / "CMakeCache.txt").exists():
+            prefix = Path(temp) / "prefix"
+            subprocess.run(["cmake", "--install", build, "--prefix", prefix], check=True, stdout=subprocess.DEVNULL)
+            for tool in ("glim-test-input", "glim-test-page"):
+                shutil.copy(build / tool, prefix / "bin" / tool)
         for name in sys.argv[2:]:
             command = WAYLAND[name][0] if name in WAYLAND else X11[name]
             if not shutil.which(command[0]):

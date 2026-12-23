@@ -11,6 +11,12 @@
 namespace glim {
 namespace {
 Win32* desktop = nullptr;
+HWND cardWindow = nullptr;
+// The card stays out of the pictures that Glim reads.
+void hideCard(bool hidden) {
+    constexpr DWORD excluded = 0x11;
+    SetWindowDisplayAffinity(cardWindow, hidden ? excluded : WDA_NONE);
+}
 constexpr int menuMask = 0xE8; // A key code without a key.
 QRect rectOf(const RECT& rect) {
     return {QPoint(rect.left, rect.top), QPoint(rect.right - 1, rect.bottom - 1)};
@@ -119,9 +125,8 @@ bool Desktop::layered() {
     return false;
 }
 bool Desktop::lay(QWidget& card, QScreen*, QPoint) {
-    // The card stays out of the pictures that Glim reads.
-    constexpr DWORD excluded = 0x11;
-    SetWindowDisplayAffinity(HWND(card.winId()), excluded);
+    if (const auto window = HWND(card.winId()); std::exchange(cardWindow, window) != window)
+        hideCard(true);
     return false;
 }
 LRESULT CALLBACK Win32::hear(HWND window, UINT message, WPARAM word, LPARAM value) {
@@ -272,7 +277,13 @@ QImage Win32::screenshot(const QString& output, QString& error) const {
         error = "Unknown screen " + output;
         return {};
     }
-    return (*screen)->grabWindow(0).toImage();
+    // A copy for the user has the card in it.
+    hideCard(false);
+    for (int frame = 0; frame < 2; ++frame)
+        DwmFlush();
+    const auto image = (*screen)->grabWindow(0).toImage();
+    hideCard(true);
+    return image;
 }
 // There are no X11 windows here.
 struct X11::Connection {};
