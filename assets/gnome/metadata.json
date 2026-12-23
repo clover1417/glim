@@ -1,0 +1,8 @@
+{
+    "uuid": "glim@clover1417.github.io",
+    "name": "Glim",
+    "description": "Tells the Glim screen dictionary which window is under the pointer while its keys are down.",
+    "shell-version": ["46", "47", "48", "49", "50", "51", "52", "53"],
+    "session-modes": ["user"],
+    "url": "https://github.com/clover1417/glim"
+}

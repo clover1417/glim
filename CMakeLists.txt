@@ -14,10 +14,10 @@ find_package(KF6KirigamiAddons REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(OCR REQUIRED IMPORTED_TARGET tesseract)
-pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb xcb-xinput xcb-keysyms)
+pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb xcb-xinput xcb-keysyms xcb-xtest)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
-foreach(protocol keystate ext-foreign-toplevel-list-v1 ext-image-capture-source-v1 ext-image-copy-capture-v1)
+foreach(protocol keystate screencopy ext-foreign-toplevel-list-v1 ext-image-capture-source-v1 ext-image-copy-capture-v1)
     set(source "${CMAKE_CURRENT_SOURCE_DIR}/assets/protocols/${protocol}.xml")
     add_custom_command(OUTPUT ${protocol}.h ${protocol}.c
         COMMAND "${WAYLAND_SCANNER}" client-header "${source}" ${protocol}.h
@@ -91,7 +91,8 @@ foreach(spec
 endforeach()
 install(DIRECTORY "${TRANSLATOR}" DESTINATION ${CMAKE_INSTALL_DATADIR}/glim)
 add_library(glim_core STATIC src/lexicon.cpp src/lookups.cpp src/phrases.cpp src/dialogue.cpp src/meaning.cpp src/pieces.cpp src/network.cpp src/offline.cpp src/acronyms.cpp src/accessible.cpp src/reader.cpp src/recognizers.cpp src/document.cpp src/textlines.cpp src/texttrack.cpp src/translation.cpp src/terminology.cpp src/config.cpp src/card.cpp src/screen.cpp src/engine.cpp
-    src/desktop/desktop.cpp src/desktop/choose.cpp src/desktop/x11.cpp src/desktop/plasma.cpp src/desktop/hyprland.cpp
+    src/desktop/desktop.cpp src/desktop/choose.cpp src/desktop/x11.cpp src/desktop/plasma.cpp src/desktop/hyprland.cpp src/desktop/gnome.cpp
+    src/desktop/overlay.cpp src/desktop/sway.cpp src/desktop/niri.cpp
     src/desktop/capture.cpp ${PROTOCOLS})
 set_target_properties(glim_core PROPERTIES AUTOMOC ON)
 add_dependencies(glim_core glim-lexicon)
@@ -109,7 +110,8 @@ target_link_libraries(glim PRIVATE glim_core Qt6::Quick Qt6::QuickControls2 KF6:
 target_compile_options(glim PRIVATE -Wall -Wextra -Wpedantic)
 qt_add_resources(glim settings PREFIX "/" FILES ui/Main.qml ui/SettingsPage.qml ui/CardPreview.qml ui/PreviewStrip.qml
     ui/ApplicationsPage.qml ui/ApplicationPage.qml ui/AboutPage.qml ui/KeyDelegate.qml ui/NumberDelegate.qml ui/ChoiceDelegate.qml)
-qt_add_resources(glim_core defaults PREFIX "/" FILES assets/glim.conf assets/glim.svg assets/hyprland.lua)
+qt_add_resources(glim_core defaults PREFIX "/" FILES assets/glim.conf assets/glim.svg assets/hyprland.lua
+    assets/gnome/metadata.json assets/gnome/extension.js)
 install(TARGETS glim RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES "${MODEL}" assets/tessdata-LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/glim)
 install(FILES assets/glim.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
@@ -151,7 +153,7 @@ if(BUILD_TESTING)
     set_tests_properties(glim-core glim-hover glim-motion glim-offline glim-settings ${PAGE_TESTS} PROPERTIES ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config")
     # Tools for tests/desktops/run.py, which needs a desktop to run in.
-    pkg_check_modules(INPUT IMPORTED_TARGET xcb-xtest xkbcommon)
+    pkg_check_modules(INPUT IMPORTED_TARGET xkbcommon)
     if(INPUT_FOUND)
         foreach(protocol fake-input virtual-input)
             set(source "${CMAKE_CURRENT_SOURCE_DIR}/tests/desktops/${protocol}.xml")

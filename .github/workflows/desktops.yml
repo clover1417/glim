@@ -48,7 +48,7 @@ jobs:
           qt6-base qt6-declarative qt6-wayland kglobalaccel kguiaddons kstatusnotifieritem kirigami kirigami-addons
           layer-shell-qt tesseract tesseract-data-eng libxcb xcb-util-keysyms xcb-util-wm libxkbcommon
           noto-fonts ttf-dejavu dbus mesa xorg-server-xvfb xorg-xwayland
-          xfwm4 cinnamon marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm kwin gnome-shell sway niri
+          xfwm4 cinnamon marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm kwin gnome-shell sway niri python-dbusmock
       - name: Packages for Debian and Ubuntu
         if: matrix.system == 'debian' || matrix.system == 'ubuntu'
         env:
@@ -62,6 +62,7 @@ jobs:
           qml6-module-org-kde-kirigamiaddons-formcard qml6-module-qtquick-controls qml6-module-qtquick-layouts
           fonts-noto-core dbus dbus-daemon libgl1-mesa-dri xvfb xwayland
           xfwm4 muffin marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm kwin-wayland gnome-shell sway
+          python3-dbusmock
       - name: Packages for Fedora
         if: matrix.system == 'fedora'
         run: >-
@@ -71,6 +72,7 @@ jobs:
           layer-shell-qt-devel tesseract-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel
           google-noto-sans-fonts dbus-daemon mesa-dri-drivers xorg-x11-server-Xvfb xorg-x11-server-Xwayland
           xfwm4 cinnamon marco openbox i3 bspwm icewm fluxbox herbstluftwm kwin gnome-shell sway niri
+          python3-dbusmock
       - name: Packages for openSUSE
         if: matrix.system == 'opensuse'
         run: >-
@@ -99,7 +101,15 @@ jobs:
         env:
           DESKTOPS: ${{ inputs.desktops }}
           GLIM_LOGS: 1
-        run: python3 tests/desktops/run.py build $DESKTOPS
+        run: |
+          # A container has no login service, and it may not raise the priority of a compositor.
+          mkdir -p /run/dbus
+          dbus-daemon --system --fork
+          python3 -m dbusmock --system --template logind > /dev/null 2>&1 &
+          for desktop in kwin_wayland sway niri gnome-shell; do
+            path=$(command -v $desktop) && setcap -r "$path" 2> /dev/null || true
+          done
+          python3 tests/desktops/run.py build $DESKTOPS
       - name: Test suites
         if: ${{ !cancelled() }}
         env:

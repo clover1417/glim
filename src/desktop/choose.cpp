@@ -1,5 +1,8 @@
+#include "gnome.h"
 #include "hyprland.h"
+#include "niri.h"
 #include "plasma.h"
+#include "sway.h"
 #include <wayland-client.h>
 namespace glim {
 std::unique_ptr<Desktop> Desktop::open(std::function<void()> changed) {
@@ -7,6 +10,12 @@ std::unique_ptr<Desktop> Desktop::open(std::function<void()> changed) {
         return {};
     if (!qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE"))
         return std::make_unique<Hyprland>(std::move(changed));
+    if (!qEnvironmentVariableIsEmpty("NIRI_SOCKET"))
+        return std::make_unique<Niri>(std::move(changed));
+    if (!qEnvironmentVariableIsEmpty("SWAYSOCK"))
+        return std::make_unique<Sway>(std::move(changed));
+    if (Gnome::running())
+        return std::make_unique<Gnome>(std::move(changed));
     if (Plasma::running())
         return std::make_unique<Plasma>(std::move(changed));
     return {};

@@ -8,15 +8,18 @@
 #include <QScreen>
 namespace glim {
 namespace {
-bool readable(const Window& window, const Profile& profile) {
-    return !window.id.isEmpty() && validName(window.name) && !window.rect.isEmpty() &&
-           profile.enabled && window.name.compare("glim", Qt::CaseInsensitive) != 0;
-}
 bool plays(const Profile& profile, const Window& window) {
     return profile.mode == "game" || (profile.mode == "auto" && isGame(window.name, window.title));
 }
 Profile profileOf(const Config& config, const Window& window) {
-    return config.profile(window.name, isSilver(window.name, window.title));
+    auto profile = config.profile(window.name, isSilver(window.name, window.title));
+    for (const auto& name : window.others)
+        profile.enabled &= config.profile(name).enabled;
+    return profile;
+}
+bool readable(const Window& window, const Profile& profile) {
+    return !window.id.isEmpty() && validName(window.name) && !window.rect.isEmpty() &&
+           profile.enabled && window.name.compare("glim", Qt::CaseInsensitive) != 0;
 }
 } // namespace
 bool isSilver(const QString& name, const QString& title) {
@@ -65,6 +68,27 @@ void Desktop::focus(Window next) {
         track(false);
     }
     changed();
+}
+void Desktop::arrange(QVector<Window> windows) {
+    stack = std::move(windows);
+    const auto active = std::ranges::find_if(stack, [](const auto& w) { return w.surface.focused; });
+    focus(active == stack.end() ? Window{} : *active);
+}
+void Desktop::look(int keys, QPoint position) {
+    Qt::KeyboardModifiers now;
+    now.setFlag(Qt::AltModifier, keys & Alt);
+    now.setFlag(Qt::ControlModifier, keys & Control);
+    now.setFlag(Qt::ShiftModifier, keys & Shift);
+    now.setFlag(Qt::MetaModifier, keys & Meta);
+    if (std::exchange(modifiers, now) != now)
+        changed();
+    if (looking())
+        find(position);
+}
+void Desktop::find(QPoint position) {
+    const auto top = std::find_if(stack.crbegin(), stack.crend(),
+                                  [&](const auto& window) { return window.rect.contains(position); });
+    point(position, top == stack.crend() ? Window{} : *top);
 }
 void Desktop::point(QPoint position, std::optional<Window> under) {
     if (!tracking)
@@ -151,8 +175,7 @@ bool Desktop::pressing(const Config& cfg) const {
     auto down = [this](const Profile& profile) {
         return profile.enabled && triggerOf(profile.hold).isEmpty() && modifiersDown(profile.hold);
     };
-    return modifiers &&
-           (down(cfg.standard) || std::any_of(cfg.apps.cbegin(), cfg.apps.cend(), down));
+    return modifiers && (down(cfg.standard) || std::any_of(cfg.apps.cbegin(), cfg.apps.cend(), down));
 }
 bool Desktop::elsewhere() const {
     return window.id != focused.id;
@@ -173,8 +196,7 @@ void Desktop::follow(const Config& cfg) {
     // The window that was read last stays ready for the next look. A game prepares its text
     // while it has the focus, and a window with other keys must not take over the keyboard.
     const auto mine = profileOf(cfg, focused), other = profileOf(cfg, window);
-    if (elsewhere() &&
-        (!readable(window, other) || plays(mine, focused) || mine.hold != other.hold)) {
+    if (elsewhere() && (!readable(window, other) || plays(mine, focused) || mine.hold != other.hold)) {
         window = focused;
         ++serial;
     }
@@ -190,6 +212,7 @@ Target Desktop::target(const Config& cfg, bool foreign) {
         release();
         return {};
     }
+    patience = profile.delay;
     if (hold != profile.hold) {
         release();
         issue.clear();
@@ -230,15 +253,20 @@ Pointer Desktop::poll(const Target& t) {
     if (screen && !area.isEmpty()) {
         const auto whole = screen->virtualGeometry();
         const auto inside = pointer - area.topLeft();
-        absolute = whole.topLeft() + QPoint(qRound(double(inside.x()) * whole.width() / area.width()),
-                                            qRound(double(inside.y()) * whole.height() / area.height()));
+        absolute =
+            whole.topLeft() + QPoint(qRound(double(inside.x()) * whole.width() / area.width()),
+                                     qRound(double(inside.y()) * whole.height() / area.height()));
     }
     const bool ready = positioned && window.rect.contains(pointer);
     auto shot = ready || !down ? takeShot() : Shot::NoneRequested;
     if (!down && !reportChord.isEmpty())
         reports(nullptr);
-    return {pointer - window.rect.topLeft(), down && ready, std::exchange(toggle, false),
-            absolute, shot, down && !positioned};
+    return {pointer - window.rect.topLeft(),
+            down && ready,
+            std::exchange(toggle, false),
+            absolute,
+            shot,
+            down && !positioned};
 }
 void Desktop::details(const Target* app) {
     if (!app) {
@@ -298,19 +326,19 @@ Shot Desktop::takeShot() {
     return std::exchange(pending, Shot::NoneRequested);
 }
 Camera Desktop::camera() const {
-    return [copy = capture(window), covers = window.covers,
-            error = captureError](QRect region) -> QImage {
-        if (region.isEmpty())
-            return {};
-        QString problem;
-        auto image = copy(region, problem);
-        if (!problem.isEmpty())
-            QMetaObject::invokeMethod(
-                qApp, [error, problem] { *error = problem; }, Qt::QueuedConnection);
-        else
-            hide(covers, region, image);
-        return image;
-    };
+    return
+        [copy = capture(window), covers = window.covers, error = captureError](QRect region) -> QImage {
+            if (region.isEmpty())
+                return {};
+            QString problem;
+            auto image = copy(region, problem);
+            if (!problem.isEmpty())
+                QMetaObject::invokeMethod(
+                    qApp, [error, problem] { *error = problem; }, Qt::QueuedConnection);
+            else
+                hide(covers, region, image);
+            return image;
+        };
 }
 QString Desktop::trouble() const {
     return issue.isEmpty() ? *captureError : issue;

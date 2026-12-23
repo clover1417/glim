@@ -1,10 +1,11 @@
 #include "x11.h"
 #include "desktop.h"
+#include "keysym.h"
 #include <QElapsedTimer>
-#include <X11/keysym.h>
 #include <xcb/xcb.h>
 #include <xcb/xcb_keysyms.h>
 #include <xcb/xinput.h>
+#include <xcb/xtest.h>
 namespace glim {
 namespace {
 template <typename T> auto take(T* reply) {
@@ -28,11 +29,7 @@ xcb_keycode_t code(xcb_connection_t* c, const QString& key) {
     auto symbols = xcb_key_symbols_alloc(c);
     if (!symbols)
         return 0;
-    xcb_keysym_t sym = key == "Print"    ? XK_Print
-                       : key == "Space"  ? XK_space
-                       : key.size() == 1 ? key.toLower().front().unicode()
-                                         : XK_F1 + key.mid(1).toInt() - 1;
-    auto codes = take(xcb_key_symbols_get_keycode(symbols, sym));
+    auto codes = take(xcb_key_symbols_get_keycode(symbols, keysym(key)));
     xcb_key_symbols_free(symbols);
     return codes ? *codes : 0;
 }
@@ -44,6 +41,8 @@ struct X11::Connection {
     xcb_atom_t focus = 0, list = 0, title = 0;
     int xi = -1;
     quint32 armed = 0, lastPress = 0;
+    xcb_window_t grabbed = 0; // Where the keys are taken.
+    bool keyboard = false;    // Whether all keys come here.
     int mod = 0;
     xcb_keycode_t key = 0, copy = 0, print = 0;
     bool right = false;
@@ -66,6 +65,14 @@ struct X11::Connection {
     QString name(quint32 id) const {
         auto pair = prop(id, XCB_ATOM_WM_CLASS).split('\0');
         return QString::fromUtf8(pair.value(1, pair.value(0)));
+    }
+    // Gives the keyboard back together with a key that was meant for someone else.
+    void pass(xcb_keycode_t key) {
+        keyboard = false;
+        xcb_ungrab_keyboard(c, XCB_CURRENT_TIME);
+        for (const int kind : {XCB_KEY_RELEASE, XCB_KEY_PRESS})
+            xcb_test_fake_input(c, kind, key, XCB_CURRENT_TIME, root, 0, 0, 0);
+        xcb_flush(c);
     }
     void raw(bool on) {
         if (xi < 0)
@@ -211,8 +218,10 @@ Pointer X11::poll(const Target& t, Desktop* desktop) {
             auto* key = reinterpret_cast<xcb_key_press_event_t*>(ev);
             if (x->armed == t.id && (key->detail == x->copy || key->detail == x->print))
                 result.shot = Shot::Screen;
-            if (key->detail == x->key && x->armed == t.id)
+            else if (key->detail == x->key && x->armed == t.id)
                 result.toggle = true;
+            else if (x->keyboard)
+                x->pass(key->detail);
         }
         if (x->right && when && when != x->lastPress && x->armed == t.id) {
             result.toggle = true;
@@ -238,15 +247,31 @@ void X11::arm(const Target& t, Desktop* desktop) {
     }
     if (x->right)
         x->raw(true);
+    // A window manager reacts before the window does, so its keys are taken where it looks for them.
+    x->grabbed = desktop ? t.id : x->root;
+    QVector<xcb_void_cookie_t> requests;
     for (int extra : locks) {
         for (auto key : {x->key, x->copy, x->print})
             if (key)
-                xcb_grab_key(x->c, 0, t.id, x->mod | extra, key, XCB_GRAB_MODE_ASYNC,
-                             XCB_GRAB_MODE_ASYNC);
+                requests << xcb_grab_key_checked(x->c, 0, x->grabbed, x->mod | extra, key,
+                                                 XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC);
         if (x->right)
             xcb_grab_button(x->c, 0, t.id, XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE,
                             XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC, XCB_NONE, XCB_NONE, 3,
                             x->mod | extra);
+    }
+    bool taken = false;
+    for (const auto& request : requests)
+        taken |= bool(take(xcb_request_check(x->c, request)));
+    // Some window managers do not share a key. Glim then listens to the whole keyboard and
+    // passes on what is not for it.
+    if (taken && !desktop) {
+        const auto grab =
+            take(xcb_grab_keyboard_reply(x->c,
+                                         xcb_grab_keyboard(x->c, 0, x->root, XCB_CURRENT_TIME,
+                                                           XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC),
+                                         nullptr));
+        x->keyboard = grab && grab->status == XCB_GRAB_STATUS_SUCCESS;
     }
     xcb_flush(x->c);
 }
@@ -258,10 +283,12 @@ void X11::release() {
     for (int extra : locks) {
         for (auto key : {x->key, x->copy, x->print})
             if (key)
-                xcb_ungrab_key(x->c, key, x->armed, x->mod | extra);
+                xcb_ungrab_key(x->c, key, x->grabbed, x->mod | extra);
         if (x->right)
             xcb_ungrab_button(x->c, 3, x->armed, x->mod | extra);
     }
+    if (std::exchange(x->keyboard, false))
+        xcb_ungrab_keyboard(x->c, XCB_CURRENT_TIME);
     x->armed = 0;
     x->key = x->copy = x->print = 0;
     x->right = false;

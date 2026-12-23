@@ -26,6 +26,8 @@ class Screen {
     bool eventful() const;
     void arm(const Target& target);
     QImage screenshot(QPoint anchor, QString& error);
+    // The card opens here, or closes.
+    void cover(QRect card);
     void release();
     void rebind();
     void suspend();

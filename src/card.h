@@ -2,13 +2,17 @@
 #include "config.h"
 #include "dialogue.h"
 #include <QWidget>
+#include <functional>
 namespace glim {
 class Card final : public QWidget {
     QImage face;
     QRect spot;
     void paintEvent(QPaintEvent*) override;
+    void hideEvent(QHideEvent*) override;
 
   public:
+    // Hears where the card opens just before it does, and an empty place when it closes.
+    std::function<void(QRect)> covering;
     explicit Card(QWidget* parent = nullptr);
     static QImage render(const Style& style, const Gloss& gloss, bool expanded,
                          const Definition& entry = {}, qreal ratio = 1.0);
