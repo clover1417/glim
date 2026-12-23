@@ -119,7 +119,9 @@ export default class Glim extends Extension {
     _tell() {
         const workspace = global.workspace_manager.get_active_workspace();
         const list = r => [r.x, r.y, r.width, r.height];
-        const windows = global.get_window_actors().map(actor => actor.meta_window)
+        // The overview shows the windows at other places.
+        const actors = Main.overview.visible ? [] : global.get_window_actors();
+        const windows = actors.map(actor => actor.meta_window)
             .filter(w => w && !w.minimized && w.located_on_workspace(workspace) &&
                 !(w.is_override_redirect() && w.get_wm_class()?.toLowerCase() === 'glim'))
             .map(w => ({
