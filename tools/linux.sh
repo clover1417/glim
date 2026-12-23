@@ -32,7 +32,7 @@ done
     [ -d "$module" ] || continue
     target=$root/qml/${module#"$modules"/}
     mkdir -p "$target"
-    find "$module" -maxdepth 1 -type f -exec cp -L -t "$target" {} +
+    cp -rL "$module/." "$target"
 done
 printf '[Paths]\nPrefix=..\nPlugins=plugins\nQmlImports=qml\n' > "$root/bin/qt.conf"
 
