@@ -257,6 +257,9 @@ def session(name):
     try:
         kind = name if WINDOWS else s.wayland(name) if name in WAYLAND else s.x11(name)
         if name == "gnome":
+            # A new user is greeted by a dialog that takes the keyboard and the pointer.
+            subprocess.run(["gsettings", "set", "org.gnome.shell", "welcome-dialog-last-shown-version", "999"],
+                           stderr=s.log)
             kind = s.login_again(name)
         # niri hands the keys of a virtual keyboard to the application without looking at them.
         display = {"WAYLAND_DISPLAY": s.outer} if name == "niri" else {}
@@ -339,7 +342,7 @@ def main():
         sys.exit(session(sys.argv[3]) > 0)
     if WINDOWS:
         home = tempfile.mkdtemp(prefix="glim-")
-        os.environ.update(HOME=home, XDG_CONFIG_HOME=home, PATH=f"{build};{os.environ['PATH']}")
+        os.environ.update(HOME=home, XDG_CONFIG_HOME=home, QT_FORCE_STDERR_LOGGING="1", PATH=f"{build};{os.environ['PATH']}")
         print("windows", flush=True)
         failed = session("windows")
         print((Path(home) / "log.txt").read_text(errors="replace")[-3000:] if failed else "all passed")

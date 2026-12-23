@@ -21,7 +21,7 @@ debian | ubuntu | linuxmint)
         libxcb-xtest0-dev libxkbcommon-dev qml6-module-qttest qml6-module-org-kde-kirigami
         qml6-module-org-kde-kirigamiaddons-formcard qml6-module-qtquick-controls qml6-module-qtquick-layouts"
     desktops="python3 python3-dbusmock fonts-noto-core dbus dbus-x11 libgl1-mesa-dri xvfb xwayland libcap2-bin
-        libglib2.0-bin xfwm4 muffin marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm
+        libglib2.0-bin xfwm4 cinnamon marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm
         kwin-wayland gnome-shell sway"
     install="apt-get install -y --no-install-recommends"
     apt-get update

@@ -5,7 +5,9 @@ set -e
 source=$(cd "$(dirname "$0")/.." && pwd)
 cmake --install "$1" --prefix "$2" > /dev/null
 cd "$2/bin"
-windeployqt6 --qmldir "$source/ui" --no-translations --no-compiler-runtime glim.exe > /dev/null
+windeployqt6 --qmldir "$source/ui" --qmldir "$source/tools/style" --no-translations --no-compiler-runtime glim.exe > /dev/null
+mkdir -p kf6/kirigami
+cp -r /ucrt64/share/qt6/plugins/kf6/kirigami/platform kf6/kirigami
 # Qt only knows its own libraries. A library that is added can need more of them.
 while :; do
     missing=$(find . -name '*.dll' -o -name '*.exe' | xargs ldd 2> /dev/null |
