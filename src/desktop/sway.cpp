@@ -80,24 +80,16 @@ Sway::Sway(std::function<void()> changed) : Overlay(std::move(changed)) {
         while (unpack(buffer, type, text))
             hear(type, text);
     });
-    // Sway hangs up on a program that falls behind, which many title changes at once can cause.
     connect(&events, &QLocalSocket::disconnected, this, [this] {
         running = false;
         modifiers = {};
         focus({});
-        retry.start(0);
     });
     connect(&events, &QLocalSocket::connected, this, [this] {
         buffer.clear();
         events.write(packed(Subscribe, R"(["window","workspace","output","binding"])"));
         running = true;
         survey();
-    });
-    retry.setSingleShot(true);
-    connect(&retry, &QTimer::timeout, this, [this] {
-        events.connectToServer(qEnvironmentVariable("SWAYSOCK"));
-        if (events.state() == QLocalSocket::UnconnectedState)
-            retry.start(500);
     });
     settle.setInterval(20);
     settle.setSingleShot(true);
@@ -121,7 +113,7 @@ Sway::Sway(std::function<void()> changed) : Overlay(std::move(changed)) {
         if (knowsPointer() || !run("seat - cursor move 0 0"))
             nudge.stop();
     });
-    events.connectToServer(qEnvironmentVariable("SWAYSOCK"));
+    events.call();
     events.waitForConnected(500);
 }
 Sway::~Sway() {

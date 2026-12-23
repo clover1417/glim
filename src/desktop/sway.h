@@ -1,11 +1,11 @@
 #pragma once
+#include "events.h"
 #include "overlay.h"
-#include <QLocalSocket>
 #include <QTimer>
 namespace glim {
 class Sway final : public Overlay {
-    QLocalSocket events;
-    QTimer retry, settle, patience, pace, nudge;
+    Events events{qEnvironmentVariable("SWAYSOCK")};
+    QTimer settle, patience, pace, nudge;
     QStringList keys, listened; // The modifiers Glim hears about, and their shortcuts.
     std::array<QString, Chords> taken;
     QSet<QString> releases;

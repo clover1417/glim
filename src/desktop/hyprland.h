@@ -1,14 +1,14 @@
 #pragma once
 #include "capture.h"
 #include "desktop.h"
+#include "events.h"
 #include <QJsonArray>
-#include <QLocalSocket>
 #include <QTimer>
 namespace glim {
 class Hyprland final : public Desktop {
     QString folder;
-    QLocalSocket events;
-    QTimer pace, settle, retry;
+    Events events;
+    QTimer pace, settle;
     std::shared_ptr<WaylandCapture> pixels;
     bool running = false;
     QByteArray front;

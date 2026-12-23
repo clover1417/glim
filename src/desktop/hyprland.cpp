@@ -78,7 +78,7 @@ QVector<Window> Hyprland::visible(const QJsonArray& clients, const QJsonArray& m
 Hyprland::Hyprland(std::function<void()> changed)
     : Desktop(std::move(changed)), folder(qEnvironmentVariable("XDG_RUNTIME_DIR") + "/hypr/" +
                                           qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE") + "/"),
-      pixels(std::make_shared<WaylandCapture>()) {
+      events(folder + ".socket2.sock"), pixels(std::make_shared<WaylandCapture>()) {
     connect(&events, &QLocalSocket::readyRead, this, [this] {
         while (events.canReadLine())
             hear(events.readLine().trimmed());
@@ -87,7 +87,6 @@ Hyprland::Hyprland(std::function<void()> changed)
         running = false;
         modifiers = {};
         focus({});
-        retry.start();
     });
     connect(&events, &QLocalSocket::connected, this, [this] {
         running = install();
@@ -96,11 +95,6 @@ Hyprland::Hyprland(std::function<void()> changed)
         survey();
         ask();
     });
-    // Hyprland drops a program that falls behind with its events, for example after a pause.
-    retry.setInterval(500);
-    retry.setSingleShot(true);
-    connect(&retry, &QTimer::timeout, this,
-            [this] { events.connectToServer(folder + ".socket2.sock", QIODevice::ReadOnly); });
     pace.setInterval(8);
     pace.setTimerType(Qt::PreciseTimer);
     connect(&pace, &QTimer::timeout, this, &Hyprland::ask);
@@ -108,7 +102,7 @@ Hyprland::Hyprland(std::function<void()> changed)
     settle.setInterval(20);
     settle.setSingleShot(true);
     connect(&settle, &QTimer::timeout, this, &Hyprland::survey);
-    events.connectToServer(folder + ".socket2.sock", QIODevice::ReadOnly);
+    events.call();
     events.waitForConnected(500);
 }
 Hyprland::~Hyprland() {
