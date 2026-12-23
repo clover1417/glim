@@ -69,7 +69,12 @@ void Desktop::focus(Window next) {
     }
     changed();
 }
-void Desktop::arrange(QVector<Window> windows) {
+void Desktop::arrange(QVector<Window> windows, bool shared) {
+    if (shared)
+        for (auto window = windows.begin(); window != windows.end(); ++window)
+            for (auto above = window + 1; above != windows.end(); ++above)
+                if (const auto common = window->rect & above->rect; !common.isEmpty())
+                    window->covers << common.translated(-window->rect.topLeft());
     stack = std::move(windows);
     const auto active = std::ranges::find_if(stack, [](const auto& w) { return w.surface.focused; });
     focus(active == stack.end() ? Window{} : *active);
@@ -248,15 +253,6 @@ Pointer Desktop::poll(const Target& t) {
     // Bind on the modifier edge, before pointer delivery, OCR or translation.
     if (down)
         reports(&t);
-    auto absolute = pointer;
-    auto screen = QGuiApplication::primaryScreen();
-    if (screen && !area.isEmpty()) {
-        const auto whole = screen->virtualGeometry();
-        const auto inside = pointer - area.topLeft();
-        absolute =
-            whole.topLeft() + QPoint(qRound(double(inside.x()) * whole.width() / area.width()),
-                                     qRound(double(inside.y()) * whole.height() / area.height()));
-    }
     const bool ready = positioned && window.rect.contains(pointer);
     auto shot = ready || !down ? takeShot() : Shot::NoneRequested;
     if (!down && !reportChord.isEmpty())
@@ -264,9 +260,18 @@ Pointer Desktop::poll(const Target& t) {
     return {pointer - window.rect.topLeft(),
             down && ready,
             std::exchange(toggle, false),
-            absolute,
+            logical(pointer),
             shot,
             down && !positioned};
+}
+QPoint Desktop::logical(QPoint position) const {
+    const auto* screen = QGuiApplication::primaryScreen();
+    if (!screen || area.isEmpty())
+        return position;
+    const auto whole = screen->virtualGeometry();
+    const auto inside = position - area.topLeft();
+    return whole.topLeft() + QPoint(qRound(double(inside.x()) * whole.width() / area.width()),
+                                    qRound(double(inside.y()) * whole.height() / area.height()));
 }
 void Desktop::details(const Target* app) {
     if (!app) {

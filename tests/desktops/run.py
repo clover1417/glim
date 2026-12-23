@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Looks words up on private desktops: run.py BUILD DESKTOP...
 
+On Windows the only desktop is the one in use: run.py BUILD windows.
+
 Every desktop gets its own bus, home, screen, keyboard and pointer, so nothing
 reaches the session this is started from. Desktops that are missing are skipped."""
 import json
@@ -15,6 +17,10 @@ from pathlib import Path
 
 ALT, CTRL, F6, F8 = 56, 29, 64, 66
 WIDTH, HEIGHT = 1920, 1080
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    import ctypes
+    WIDTH, HEIGHT = (ctypes.windll.user32.GetSystemMetrics(i) for i in (0, 1))
 HERE = Path(__file__).resolve().parent
 
 X11 = {
@@ -52,7 +58,7 @@ class Session:
         self.name = name
         self.children = []
         self.failed = 0
-        self.runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+        self.runtime = Path(os.environ.get("XDG_RUNTIME_DIR", tempfile.gettempdir()))
         self.log = open(Path(os.environ["HOME"]) / "log.txt", "w")
 
     def start(self, command, **extra):
@@ -146,7 +152,13 @@ class Session:
 
     def page(self, name, *size, **environment):
         path = Path(os.environ["HOME"]) / f"{name}.words"
-        child = subprocess.Popen(["glim-test-page", name, *map(str, size)], stdout=open(path, "w"),
+        program = "glim-test-page"
+        if WINDOWS:
+            # A program is known by the name of its file.
+            program = Path(shutil.which(program)).with_name(f"{name}.exe")
+            if not program.exists():
+                shutil.copy(shutil.which("glim-test-page"), program)
+        child = subprocess.Popen([program, name, *map(str, size)], stdout=open(path, "w"),
                                  stderr=self.log, env={**os.environ, **environment})
         self.children.append(child)
         child.words = path
@@ -205,7 +217,7 @@ def brief(state):
 def session(name):
     s = Session(name)
     try:
-        kind = s.wayland(name) if name in WAYLAND else s.x11(name)
+        kind = name if WINDOWS else s.wayland(name) if name in WAYLAND else s.x11(name)
         if name == "gnome":
             kind = s.login_again(name)
         s.keyboard = subprocess.Popen(["glim-test-input", kind], stdin=subprocess.PIPE,
@@ -252,7 +264,7 @@ def session(name):
         secret.kill()
         secret.wait()
         first = s.page("glim.test.first")
-        s.reader.send_signal(signal.SIGKILL)
+        s.reader.kill()
         s.reader.wait()
         s.glim()
         state = s.look(first)
@@ -276,6 +288,13 @@ def main():
     build = Path(sys.argv[1]).resolve()
     if sys.argv[2] == "--inside":
         sys.exit(session(sys.argv[3]) > 0)
+    if WINDOWS:
+        home = tempfile.mkdtemp(prefix="glim-")
+        os.environ.update(HOME=home, PATH=f"{build};{os.environ['PATH']}")
+        print("windows", flush=True)
+        failed = session("windows")
+        print((Path(home) / "log.txt").read_text(errors="replace")[-3000:] if failed else "all passed")
+        sys.exit(failed > 0)
     failed = []
     sockets = Path("/tmp/.X11-unix")
     if not sockets.exists():

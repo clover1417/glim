@@ -77,11 +77,7 @@ void Overlay::place(QVector<Window> windows) {
     area = {};
     for (const auto* screen : QGuiApplication::screens())
         area |= screen->geometry();
-    for (auto window = windows.begin(); window != windows.end(); ++window)
-        for (auto above = window + 1; above != windows.end(); ++above)
-            if (const auto shared = window->rect & above->rect; !shared.isEmpty())
-                window->covers << shared.translated(-window->rect.topLeft());
-    arrange(std::move(windows));
+    arrange(std::move(windows), true);
 }
 std::function<QImage(QRect, QString&)> Overlay::picture() const {
     struct Output {

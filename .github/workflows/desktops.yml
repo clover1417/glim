@@ -5,7 +5,7 @@ on:
     inputs:
       systems:
         description: Systems to test, separated by spaces
-        default: arch debian fedora ubuntu opensuse
+        default: arch debian fedora ubuntu opensuse windows
       desktops:
         description: Desktops to start. Those that are not installed are skipped.
         default: xfce cinnamon mate lxqt i3 awesome bspwm icewm fluxbox herbstluftwm kde gnome sway niri
@@ -23,9 +23,49 @@ jobs:
       - id: list
         env:
           SYSTEMS: ${{ inputs.systems }}
-        run: echo "systems=$(jq -cnR --arg s "$SYSTEMS" '$s | split(" ") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
+        run: echo "systems=$(jq -cnR --arg s "$SYSTEMS" '$s | split(" ") | map(select(. != "" and . != "windows"))')" >> "$GITHUB_OUTPUT"
+  windows:
+    if: contains(inputs.systems, 'windows')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+    steps:
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          pacboy: >-
+            gcc:p cmake:p ninja:p ccache:p pkgconf:p python:p qt6-base:p qt6-declarative:p qt6-svg:p
+            kirigami:p kirigami-addons:p kstatusnotifieritem:p kguiaddons:p tesseract-ocr:p
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .ccache
+            build/eng.traineddata
+            build/english-pos.zip
+            build/thichhoc.tar.gz
+            build/en-vi
+          key: windows-${{ github.run_id }}
+          restore-keys: windows-
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+      - name: Desktop
+        run: python tests/desktops/run.py build windows
+      - name: Test suites
+        if: ${{ !cancelled() }}
+        run: ctest --test-dir build --output-on-failure -E 'hover|motion'
   linux:
     needs: choose
+    if: needs.choose.outputs.systems != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
