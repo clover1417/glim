@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""Looks words up on private desktops: run.py BUILD DESKTOP...
+
+Every desktop gets its own bus, home, screen, keyboard and pointer, so nothing
+reaches the session this is started from. Desktops that are missing are skipped."""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ALT, CTRL, F6, F8 = 56, 29, 64, 66
+WIDTH, HEIGHT = 1920, 1080
+HERE = Path(__file__).resolve().parent
+
+X11 = {
+    "xfce": ["xfwm4", "--compositor=off"],
+    "cinnamon": ["cinnamon"],
+    "mate": ["marco"],
+    "lxqt": ["openbox"],
+    "plasma-x11": ["kwin_x11"],
+    "i3": ["i3", "-c", "/dev/null"],
+    "awesome": ["awesome"],
+    "bspwm": ["bspwm", "-c", "/bin/true"],
+    "icewm": ["icewm"],
+    "fluxbox": ["fluxbox"],
+    "herbstluftwm": ["herbstluftwm", "-c", "/bin/true"],
+}
+# The desktop, what it runs in when it needs a screen of another one, and its keyboard.
+WAYLAND = {
+    "kde": (["kwin_wayland", "--no-lockscreen", "--no-kactivities", "--virtual", "--xwayland",
+             "--width", str(WIDTH), "--height", str(HEIGHT), "--socket", "glim-test"], None, "wayland"),
+    "gnome": (["gnome-shell", "--headless", "--wayland", "--wayland-display", "glim-test",
+               "--virtual-monitor", f"{WIDTH}x{HEIGHT}"], None, "gnome"),
+    "sway": (["sway", "-c", str(HERE / "sway.conf")], None, "wayland"),
+    "niri": (["niri", "-c", str(HERE / "niri.kdl")], "kde", "wayland"),
+    "hyprland": (["Hyprland", "--config", str(HERE / "hyprland.lua")], "kde", "wayland"),
+}
+DESKTOP_NAME = {"kde": "KDE", "gnome": "GNOME", "hyprland": "Hyprland", "plasma-x11": "KDE"}
+
+
+def displays():
+    return {int(p.name[1:]) for p in Path("/tmp/.X11-unix").glob("X*") if p.name[1:].isdigit()}
+
+
+class Session:
+    def __init__(self, name):
+        self.name = name
+        self.children = []
+        self.failed = 0
+        self.runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+        self.log = open(Path(os.environ["HOME"]) / "log.txt", "w")
+
+    def start(self, command, **extra):
+        child = subprocess.Popen(command, stdout=self.log, stderr=self.log, **extra)
+        self.children.append(child)
+        return child
+
+    def stop(self):
+        for child in reversed(self.children):
+            if child.poll() is None:
+                child.terminate()
+        for child in reversed(self.children):
+            try:
+                child.wait(3)
+            except subprocess.TimeoutExpired:
+                child.kill()
+
+    def check(self, what, good, detail=""):
+        self.failed += not good
+        print(f"  {'ok  ' if good else 'FAIL'} {what}{'' if good else f'  {detail}'}", flush=True)
+
+    def wayland(self, name, outer=None):
+        command, inside, keyboard = WAYLAND[name]
+        if inside and not outer:
+            self.wayland(inside, name)
+        taken = displays()
+        sockets = set(self.runtime.glob("wayland-*[0-9]")) | set(self.runtime.glob("glim-test"))
+        os.environ["XDG_CURRENT_DESKTOP"] = DESKTOP_NAME.get(name, name)
+        server = self.start(command)
+        for _ in range(200):
+            fresh = [p for p in [*self.runtime.glob("wayland-*[0-9]"), *self.runtime.glob("glim-test")]
+                     if p not in sockets and p.is_socket()]
+            if fresh or server.poll() is not None:
+                break
+            time.sleep(.05)
+        if not fresh:
+            raise RuntimeError(f"{command[0]} did not start")
+        os.environ["WAYLAND_DISPLAY"] = fresh[0].name
+        time.sleep(2)
+        for variable, pattern in (("SWAYSOCK", "sway-ipc.*"), ("NIRI_SOCKET", "niri.*.sock")):
+            for path in self.runtime.glob(pattern):
+                os.environ[variable] = str(path)
+        for path in self.runtime.glob("xauth_*"):
+            os.environ["XAUTHORITY"] = str(path)
+        for path in self.runtime.glob("hypr/*"):
+            os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = path.name
+        for _ in range(60):
+            if fresh := displays() - taken:
+                os.environ["DISPLAY"] = f":{min(fresh)}"
+                break
+            time.sleep(.05)
+        return keyboard
+
+    def login_again(self, name):
+        """GNOME reads new extensions at login, so Glim has to be started once before."""
+        self.glim()
+        warning = self.status().get("warning", "")
+        self.check("asks for a new login", "Log out" in warning, warning)
+        self.stop()
+        self.children.clear()
+        for path in self.runtime.glob("glim-test*"):
+            path.unlink()
+        return self.wayland(name)
+
+    def x11(self, name):
+        display = next(n for n in range(90, 200) if n not in displays())
+        os.environ["DISPLAY"] = f":{display}"
+        os.environ["XDG_SESSION_TYPE"] = "x11"
+        os.environ["XDG_CURRENT_DESKTOP"] = DESKTOP_NAME.get(name, name)
+        self.start(["Xvfb", f":{display}", "-screen", "0", f"{WIDTH}x{HEIGHT}x24", "-nolisten", "tcp"])
+        for _ in range(100):
+            if Path(f"/tmp/.X11-unix/X{display}").exists():
+                break
+            time.sleep(.05)
+        time.sleep(.5)
+        self.start(X11[name])
+        time.sleep(4 if name == "cinnamon" else 1.5)
+        return "x11"
+
+    def input(self, *words):
+        self.keyboard.stdin.write(" ".join(map(str, words)) + " sync 0\n")
+        self.keyboard.stdin.flush()
+        self.keyboard.stdout.readline()
+
+    def press(self, *keys):
+        self.input(*(w for key in keys for w in ("down", key)))
+
+    def release(self, *keys):
+        self.input(*(w for key in keys for w in ("up", key)))
+        return self.until(lambda s: not s["visible"], 1.5)
+
+    def page(self, name, *size, **environment):
+        path = Path(os.environ["HOME"]) / f"{name}.words"
+        child = subprocess.Popen(["glim-test-page", name, *map(str, size)], stdout=open(path, "w"),
+                                 stderr=self.log, env={**os.environ, **environment})
+        self.children.append(child)
+        child.words = path
+        time.sleep(1.2)
+        return child
+
+    def status(self):
+        text = subprocess.run(["glim", "status", "--json"], capture_output=True, text=True).stdout
+        nothing = {"visible": False, "app": "", "word": "", "card_open_ms": 0, "scans": 0, "screenshot_error": ""}
+        return {**nothing, **(json.loads(text) if text.startswith("{") else {})}
+
+    def until(self, test, seconds=4):
+        end = time.monotonic() + seconds
+        while not test(state := self.status()) and time.monotonic() < end:
+            time.sleep(.02)
+        return state
+
+    def glim(self):
+        self.reader = self.start(["glim", "serve"])
+        self.until(lambda s: s.get("enabled"), 5)
+        time.sleep(.6)
+
+    def seek(self, page, area=(.5, .5)):
+        """Puts the pointer on a word of this page."""
+        for y in range(0, 200, 11):
+            for x in range(0, 400, 53):
+                before = page.words.stat().st_size
+                self.input("move", int(WIDTH * area[0]) + x, int(HEIGHT * area[1]) + y)
+                for _ in range(10):
+                    if page.words.stat().st_size > before:
+                        break
+                    time.sleep(.01)
+                lines = page.words.read_text().split()
+                if page.words.stat().st_size > before and lines[-1] != "-" and len(lines[-1]) > 4:
+                    time.sleep(.1)
+                    return page.words.read_text().split()[-1]
+        return ""
+
+    def look(self, page, area=(.5, .5), keys=(ALT,), seconds=4):
+        word = self.seek(page, area)
+        self.press(*keys)
+        state = self.until(lambda s: s["visible"], seconds)
+        state["wanted"] = word
+        return state
+
+
+def matches(state):
+    return bool(state["wanted"]) and state["visible"] and state["word"].strip(".,") == state["wanted"].strip(".,")
+
+
+def brief(state):
+    keys = ("app", "backend", "word", "wanted", "visible", "expanded", "scans", "source", "warning", "screenshot_error")
+    return {key: state.get(key) for key in keys}
+
+
+def session(name):
+    s = Session(name)
+    try:
+        kind = s.wayland(name) if name in WAYLAND else s.x11(name)
+        if name == "gnome":
+            kind = s.login_again(name)
+        s.keyboard = subprocess.Popen(["glim-test-input", kind], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=s.log, text=True)
+        s.children.append(s.keyboard)
+        if s.keyboard.stdout.readline().strip() != "ready":
+            raise RuntimeError("no fake keyboard on this desktop")
+        first = s.page("glim.test.first")
+        s.glim()
+        state = s.look(first)
+        s.check(f"looks up a word ({state.get('backend')}, first card after {state['card_open_ms']:.0f} ms)",
+                matches(state) and state["app"].lower().endswith("glim.test.first"), brief(state))
+        s.input("down", F6, "wait", 40, "up", F6)
+        state = s.until(lambda s: s.get("expanded"), 1.5)
+        s.check("Alt+F6 opens the details", state.get("expanded"), brief(state))
+        s.input("down", F8, "wait", 40, "up", F8)
+        state = s.until(lambda s: s.get("screenshots"), 3)
+        s.check("Alt+F8 copies the screen", state.get("screenshots") == 1 and not state["screenshot_error"],
+                brief(state))
+        state = s.release(ALT)
+        s.check("closes with the key", not state["visible"], brief(state))
+        state = s.look(first, (.4, .4))
+        s.check(f"reads another word ({state['card_open_ms']:.0f} ms)", matches(state), brief(state))
+        s.release(ALT)
+        state = s.look(first, keys=(CTRL, ALT), seconds=.7)
+        s.check("leaves Ctrl+Alt to others", not state["visible"], brief(state))
+        s.release(ALT, CTRL)
+        # Some window managers open a new window behind the one in use.
+        first.kill()
+        first.wait()
+        if name in WAYLAND:
+            xwayland = s.page("glim.test.xwayland", QT_QPA_PLATFORM="xcb")
+            state = s.look(xwayland)
+            s.check("reads an XWayland window", matches(state), brief(state))
+            s.release(ALT)
+            xwayland.kill()
+            time.sleep(.5)
+        secret = s.page("org.keepassxc.KeePassXC")
+        scans = s.status()["scans"]
+        state = s.look(secret, seconds=.7)
+        s.check("never reads a password manager",
+                state["wanted"] and not state["visible"] and s.status()["scans"] == scans, brief(state))
+        s.release(ALT)
+        secret.kill()
+        secret.wait()
+        first = s.page("glim.test.first")
+        s.reader.send_signal(signal.SIGKILL)
+        s.reader.wait()
+        s.glim()
+        state = s.look(first)
+        s.check("works again after a crash", matches(state), brief(state))
+        s.release(ALT)
+        subprocess.run(["glim", "quit"], stdout=s.log)
+        try:
+            s.reader.wait(5)
+            closed = True
+        except subprocess.TimeoutExpired:
+            closed = False
+        s.check("quits", closed)
+    except RuntimeError as problem:
+        s.check("starts", False, problem)
+    finally:
+        s.stop()
+    return s.failed
+
+
+def main():
+    build = Path(sys.argv[1]).resolve()
+    if sys.argv[2] == "--inside":
+        sys.exit(session(sys.argv[3]) > 0)
+    failed = []
+    sockets = Path("/tmp/.X11-unix")
+    if not sockets.exists():
+        sockets.mkdir()
+        sockets.chmod(0o1777)
+    with tempfile.TemporaryDirectory(prefix="glim-") as temp:
+        prefix = Path(temp) / "prefix"
+        subprocess.run(["cmake", "--install", build, "--prefix", prefix], check=True, stdout=subprocess.DEVNULL)
+        for tool in ("glim-test-input", "glim-test-page"):
+            shutil.copy(build / tool, prefix / "bin" / tool)
+        for name in sys.argv[2:]:
+            command = WAYLAND[name][0] if name in WAYLAND else X11[name]
+            if not shutil.which(command[0]):
+                print(f"{name}: skipped, {command[0]} is not installed")
+                continue
+            print(name, flush=True)
+            home = Path(temp) / name
+            runtime = Path(temp) / "run"
+            shutil.rmtree(runtime, ignore_errors=True)
+            runtime.mkdir(mode=0o700)
+            home.mkdir()
+            keep = {k: v for k, v in os.environ.items() if k.startswith(("LIBGL", "MESA", "GALLIUM", "LP_", "LD_"))}
+            environment = {
+                **keep, "HOME": str(home), "XDG_RUNTIME_DIR": str(runtime), "LANG": "C.UTF-8", "USER": "tester",
+                "PATH": f"{prefix}/bin:/usr/bin:/bin:/usr/sbin", "XDG_SESSION_TYPE": "wayland",
+                "XDG_DATA_DIRS": f"{prefix}/share:/usr/local/share:/usr/share",
+                "INPUT_SIZE": f"{WIDTH}x{HEIGHT}", "NO_AT_BRIDGE": "1", "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1",
+                "WLR_BACKENDS": "headless", "WLR_LIBINPUT_NO_DEVICES": "1", "HYPRLAND_NO_SD_NOTIFY": "1",
+            }
+            child = subprocess.Popen(["dbus-run-session", "--", sys.executable, __file__, build, "--inside", name],
+                                     env=environment, start_new_session=True)
+            try:
+                bad = child.wait(120)
+            except subprocess.TimeoutExpired:
+                print("  FAIL does not finish")
+                bad = True
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            if bad:
+                failed.append(name)
+                if os.environ.get("GLIM_LOGS"):
+                    print((home / "log.txt").read_text(errors="replace")[-3000:])
+    print("failed: " + ", ".join(failed) if failed else "all passed")
+    sys.exit(bool(failed))
+
+
+if __name__ == "__main__":
+    main()

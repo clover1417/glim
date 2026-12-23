@@ -56,7 +56,7 @@ struct Settings {
             field(key, name, enabled ? "true" : "false", hint, {"true", "false"});
         };
         if (id == "general") {
-            toggle("wayland", "Native Wayland", config.native, "Read native windows on KDE Plasma");
+            toggle("wayland", "Native Wayland", config.native, "Read windows that do not use X11");
         } else if (id == "widget") {
             const auto& s = config.style;
             field("font", "Font", s.font, "Font family for the lookup card");

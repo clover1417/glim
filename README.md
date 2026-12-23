@@ -16,13 +16,13 @@ For an acronym or a unit, the third line is what the letters stand for. The word
 | Hold Alt | Look up the word under the pointer |
 | F6 while holding | Show the full sentence, dictionary details and usage notes |
 | F8 while holding | Copy the screen with the card to the clipboard |
-| Meta+Shift+S while holding | Select a region to copy (KDE Plasma) |
+| Meta+Shift+S while holding | Select a region to copy (KDE Plasma only) |
 
 All keys can be changed for every application or for a single one.
 
 ## Install
 
-You need a C++20 compiler, CMake 3.22, Ninja, pkg-config, Python 3, Qt 6.5 (Widgets, Quick, Quick Controls 2, D-Bus, Concurrent, Network, Sql with SQLite), KDE Frameworks 6 (GlobalAccel, StatusNotifierItem, Kirigami), Kirigami Addons, Tesseract 5, wayland-client, wayland-scanner, libxcb with XInput, and xcb-util-keysyms.
+You need a C++20 compiler, CMake 3.22, Ninja, pkg-config, Python 3, Qt 6.5 (Widgets, Quick, Quick Controls 2, D-Bus, Concurrent, Network, Sql with SQLite), KDE Frameworks 6 (GlobalAccel, GuiAddons, StatusNotifierItem, Kirigami), Kirigami Addons, LayerShellQt, Tesseract 5, wayland-client, wayland-scanner, libxcb with XInput, and xcb-util-keysyms.
 
 ```sh
 make install
@@ -87,10 +87,11 @@ Without a network, or when the service does not answer, the translation from you
 
 ## Supported desktops
 
-* **KDE Plasma on Wayland**: native and XWayland windows. Glim reads the window under the pointer, whichever window has the focus. KWin reports the modifier keys, the focused window and, during a lookup, the pointer with the window below it. Glim sleeps in between. Set `wayland = false` under `[general]` to turn this off.
+* **KDE Plasma on Wayland**: native and XWayland windows. Glim reads the window under the pointer, whichever window has the focus. KWin reports the modifier keys, the focused window and, during a lookup, the pointer with the window below it. Glim sleeps in between.
+* **Hyprland 0.56 or newer** with a Lua configuration: native and XWayland windows under the pointer, without a change to your configuration. Glim adds its shortcuts to the running session and removes them when it closes.
 * **X11**: window managers that announce the active window. Glim reads the focused window. Right-click can also open the details here and in XWayland windows that have the focus.
 
-Other Wayland compositors are not supported.
+On other Wayland desktops Glim reads X11 windows only. Set `wayland = false` under `[general]` to do the same everywhere.
 
 ## Privacy
 
@@ -125,7 +126,7 @@ build/glim-motion-tests clip.mov
 | Source | Role |
 | --- | --- |
 | `engine` | Lookup life cycle, caches and timing |
-| `screen`, `plasma` | Windows, keys, pointer and capture |
+| `screen`, `desktop/` | Windows, keys, pointer and capture. One file for each desktop |
 | `accessible`, `document`, `reader`, `recognizers`, `textlines` | Sources of text |
 | `texttrack` | Notices when text on screen changes |
 | `phrases`, `lexicon`, `acronyms`, `terminology` | English grammar and dictionaries |

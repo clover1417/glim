@@ -1,0 +1,42 @@
+#pragma once
+#include "capture.h"
+#include "desktop.h"
+#include <QMutex>
+#include <QWidget>
+namespace glim {
+// Sway and niri do not tell where the pointer is, and their picture of a window is the screen.
+// A clear surface over the screen learns the first while the keys are down.
+class Overlay : public Desktop {
+    class Sheet;
+    struct Shade {
+        QMutex mutex;
+        QRect area;
+        QImage behind;
+    };
+    std::shared_ptr<WaylandCapture> pixels = std::make_shared<WaylandCapture>();
+    std::shared_ptr<Shade> shade = std::make_shared<Shade>();
+    std::vector<std::unique_ptr<Sheet>> sheets;
+    Sheet* current = nullptr;
+    void enter(Sheet* sheet, QPoint position);
+    std::function<QImage(QRect, QString&)> picture() const;
+
+  protected:
+    explicit Overlay(std::function<void()> changed);
+    // Finds the windows and where they are.
+    virtual void survey() = 0;
+    // Another key was pressed while the surface had the keyboard.
+    virtual void typed() {}
+    // Orders the windows from the lowest to the topmost.
+    void place(QVector<Window> windows);
+    // Sends the keys to the clear surface instead of the application.
+    void takeKeyboard();
+    bool hasKeyboard() const;
+    void watch(bool on) override;
+    Capture capture(const Window& window) const override;
+
+  public:
+    ~Overlay() override;
+    void cover(QRect card) override;
+    QImage screenshot(const QString& output, QString& error) const override;
+};
+} // namespace glim

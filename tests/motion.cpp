@@ -92,7 +92,7 @@ Pointer pointer;
 QString prepared, cue;
 bool game = true;
 int sent = 0;
-struct glim::Screen::Connection {};
+class glim::X11 {};
 // The engine captures on its own threads, so they get a copy taken between two events.
 QMutex lock;
 QImage presented;
@@ -115,12 +115,19 @@ Camera Screen::camera(const Target&) const {
 bool Screen::eventful() const {
     return false;
 }
+QString Screen::source(const Target&) const {
+    return {};
+}
+bool Screen::native() const {
+    return false;
+}
 void Screen::rebind() {}
 QImage Screen::screenshot(QPoint, QString&) {
     return {};
 }
 void Screen::arm(const Target&) {}
 void Screen::release() {}
+void Screen::cover(QRect) {}
 void Screen::suspend() {}
 QStringList Screen::apps() const {
     return {};
