@@ -8,7 +8,7 @@ on:
         default: arch debian fedora ubuntu opensuse windows
       desktops:
         description: Desktops to start. Those that are not installed are skipped.
-        default: xfce cinnamon mate lxqt i3 awesome bspwm icewm fluxbox herbstluftwm kde gnome sway niri
+        default: xfce cinnamon mate lxqt i3 awesome bspwm icewm fluxbox herbstluftwm kde gnome sway niri hyprland
       logs:
         description: How much of the log of a failed desktop to print
         type: choice
@@ -87,57 +87,9 @@ jobs:
       fail-fast: false
       matrix:
         system: ${{ fromJSON(needs.choose.outputs.systems) }}
-    container:
-      image: ${{ fromJSON('{"arch":"archlinux:latest","debian":"debian:stable","fedora":"fedora:latest","ubuntu":"ubuntu:rolling","opensuse":"opensuse/tumbleweed"}')[matrix.system] }}
-      options: --shm-size=1g
     env:
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CMAKE_CXX_COMPILER_LAUNCHER: ccache
-      CMAKE_C_COMPILER_LAUNCHER: ccache
-      LIBGL_ALWAYS_SOFTWARE: 1
+      IMAGE: ${{ fromJSON('{"arch":"archlinux:latest","debian":"debian:stable","fedora":"fedora:latest","ubuntu":"ubuntu:rolling","opensuse":"opensuse/tumbleweed"}')[matrix.system] }}
     steps:
-      - name: Packages for Arch Linux
-        if: matrix.system == 'arch'
-        run: >-
-          pacman -Syu --noconfirm --needed git gcc cmake ninja ccache pkgconf python wayland wayland-protocols
-          qt6-base qt6-declarative qt6-wayland kglobalaccel kguiaddons kstatusnotifieritem kirigami kirigami-addons
-          layer-shell-qt tesseract tesseract-data-eng libxcb xcb-util-keysyms xcb-util-wm libxkbcommon
-          noto-fonts ttf-dejavu dbus mesa xorg-server-xvfb xorg-xwayland
-          xfwm4 cinnamon marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm kwin gnome-shell sway niri
-          xwayland-satellite python-dbusmock
-      - name: Packages for Debian and Ubuntu
-        if: matrix.system == 'debian' || matrix.system == 'ubuntu'
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: >-
-          apt-get update && apt-get install -y --no-install-recommends git ca-certificates g++ cmake ninja-build ccache
-          pkg-config python3 libwayland-dev libwayland-bin qt6-base-dev qt6-declarative-dev qt6-wayland
-          qt6-declarative-dev-tools libqt6sql6-sqlite libkf6globalaccel-dev libkf6guiaddons-dev libkf6statusnotifieritem-dev
-          libkirigami-dev kirigami-addons-dev liblayershellqtinterface-dev libtesseract-dev libxcb-xinput-dev
-          libxcb-keysyms1-dev libxcb-xtest0-dev libxkbcommon-dev qml6-module-qttest qml6-module-org-kde-kirigami
-          qml6-module-org-kde-kirigamiaddons-formcard qml6-module-qtquick-controls qml6-module-qtquick-layouts
-          fonts-noto-core dbus dbus-daemon libgl1-mesa-dri xvfb xwayland
-          xfwm4 muffin marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm kwin-wayland gnome-shell sway
-          python3-dbusmock
-      - name: Packages for Fedora
-        if: matrix.system == 'fedora'
-        run: >-
-          dnf install -y --setopt=install_weak_deps=False git gcc-c++ cmake ninja-build ccache pkgconf-pkg-config python3
-          wayland-devel qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwayland kf6-kglobalaccel-devel
-          kf6-kguiaddons-devel kf6-kstatusnotifieritem-devel kf6-kirigami-devel kf6-kirigami-addons-devel
-          layer-shell-qt-devel tesseract-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel
-          google-noto-sans-fonts dbus-daemon mesa-dri-drivers xorg-x11-server-Xvfb xorg-x11-server-Xwayland
-          xfwm4 cinnamon marco openbox i3 bspwm icewm fluxbox herbstluftwm kwin gnome-shell sway niri
-          xwayland-satellite python3-dbusmock
-      - name: Packages for openSUSE
-        if: matrix.system == 'opensuse'
-        run: >-
-          zypper --non-interactive install --no-recommends git gcc-c++ cmake ninja ccache pkgconf python3 gzip tar
-          wayland-devel qt6-base-devel qt6-declarative-devel qt6-wayland qt6-declarative-tools qt6-sql-sqlite
-          kf6-kglobalaccel-devel kf6-kguiaddons-devel kf6-kstatusnotifieritem-devel kf6-kirigami-devel
-          kirigami-addons6-devel layer-shell-qt6-devel tesseract-ocr-devel libxcb-devel xcb-util-keysyms-devel
-          libxkbcommon-devel google-noto-sans-fonts dbus-1-daemon Mesa-dri xorg-x11-server-Xvfb xwayland
-          xfwm4 marco openbox i3 icewm fluxbox kwin6 gnome-shell sway niri
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
         id: cache
@@ -150,10 +102,19 @@ jobs:
             build/en-vi
           key: ${{ matrix.system }}-${{ github.run_id }}
           restore-keys: ${{ matrix.system }}-
+      - name: Graphics device
+        run: sudo bash tests/desktops/graphics.sh
+      - name: Packages
+        run: |
+          docker run -d --name system --shm-size=1g --device /dev/dri -v "$PWD:/glim" -w /glim \
+            -e CCACHE_DIR=/glim/.ccache -e CMAKE_CXX_COMPILER_LAUNCHER=ccache -e CMAKE_C_COMPILER_LAUNCHER=ccache \
+            -e LIBGL_ALWAYS_SOFTWARE=1 -e LANG=C.UTF-8 -e GLIM_LOGS=${{ inputs.logs }} "$IMAGE" sleep infinity
+          docker exec system sh tests/desktops/packages.sh
       - name: Build
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build
+          docker exec system cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          docker exec system cmake --build build
+          sudo chmod -R a+rX .ccache build
       - uses: actions/cache/save@v6
         if: ${{ !cancelled() }}
         with:
@@ -165,23 +126,7 @@ jobs:
             build/en-vi
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Desktops
-        env:
-          DESKTOPS: ${{ inputs.desktops }}
-          GLIM_LOGS: ${{ inputs.logs }}
-        run: |
-          # A container has no login service, and it may not raise the priority of a compositor.
-          mkdir -p /run/dbus
-          dbus-daemon --system --fork
-          python3 -m dbusmock --system --template logind > /dev/null 2>&1 &
-          for desktop in kwin_wayland sway niri gnome-shell; do
-            path=$(command -v $desktop) && setcap -r "$path" 2> /dev/null || true
-          done
-          mkdir -p -m 1777 /tmp/.X11-unix
-          useradd -m tester
-          chown -R tester build
-          runuser -u tester -- python3 tests/desktops/run.py build $DESKTOPS
+        run: docker exec system sh tests/desktops/inside.sh ${{ inputs.desktops }}
       - name: Test suites
         if: ${{ !cancelled() && inputs.logs != 'all' }}
-        env:
-          LANG: C.UTF-8
-        run: ctest --test-dir build --output-on-failure -E 'hover|motion'
+        run: docker exec system ctest --test-dir build --output-on-failure -E 'hover|motion'

@@ -31,6 +31,7 @@ class Overlay : public Desktop {
     // Sends the keys to the clear surface instead of the application.
     void takeKeyboard();
     bool hasKeyboard() const;
+    bool knowsPointer() const;
     void watch(bool on) override;
     Capture capture(const Window& window) const override;
 

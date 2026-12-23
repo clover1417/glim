@@ -101,6 +101,13 @@ Sway::Sway(std::function<void()> changed) : Overlay(std::move(changed)) {
     });
     pace.setInterval(8);
     connect(&pace, &QTimer::timeout, this, &Sway::check);
+    // Sway looks at what is under the pointer before a new surface has its size, and again only
+    // when the pointer moves. This is a move by nothing.
+    nudge.setInterval(5);
+    connect(&nudge, &QTimer::timeout, this, [this] {
+        if (knowsPointer() || !run("seat - cursor move 0 0"))
+            nudge.stop();
+    });
     events.connectToServer(qEnvironmentVariable("SWAYSOCK"));
     if (!events.waitForConnected(500))
         return;
@@ -206,10 +213,12 @@ void Sway::check() {
 void Sway::watch(bool on) {
     patience.stop();
     pace.stop();
+    nudge.stop();
     Overlay::watch(on);
-    if (on && looking())
+    if (on && looking()) {
         patience.start(std::max(0, delay() - 30));
-    else if (!on)
+        nudge.start();
+    } else if (!on)
         settle.start();
 }
 // Every way to press the modifiers is a shortcut of its own, because the last key is the one
