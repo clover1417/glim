@@ -323,7 +323,7 @@ struct WaylandCapture::Connection {
             if (wait(state.ready, state.failed)) {
                 image = picture(output.transform);
                 if (state.flipped)
-                    image.flip(Qt::Vertical);
+                    image = upright(image, WL_OUTPUT_TRANSFORM_FLIPPED_180);
             }
         }
         zwlr_screencopy_frame_v1_destroy(frame);
