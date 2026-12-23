@@ -10,13 +10,12 @@ class Hyprland final : public Desktop {
     QLocalSocket events;
     QTimer pace, settle;
     std::shared_ptr<WaylandCapture> pixels;
-    QVector<Window> stack; // The windows on screen, the topmost last.
     bool running = false;
-    QByteArray ask(const QByteArray& request) const;
+    QByteArray request(const QByteArray& text) const;
     bool install();
     void hear(const QByteArray& event);
     void survey();
-    void look();
+    void ask();
     bool grab(Chord chord, const QString& keys) override;
     void drop(Chord chord) override;
     void watch(bool on) override;

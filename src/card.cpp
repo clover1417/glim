@@ -175,6 +175,10 @@ Card::Card(QWidget* parent)
 void Card::paintEvent(QPaintEvent*) {
     QPainter(this).drawImage(0, 0, face);
 }
+void Card::hideEvent(QHideEvent*) {
+    if (covering)
+        covering({});
+}
 void Card::present(const Style& s, const Gloss& g, bool expanded, const Definition& entry,
                    std::optional<QPoint> anchor) {
     auto pos = anchor ? *anchor : QCursor::pos();
@@ -217,6 +221,8 @@ void Card::present(const Style& s, const Gloss& g, bool expanded, const Definiti
         layer->setMargins({corner.x(), corner.y(), 0, 0});
     } else
         move(spot.topLeft());
+    if (covering)
+        covering(spot);
     show();
     update();
 }

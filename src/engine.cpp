@@ -65,6 +65,7 @@ Engine::Engine(Config cfg) : config(std::move(cfg)) {
         }
         selection.reset();
     });
+    card.covering = [this](QRect place) { screen.cover(place); };
     pool.setMaxThreadCount(1);
     glance.setMaxThreadCount(1);
     // The reader keeps connections that belong to its thread.

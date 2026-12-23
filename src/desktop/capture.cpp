@@ -2,6 +2,7 @@
 #include "ext-foreign-toplevel-list-v1.h"
 #include "ext-image-capture-source-v1.h"
 #include "ext-image-copy-capture-v1.h"
+#include "screencopy.h"
 #include <QDeadlineTimer>
 #include <QList>
 #include <QMutex>
@@ -20,47 +21,7 @@ struct Output {
     wl_output* handle;
     uint32_t global;
     QString name;
-};
-// Pixels shared with the compositor. Kept between copies because windows keep their size.
-struct Buffer {
-    uchar* pixels = nullptr;
-    int bytes = 0;
-    QSize size;
-    uint32_t format = 0;
-    wl_buffer* handle = nullptr;
-    void clear() {
-        if (handle)
-            wl_buffer_destroy(handle);
-        if (pixels)
-            munmap(pixels, bytes);
-        *this = {};
-    }
-    bool fit(wl_shm* shm, QSize wanted, uint32_t kind) {
-        if (handle && size == wanted && format == kind)
-            return true;
-        clear();
-        const qint64 length = qint64(wanted.width()) * wanted.height() * 4;
-        if (length <= 0 || length > 256 * 1024 * 1024)
-            return false;
-        const int fd = memfd_create("glim-capture", MFD_CLOEXEC);
-        if (fd < 0)
-            return false;
-        void* shared = ftruncate(fd, length)
-                           ? MAP_FAILED
-                           : mmap(nullptr, length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-        if (shared != MAP_FAILED) {
-            pixels = static_cast<uchar*>(shared);
-            bytes = int(length);
-            size = wanted;
-            format = kind;
-            auto* pool = wl_shm_create_pool(shm, fd, bytes);
-            handle = wl_shm_pool_create_buffer(pool, 0, size.width(), size.height(), size.width() * 4,
-                                               format);
-            wl_shm_pool_destroy(pool);
-        }
-        ::close(fd);
-        return handle;
-    }
+    uint32_t transform = WL_OUTPUT_TRANSFORM_NORMAL;
 };
 QImage::Format formatOf(uint32_t shm) {
     switch (shm) {
@@ -80,11 +41,56 @@ QImage::Format formatOf(uint32_t shm) {
         return QImage::Format_Invalid;
     }
 }
+// Pixels shared with the compositor. Kept between copies because windows keep their size.
+struct Buffer {
+    uchar* pixels = nullptr;
+    int bytes = 0;
+    QSize size;
+    int stride = 0;
+    uint32_t format = 0;
+    wl_buffer* handle = nullptr;
+    void clear() {
+        if (handle)
+            wl_buffer_destroy(handle);
+        if (pixels)
+            munmap(pixels, bytes);
+        *this = {};
+    }
+    bool fit(wl_shm* shm, QSize wanted, uint32_t kind, int line) {
+        if (handle && size == wanted && format == kind && stride == line)
+            return true;
+        clear();
+        if (formatOf(kind) == QImage::Format_Invalid || line < wanted.width() * 4)
+            return false;
+        const qint64 length = qint64(line) * wanted.height();
+        if (length <= 0 || length > 256 * 1024 * 1024)
+            return false;
+        const int fd = memfd_create("glim-capture", MFD_CLOEXEC);
+        if (fd < 0)
+            return false;
+        void* shared = ftruncate(fd, length)
+                           ? MAP_FAILED
+                           : mmap(nullptr, length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (shared != MAP_FAILED) {
+            pixels = static_cast<uchar*>(shared);
+            bytes = int(length);
+            size = wanted;
+            format = kind;
+            stride = line;
+            auto* pool = wl_shm_create_pool(shm, fd, bytes);
+            handle = wl_shm_pool_create_buffer(pool, 0, size.width(), size.height(), stride, format);
+            wl_shm_pool_destroy(pool);
+        }
+        ::close(fd);
+        return handle;
+    }
+};
 struct Copy {
     QSize size;
     std::optional<uint32_t> format;
+    int stride = 0;
     uint32_t transform = WL_OUTPUT_TRANSFORM_NORMAL;
-    bool described = false, ready = false, failed = false;
+    bool flipped = false, described = false, ready = false, failed = false;
 };
 const ext_image_copy_capture_session_v1_listener sessionEvents{
     [](void* d, auto*, uint32_t w, uint32_t h) { static_cast<Copy*>(d)->size = QSize(w, h); },
@@ -103,11 +109,20 @@ const ext_image_copy_capture_frame_v1_listener frameEvents{
     [](void*, auto*, uint32_t, uint32_t, uint32_t) {},
     [](void* d, auto*) { static_cast<Copy*>(d)->ready = true; },
     [](void* d, auto*, uint32_t) { static_cast<Copy*>(d)->failed = true; }};
+const zwlr_screencopy_frame_v1_listener screenEvents{
+    [](void* d, auto*, uint32_t format, uint32_t w, uint32_t h, uint32_t stride) {
+        auto& copy = *static_cast<Copy*>(d);
+        copy.size = QSize(w, h);
+        copy.format = format;
+        copy.stride = int(stride);
+        copy.described = true;
+    },
+    [](void* d, auto*, uint32_t flags) { static_cast<Copy*>(d)->flipped = flags & 1; },
+    [](void* d, auto*, uint32_t, uint32_t, uint32_t) { static_cast<Copy*>(d)->ready = true; },
+    [](void* d, auto*) { static_cast<Copy*>(d)->failed = true; }};
 const ext_foreign_toplevel_handle_v1_listener toplevelEvents{
-    [](void* d, auto*) { static_cast<Toplevel*>(d)->closed = true; },
-    [](void*, auto*) {},
-    [](void*, auto*, const char*) {},
-    [](void*, auto*, const char*) {},
+    [](void* d, auto*) { static_cast<Toplevel*>(d)->closed = true; }, [](void*, auto*) {},
+    [](void*, auto*, const char*) {}, [](void*, auto*, const char*) {},
     [](void* d, auto*, const char* id) {
         static_cast<Toplevel*>(d)->identifier = QString::fromUtf8(id);
     }};
@@ -130,6 +145,7 @@ struct WaylandCapture::Connection {
     ext_image_copy_capture_manager_v1* copier = nullptr;
     ext_foreign_toplevel_image_capture_source_manager_v1* windowSource = nullptr;
     ext_output_image_capture_source_manager_v1* outputSource = nullptr;
+    zwlr_screencopy_manager_v1* screens = nullptr;
     std::vector<std::unique_ptr<Toplevel>> toplevels;
     std::vector<std::unique_ptr<Output>> outputs;
     Buffer buffer;
@@ -152,8 +168,9 @@ struct WaylandCapture::Connection {
             auto& output = self.outputs.emplace_back(std::make_unique<Output>(nullptr, id));
             self.take(output->handle, id, wl_output_interface, 4);
             static constexpr wl_output_listener listener{
-                [](void*, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*,
-                   const char*, int32_t) {},
+                [](void* d, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*,
+                   const char*,
+                   int32_t transform) { static_cast<Output*>(d)->transform = uint32_t(transform); },
                 [](void*, wl_output*, uint32_t, int32_t, int32_t, int32_t) {},
                 [](void*, wl_output*) {},
                 [](void*, wl_output*, int32_t) {},
@@ -172,6 +189,8 @@ struct WaylandCapture::Connection {
         else if (name == ext_foreign_toplevel_image_capture_source_manager_v1_interface.name)
             self.take(self.windowSource, id,
                       ext_foreign_toplevel_image_capture_source_manager_v1_interface, 1);
+        else if (name == zwlr_screencopy_manager_v1_interface.name)
+            self.take(self.screens, id, zwlr_screencopy_manager_v1_interface, 1);
         else if (name == ext_output_image_capture_source_manager_v1_interface.name)
             self.take(self.outputSource, id, ext_output_image_capture_source_manager_v1_interface, 1);
     }
@@ -238,7 +257,7 @@ struct WaylandCapture::Connection {
         ext_image_copy_capture_session_v1_add_listener(session, &sessionEvents, &state);
         QImage image;
         if (wait(state.described, state.failed) && state.format &&
-            buffer.fit(shm, state.size, *state.format)) {
+            buffer.fit(shm, state.size, *state.format, state.size.width() * 4)) {
             auto* frame = ext_image_copy_capture_session_v1_create_frame(session);
             ext_image_copy_capture_frame_v1_add_listener(frame, &frameEvents, &state);
             ext_image_copy_capture_frame_v1_attach_buffer(frame, buffer.handle);
@@ -246,21 +265,49 @@ struct WaylandCapture::Connection {
                                                           buffer.size.height());
             ext_image_copy_capture_frame_v1_capture(frame);
             if (wait(state.ready, state.failed))
-                image = upright(QImage(buffer.pixels, buffer.size.width(), buffer.size.height(),
-                                       buffer.size.width() * 4, formatOf(buffer.format))
-                                    .convertToFormat(QImage::Format_RGB32),
-                                state.transform);
+                image = picture(state.transform);
             ext_image_copy_capture_frame_v1_destroy(frame);
         }
         ext_image_copy_capture_session_v1_destroy(session);
         ext_image_capture_source_v1_destroy(source);
-        if (image.constBits() == buffer.pixels)
-            image = image.copy();
+        return check(image, error);
+    }
+    // The pixels of the last copy, independent of the buffer.
+    QImage picture(uint32_t transform) const {
+        const QImage shared(buffer.pixels, buffer.size.width(), buffer.size.height(), buffer.stride,
+                            formatOf(buffer.format));
+        const auto image = shared.format() == QImage::Format_RGB32
+                               ? shared.copy()
+                               : shared.convertToFormat(QImage::Format_RGB32);
+        return upright(image, transform);
+    }
+    QImage check(QImage image, QString& error) {
         if (image.isNull()) {
             buffer.clear();
             error = "The desktop did not share its picture";
         }
         return image;
+    }
+    QImage copy(const Output& output, QRect part, QString& error) {
+        Copy state;
+        const bool pointer = part.isEmpty();
+        auto* frame = pointer ? zwlr_screencopy_manager_v1_capture_output(screens, true, output.handle)
+                              : zwlr_screencopy_manager_v1_capture_output_region(
+                                    screens, false, output.handle, part.x(), part.y(), part.width(),
+                                    part.height());
+        zwlr_screencopy_frame_v1_add_listener(frame, &screenEvents, &state);
+        QImage image;
+        if (wait(state.described, state.failed) &&
+            buffer.fit(shm, state.size, *state.format, state.stride)) {
+            zwlr_screencopy_frame_v1_copy(frame, buffer.handle);
+            if (wait(state.ready, state.failed)) {
+                image = picture(output.transform);
+                if (state.flipped)
+                    image.flip(Qt::Vertical);
+            }
+        }
+        zwlr_screencopy_frame_v1_destroy(frame);
+        return check(image, error);
     }
 };
 WaylandCapture::WaylandCapture() : c(std::make_unique<Connection>()) {}
@@ -282,18 +329,27 @@ QImage WaylandCapture::window(const QString& identifier, QString& error) const {
                            false, error);
     return {};
 }
-QImage WaylandCapture::output(const QString& name, QString& error) const {
+QImage WaylandCapture::output(const QString& name, QString& error, QRect part, QSize whole) const {
     QMutexLocker lock(&c->mutex);
-    if (!c->shm || !c->copier || !c->outputSource) {
+    const bool shared = c->copier && c->outputSource;
+    if (!c->shm || !(shared || c->screens)) {
         error = "This desktop does not share its screen";
         return {};
     }
     c->refresh();
-    for (const auto& output : c->outputs)
-        if (output->name == name)
-            return c->copy(
-                ext_output_image_capture_source_manager_v1_create_source(c->outputSource, output->handle),
-                true, error);
+    for (const auto& output : c->outputs) {
+        if (output->name != name)
+            continue;
+        if (c->screens)
+            return c->copy(*output, part, error);
+        const auto image = c->copy(
+            ext_output_image_capture_source_manager_v1_create_source(c->outputSource, output->handle),
+            part.isEmpty(), error);
+        if (part.isEmpty() || image.isNull())
+            return image;
+        const double scale = double(image.width()) / whole.width();
+        return image.copy(QRect(part.topLeft() * scale, part.size() * scale));
+    }
     error = "Unknown screen " + name;
     return {};
 }

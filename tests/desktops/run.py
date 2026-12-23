@@ -43,6 +43,10 @@ WAYLAND = {
 DESKTOP_NAME = {"kde": "KDE", "gnome": "GNOME", "hyprland": "Hyprland", "plasma-x11": "KDE"}
 
 
+def displays():
+    return {int(p.name[1:]) for p in Path("/tmp/.X11-unix").glob("X*") if p.name[1:].isdigit()}
+
+
 class Session:
     def __init__(self, name):
         self.name = name
@@ -74,6 +78,7 @@ class Session:
         command, inside, keyboard = WAYLAND[name]
         if inside and not outer:
             self.wayland(inside, name)
+        taken = displays()
         sockets = set(self.runtime.glob("wayland-*[0-9]")) | set(self.runtime.glob("glim-test"))
         os.environ["XDG_CURRENT_DESKTOP"] = DESKTOP_NAME.get(name, name)
         server = self.start(command)
@@ -94,14 +99,26 @@ class Session:
             os.environ["XAUTHORITY"] = str(path)
         for path in self.runtime.glob("hypr/*"):
             os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = path.name
-        displays = [p.name[1:] for p in Path("/tmp/.X11-unix").glob("X*") if p.name[1:].isdigit()]
-        fresh = [d for d in displays if d not in os.environ["TAKEN_DISPLAYS"].split()]
-        if fresh:
-            os.environ["DISPLAY"] = ":" + max(fresh, key=int)
+        for _ in range(60):
+            if fresh := displays() - taken:
+                os.environ["DISPLAY"] = f":{min(fresh)}"
+                break
+            time.sleep(.05)
         return keyboard
 
+    def login_again(self, name):
+        """GNOME reads new extensions at login, so Glim has to be started once before."""
+        self.glim()
+        warning = self.status().get("warning", "")
+        self.check("asks for a new login", "Log out" in warning, warning)
+        self.stop()
+        self.children.clear()
+        for path in self.runtime.glob("glim-test*"):
+            path.unlink()
+        return self.wayland(name)
+
     def x11(self, name):
-        display = next(n for n in range(90, 200) if not Path(f"/tmp/.X11-unix/X{n}").exists())
+        display = next(n for n in range(90, 200) if n not in displays())
         os.environ["DISPLAY"] = f":{display}"
         os.environ["XDG_SESSION_TYPE"] = "x11"
         os.environ["XDG_CURRENT_DESKTOP"] = DESKTOP_NAME.get(name, name)
@@ -189,6 +206,8 @@ def session(name):
     s = Session(name)
     try:
         kind = s.wayland(name) if name in WAYLAND else s.x11(name)
+        if name == "gnome":
+            kind = s.login_again(name)
         s.keyboard = subprocess.Popen(["glim-test-input", kind], stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=s.log, text=True)
         s.children.append(s.keyboard)
@@ -278,21 +297,29 @@ def main():
             shutil.rmtree(runtime, ignore_errors=True)
             runtime.mkdir(mode=0o700)
             home.mkdir()
-            taken = " ".join(p.name[1:] for p in Path("/tmp/.X11-unix").glob("X*"))
             keep = {k: v for k, v in os.environ.items() if k.startswith(("LIBGL", "MESA", "GALLIUM", "LP_", "LD_"))}
             environment = {
                 **keep, "HOME": str(home), "XDG_RUNTIME_DIR": str(runtime), "LANG": "C.UTF-8", "USER": "tester",
                 "PATH": f"{prefix}/bin:/usr/bin:/bin:/usr/sbin", "XDG_SESSION_TYPE": "wayland",
-                "XDG_DATA_DIRS": f"{prefix}/share:/usr/local/share:/usr/share", "TAKEN_DISPLAYS": taken,
+                "XDG_DATA_DIRS": f"{prefix}/share:/usr/local/share:/usr/share",
                 "INPUT_SIZE": f"{WIDTH}x{HEIGHT}", "NO_AT_BRIDGE": "1", "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1",
                 "WLR_BACKENDS": "headless", "WLR_LIBINPUT_NO_DEVICES": "1", "HYPRLAND_NO_SD_NOTIFY": "1",
             }
-            result = subprocess.run(["dbus-run-session", "--", sys.executable, __file__, build, "--inside", name],
-                                    env=environment, timeout=150)
-            if result.returncode:
+            child = subprocess.Popen(["dbus-run-session", "--", sys.executable, __file__, build, "--inside", name],
+                                     env=environment, start_new_session=True)
+            try:
+                bad = child.wait(120)
+            except subprocess.TimeoutExpired:
+                print("  FAIL does not finish")
+                bad = True
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            if bad:
                 failed.append(name)
                 if os.environ.get("GLIM_LOGS"):
-                    print((home / "log.txt").read_text(errors="replace")[-6000:])
+                    print((home / "log.txt").read_text(errors="replace")[-3000:])
     print("failed: " + ", ".join(failed) if failed else "all passed")
     sys.exit(bool(failed))
 

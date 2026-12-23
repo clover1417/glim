@@ -98,6 +98,10 @@ void Screen::arm(const Target& t) {
     desktop->details(&t);
     desktop->reports(&t);
 }
+void Screen::cover(QRect card) {
+    if (desktop)
+        desktop->cover(card);
+}
 void Screen::suspend() {
     desktop.reset();
     opened = false;

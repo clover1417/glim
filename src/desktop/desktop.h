@@ -36,6 +36,7 @@ struct Window {
     QRect rect;
     Surface surface;
     QVector<QRect> covers; // Where other windows hide this one, measured from its corner.
+    QStringList others{};  // Apps that can be here as well, if the desktop does not tell exactly.
     bool sameAs(const Window& other) const {
         return id == other.id && name == other.name && rect == other.rect;
     }
@@ -60,6 +61,7 @@ class Desktop : public QObject {
     std::shared_ptr<QString> captureError = std::make_shared<QString>();
     QPoint pointer;
     Window focused, window; // The window with the keyboard, and the one that is looked at.
+    int patience = 0;
     bool tracking = false, held = false, positioned = false, toggle = false, lost = false;
     bool bind(Chord chord, const QString& keys, bool optional = false);
     void unbind(Chord chord);
@@ -71,7 +73,16 @@ class Desktop : public QObject {
   protected:
     std::function<void()> changed;
     Qt::KeyboardModifiers modifiers;
-    QRect area; // The whole desktop, in the units of its windows.
+    QVector<Window> stack; // The windows on screen, the topmost last.
+    QRect area;            // The whole desktop, in the units of its windows.
+    enum Key { Alt = 1, Control = 2, Shift = 4, Meta = 8 };
+    void arrange(QVector<Window> windows);
+    void look(int keys, QPoint position);
+    void find(QPoint position);
+    // How long the keys have to be down before the card opens.
+    int delay() const {
+        return patience;
+    }
     void focus(Window next);
     void point(QPoint position, std::optional<Window> under);
     void fired(Chord chord, bool down);
@@ -104,6 +115,8 @@ class Desktop : public QObject {
         return true;
     }
     virtual QImage screenshot(const QString& output, QString& error) const = 0;
+    // The card is about to open here, or closes.
+    virtual void cover(QRect) {}
     // The window under the pointer while the keys are down, otherwise the focused one. A focused
     // window that is foreign is left to the caller, which reads it through X11.
     Target target(const Config& config, bool foreign);

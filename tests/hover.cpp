@@ -103,6 +103,7 @@ QImage Screen::screenshot(QPoint, QString& error) {
 }
 void Screen::arm(const Target&) {}
 void Screen::release() {}
+void Screen::cover(QRect) {}
 void Screen::suspend() {}
 QStringList Screen::apps() const {
     return {};

@@ -15,6 +15,7 @@ class WaylandCapture {
     bool windows() const;
     // The identifier is the one from ext-foreign-toplevel-list-v1.
     QImage window(const QString& identifier, QString& error) const;
-    QImage output(const QString& name, QString& error) const;
+    // A whole screen, or a part of it, measured like a screen of this size.
+    QImage output(const QString& name, QString& error, QRect part = {}, QSize whole = {}) const;
 };
 } // namespace glim
