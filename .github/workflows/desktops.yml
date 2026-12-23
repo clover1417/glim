@@ -48,7 +48,8 @@ jobs:
             gcc:p cmake:p ninja:p ccache:p pkgconf:p python:p qt6-base:p qt6-declarative:p qt6-svg:p
             kirigami:p kirigami-addons:p kstatusnotifieritem:p kguiaddons:p tesseract-ocr:p
       - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: cache
         with:
           path: |
             .ccache
@@ -62,6 +63,16 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() }}
+        with:
+          path: |
+            .ccache
+            build/eng.traineddata
+            build/english-pos.zip
+            build/thichhoc.tar.gz
+            build/en-vi
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Desktop
         run: python tests/desktops/run.py build windows
       - name: Test suites
@@ -128,7 +139,8 @@ jobs:
           libxkbcommon-devel google-noto-sans-fonts dbus-1-daemon Mesa-dri xorg-x11-server-Xvfb xwayland
           xfwm4 marco openbox i3 icewm fluxbox kwin6 gnome-shell sway niri
       - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: cache
         with:
           path: |
             .ccache
@@ -142,6 +154,16 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() }}
+        with:
+          path: |
+            .ccache
+            build/eng.traineddata
+            build/english-pos.zip
+            build/thichhoc.tar.gz
+            build/en-vi
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Desktops
         env:
           DESKTOPS: ${{ inputs.desktops }}

@@ -75,7 +75,12 @@ BOOL CALLBACK collect(HWND handle, LPARAM result) {
 }
 QImage copyScreen(QRect region) {
     BITMAPINFO info{};
-    info.bmiHeader = {sizeof info.bmiHeader, region.width(), -region.height(), 1, 32, BI_RGB};
+    auto& header = info.bmiHeader;
+    header.biSize = sizeof header;
+    header.biWidth = region.width();
+    header.biHeight = -region.height();
+    header.biPlanes = 1;
+    header.biBitCount = 32;
     const auto screen = GetDC(nullptr), memory = CreateCompatibleDC(screen);
     void* pixels = nullptr;
     const auto bitmap = CreateDIBSection(memory, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
