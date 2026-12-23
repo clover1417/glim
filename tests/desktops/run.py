@@ -214,11 +214,17 @@ class Session:
                                  stderr=self.log, env={**os.environ, **environment})
         self.children.append(child)
         child.words = path
-        time.sleep(1.2)
-        if self.kind == "x11":
-            # Some window managers do not give a new window the keyboard.
-            self.input("move", WIDTH // 2, HEIGHT // 2, "click", 1)
+        end = time.monotonic() + 15
+        while not path.stat().st_size and time.monotonic() < end:
+            time.sleep(.05)
+        time.sleep(1)
+        self.activate()
         return child
+
+    def activate(self):
+        if self.kind == "x11":
+            # Some window managers do not give the keyboard to a new window, or to the next one after it closes.
+            self.input("move", WIDTH // 2, HEIGHT // 2, "click", 1)
 
     def picture(self, what):
         path = Path(os.environ.get("GLIM_PICTURES", os.environ["HOME"])) / f"{self.name}-{what}.png"
@@ -300,12 +306,14 @@ def session(name):
             raise RuntimeError("no fake keyboard on this desktop")
         first = s.page("glim.test.first")
         if name == "gnome":
-            # It starts with an overview of all windows, which cannot be closed while it opens.
-            for _ in range(20):
-                s.shell("org.freedesktop.DBus.Properties.Set", "org.gnome.Shell", "OverviewActive", "<false>")
-                time.sleep(.5)
-                if "false" in s.shell("org.freedesktop.DBus.Properties.Get", "org.gnome.Shell", "OverviewActive"):
-                    break
+            # It opens an overview of all windows a while after the start, except on Ubuntu.
+            for wanted, tries in ("true", 12), ("false", 20):
+                while tries and wanted not in s.shell("org.freedesktop.DBus.Properties.Get", "org.gnome.Shell",
+                                                      "OverviewActive"):
+                    if wanted == "false":
+                        s.shell("org.freedesktop.DBus.Properties.Set", "org.gnome.Shell", "OverviewActive", "<false>")
+                    time.sleep(.5)
+                    tries -= 1
         s.glim()
         state = s.look(first)
         s.check(f"looks up a word ({state.get('backend')}, first card after {state['card_open_ms']:.0f} ms)",
@@ -324,6 +332,7 @@ def session(name):
         s.release(ALT)
         # The desktop closes connections that nobody reads.
         subprocess.run(["glim-test-page", "--titles", "60000"], stderr=s.log, timeout=40)
+        s.activate()
         state = s.look(first)
         s.check("reads after many changes in other windows", matches(state), brief(state))
         s.release(ALT)

@@ -11,6 +11,7 @@
 #include <QWidget>
 class Page : public QWidget {
     QList<std::pair<QRect, QString>> words;
+    bool shown = false;
 
   public:
     Page() {
@@ -51,6 +52,8 @@ class Page : public QWidget {
                     x += box.width() + space;
                 }
         }
+        if (!std::exchange(shown, true))
+            QTextStream(stdout) << "-" << Qt::endl;
     }
     void mouseMoveEvent(QMouseEvent* event) override {
         QString found = "-";
