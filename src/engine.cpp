@@ -221,6 +221,7 @@ QJsonObject Engine::status() const {
             {"requests", web.requests},
             {"blocks", web.size()},
             {"scans", qint64(scans.load())},
+            {"word", visible && selected >= 0 ? visible->block.words[selected].text : QString{}},
             {"source", !visible               ? QString{}
                        : visible->block.exact ? "application"
                                               : "screen"},
