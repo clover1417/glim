@@ -304,10 +304,13 @@ int main(int argc, char** argv) {
     videoLine.drawText(100, 90, "Reagpstruct the scene with Cognito");
     videoLine.end();
     auto pointerX = 100 + QFontMetrics(font).horizontalAdvance("Reagpstruct the sc");
-    auto noisy = reader.read({pic, {}, QPoint(pointerX, 82), false, true});
+    auto noisy = reader.read({pic, {}, QPoint(pointerX, 82)});
     check(noisy.indexAt({pointerX, 82}) >= 0 &&
               (noisy.quality < 78 || !noisy.text.contains("Reagpstruct")),
-          "a suspect leading token needs confirmation even when the selected word is clear");
+          "over a moving picture, a suspect leading token needs confirmation");
+    auto flat = reader.read({pic, {}, QPoint(pointerX, 82), false, true});
+    check(flat.quality >= 78 && flat.words.value(flat.indexAt({pointerX, 82})).text == "scene",
+          "on a page, an unfamiliar neighbour does not hold up a clear word");
     QImage panel(1920, 216, QImage::Format_RGB32);
     panel.fill(QColor("#1C2134"));
     QPainter ui(&panel);

@@ -19,7 +19,8 @@ struct Block {
     bool game = false;
     int quality = 100;
     bool partial = false;
-    bool exact = false; // Text from the application itself.
+    bool exact = false;    // Text from the application itself.
+    bool verified = false; // Independent readings agree on the word under the pointer.
     bool isWeakReadOf(const Block& previous) const;
     void append(const Token& token);
     int indexAt(QPoint pos) const;
