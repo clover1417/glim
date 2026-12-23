@@ -65,9 +65,9 @@ wmclassmatch=0
 Window Resize=none,Alt+F8,Resize Window
 """,
 }
-# A pointer of one clear pixel, in the format of libXcursor.
-CLEAR = struct.pack("<4s3I3I9II", b"Xcur", 16, 0x10000, 1, 0xfffd0002, 24, 28,
-                    36, 0xfffd0002, 24, 1, 1, 1, 0, 0, 0, 0)
+# A clear pointer in the format of libXcursor.
+CLEAR = struct.pack("<4s15I2304x", b"Xcur", 16, 0x10000, 1, 0xfffd0002, 24, 28,
+                    36, 0xfffd0002, 24, 1, 24, 24, 0, 0, 0)
 DESKTOP_NAME = {"kde": "KDE", "gnome": "GNOME", "hyprland": "Hyprland", "plasma-x11": "KDE"}
 
 
@@ -150,6 +150,9 @@ class Session:
         """GNOME reads new extensions at login, so Glim has to be started once before."""
         self.glim()
         warning = self.status().get("warning", "")
+        if "Xorg" in warning:
+            self.check("asks for the X11 session", True)
+            return None
         self.check("asks for a new login", "Log out" in warning, warning)
         self.stop()
         self.children.clear()
@@ -202,6 +205,9 @@ class Session:
         self.children.append(child)
         child.words = path
         time.sleep(1.2)
+        if self.kind == "x11":
+            # Some window managers do not give a new window the keyboard.
+            self.input("move", WIDTH // 2, HEIGHT // 2, "click", 1)
         return child
 
     def picture(self, what):
@@ -270,6 +276,11 @@ def session(name):
             subprocess.run(["gsettings", "set", "org.gnome.shell", "welcome-dialog-last-shown-version", "999"],
                            stderr=s.log)
             kind = s.login_again(name)
+            if not kind:
+                return s.failed
+            if os.environ.get("GLIM_LOGS"):
+                s.start(["dbus-monitor", "--session", "interface='org.glim.Desktop'"])
+        s.kind = kind
         # niri hands the keys of a virtual keyboard to the application without looking at them.
         display = {"WAYLAND_DISPLAY": s.outer} if name == "niri" else {}
         s.keyboard = subprocess.Popen(["glim-test-input", kind], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -299,6 +310,11 @@ def session(name):
         s.check("closes with the key", not state["visible"], brief(state))
         state = s.look(first, (.4, .4))
         s.check(f"reads another word ({state['card_open_ms']:.0f} ms)", matches(state), brief(state))
+        s.release(ALT)
+        # The desktop closes connections that nobody reads.
+        subprocess.run(["glim-test-page", "--titles", "60000"], stderr=s.log, timeout=40)
+        state = s.look(first)
+        s.check("reads after many changes in other windows", matches(state), brief(state))
         s.release(ALT)
         state = s.look(first, keys=(CTRL, ALT), seconds=.7)
         s.check("leaves Ctrl+Alt to others", not state["visible"], brief(state))
