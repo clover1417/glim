@@ -12,13 +12,14 @@ import os
 import select
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-ESC, ALT, CTRL, F6, F8 = 1, 56, 29, 64, 66
+ALT, CTRL, F6, F8 = 56, 29, 64, 66
 WIDTH, HEIGHT = 1920, 1080
 WINDOWS = sys.platform == "win32"
 if WINDOWS:
@@ -64,6 +65,9 @@ wmclassmatch=0
 Window Resize=none,Alt+F8,Resize Window
 """,
 }
+# A pointer of one clear pixel, in the format of libXcursor.
+CLEAR = struct.pack("<4s3I3I9II", b"Xcur", 16, 0x10000, 1, 0xfffd0002, 24, 28,
+                    36, 0xfffd0002, 24, 1, 1, 1, 0, 0, 0, 0)
 DESKTOP_NAME = {"kde": "KDE", "gnome": "GNOME", "hyprland": "Hyprland", "plasma-x11": "KDE"}
 
 
@@ -107,6 +111,11 @@ class Session:
                 (settings / file).write_text(text)
             self.wayland(inside, name)
             self.outer = os.environ["WAYLAND_DISPLAY"]
+        if name == "sway":
+            pointers = Path(os.environ["HOME"]) / ".icons/clear/cursors"
+            pointers.mkdir(parents=True)
+            for shape in ("default", "left_ptr", "text"):
+                (pointers / shape).write_bytes(CLEAR)
         taken = displays()
         sockets = set(self.runtime.glob("wayland-*[0-9]")) | set(self.runtime.glob("glim-test"))
         os.environ["XDG_CURRENT_DESKTOP"] = DESKTOP_NAME.get(name, name)
@@ -271,7 +280,10 @@ def session(name):
         first = s.page("glim.test.first")
         if name == "gnome":
             # It starts with an overview of all windows.
-            s.input("down", ESC, "up", ESC, "wait", 500)
+            subprocess.run(["gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell",
+                            "--method", "org.freedesktop.DBus.Properties.Set", "org.gnome.Shell", "OverviewActive",
+                            "<false>"], stdout=s.log, stderr=s.log)
+            time.sleep(1)
         s.glim()
         state = s.look(first)
         s.check(f"looks up a word ({state.get('backend')}, first card after {state['card_open_ms']:.0f} ms)",

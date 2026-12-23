@@ -5,6 +5,7 @@
 #include "lookups.h"
 #include <QApplication>
 #include <QDesktopServices>
+#include <QFile>
 #include <QFileSystemWatcher>
 #include <QFontDatabase>
 #include <QJsonArray>
@@ -237,7 +238,11 @@ int preferences() {
     QLocalServer::removeServer(address);
     if (!server.listen(address))
         return 1;
-    QQuickStyle::setStyle("org.kde.desktop");
+    // Outside Plasma this style is often not installed.
+    if (std::ranges::any_of(QQmlEngine().importPathList(), [](const QString& folder) {
+            return QFile::exists(folder + "/org/kde/desktop/qmldir");
+        }))
+        QQuickStyle::setStyle("org.kde.desktop");
     QApplication::setWindowIcon(QIcon(":/assets/glim.svg"));
     auto* provider = new Preview;
     Editor editor(provider);
