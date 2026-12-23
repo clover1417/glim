@@ -56,7 +56,7 @@ bool knownCompound(const QString& vietnamese) {
     return row.exec() && row.next();
 }
 ReadRisk readRisk(const Block& block, int index) {
-    if (block.exact || index < 0 || index >= block.words.size())
+    if (block.exact || block.verified || index < 0 || index >= block.words.size())
         return ReadRisk::Normal;
     const auto& token = block.words[index];
     const auto key = token.key();

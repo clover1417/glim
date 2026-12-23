@@ -18,8 +18,10 @@ struct Frame {
     Surface surface{};
 };
 class Accessible;
+class Recognizers;
 class Reader {
-    std::unique_ptr<tesseract::TessBaseAPI> api;
+    std::unique_ptr<Recognizers> recognizers;
+    tesseract::TessBaseAPI* api = nullptr;
     std::unique_ptr<Accessible> applications;
 
   public:
@@ -27,6 +29,8 @@ class Reader {
     ~Reader();
     Block read(const Frame& frame);
     bool available() const;
+    // See Accessible::enable.
+    bool shareText();
 };
 QRect subtitleArea(QSize window);
 QRect searchArea(QSize window, QPoint point);
