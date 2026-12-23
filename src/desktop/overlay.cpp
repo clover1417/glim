@@ -33,6 +33,7 @@ class Overlay::Sheet final : public QWidget {
         setMouseTracking(true);
         setFixedSize(output->geometry().size());
         winId();
+        windowHandle()->setScreen(output);
         using Layer = LayerShellQt::Window;
         layer = Layer::get(windowHandle());
         layer->setScope("glim-pointer");
@@ -40,7 +41,6 @@ class Overlay::Sheet final : public QWidget {
         layer->setAnchors(
             {Layer::AnchorTop | Layer::AnchorBottom | Layer::AnchorLeft | Layer::AnchorRight});
         layer->setExclusiveZone(-1);
-        layer->setScreen(output);
         layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
     }
 };
