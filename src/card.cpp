@@ -1,11 +1,13 @@
 #include "card.h"
 #include "acronyms.h"
 #include "meaning.h"
+#include <LayerShellQt/Window>
 #include <QApplication>
 #include <QPainter>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QTextLayout>
+#include <QWindow>
 namespace glim {
 Gloss sample() {
     Block b;
@@ -192,8 +194,29 @@ void Card::present(const Style& s, const Gloss& g, bool expanded, const Definiti
     bool up = (s.position == "above" || (s.position == "auto" && pos.y() > bounds.center().y()) ||
                below + height() > bounds.bottom()) &&
               above >= bounds.top();
-    move(qBound(bounds.left(), pos.x() - width() / 3, bounds.right() - width() + 1),
-         qBound(bounds.top(), up ? above : below, bounds.bottom() - height() + 1));
+    spot = {QPoint(qBound(bounds.left(), pos.x() - width() / 3, bounds.right() - width() + 1),
+                   qBound(bounds.top(), up ? above : below, bounds.bottom() - height() + 1)),
+            extent};
+    if (QGuiApplication::platformName() == "wayland") {
+        // A Wayland window cannot place itself. The layer shell measures from a screen corner.
+        winId();
+        auto* layer = LayerShellQt::Window::get(windowHandle());
+        if (layer->scope() != "glim") {
+            using Layer = LayerShellQt::Window;
+            layer->setScope("glim");
+            layer->setLayer(Layer::LayerOverlay);
+            layer->setAnchors({Layer::AnchorTop | Layer::AnchorLeft});
+            layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
+            layer->setExclusiveZone(-1);
+        }
+        if (layer->screen() != screen) {
+            hide();
+            layer->setScreen(screen);
+        }
+        const auto corner = spot.topLeft() - screen->geometry().topLeft();
+        layer->setMargins({corner.x(), corner.y(), 0, 0});
+    } else
+        move(spot.topLeft());
     show();
     update();
 }

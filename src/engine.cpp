@@ -2,11 +2,12 @@
 #include "lexicon.h"
 #include "offline.h"
 #include "phrases.h"
-#include <QClipboard>
+#include <KSystemClipboard>
 #include <QCursor>
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QMimeData>
 #include <QPainter>
 #include <QScreen>
 #include <QStandardPaths>
@@ -198,11 +199,8 @@ void Engine::shareText(std::function<void(const QString&)> told) {
 QJsonObject Engine::status() const {
     return {{"enabled", enabled},
             {"app", target.name},
-            {"wayland", screen.plasma && config.native},
-            {"backend", !target.id                                       ? "idle"
-                        : target.wayland                                 ? "KWin Wayland"
-                        : qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") ? "X11"
-                                                                         : "XWayland"},
+            {"wayland", screen.native() && config.native},
+            {"backend", screen.source(target)},
             {"mode", !target.id    ? "idle"
                      : target.game ? "game"
                                    : "document"},
@@ -234,7 +232,7 @@ QJsonObject Engine::status() const {
             {"warning", warning.isEmpty() ? screen.warning : warning}};
 }
 QStringList Engine::apps() const {
-    auto result = screen.apps() + screen.nativeApps;
+    auto result = screen.apps();
     result.removeDuplicates();
     result.removeIf([](const auto& name) {
         return !validName(name) || name.compare("glim", Qt::CaseInsensitive) == 0;
@@ -264,7 +262,7 @@ void Engine::draw() {
     if ((expanded || g.original.isEmpty()) && detailKey != word)
         detail = localEntry(word, g.part);
     card.present(config.style, g, expanded, detail,
-                 target.wayland ? std::optional<QPoint>(pointer.global) : std::nullopt);
+                 target.native ? std::optional<QPoint>(pointer.global) : std::nullopt);
     if (timing && !opened) {
         firstCard = (clock.nsecsElapsed() - heldAt) / 1e6;
         opened = true;
@@ -736,7 +734,9 @@ void Engine::report(Shot type) {
                                      "--output", selection->filePath("region.png")});
         return;
     }
-    auto anchor = card.isVisible() ? card.frameGeometry().center() : QCursor::pos();
+    auto anchor = card.isVisible()  ? card.place().center()
+                  : target.native ? pointer.global
+                                  : QCursor::pos();
     auto image = screen.screenshot(anchor, shotError);
     if (!image.isNull() && card.isVisible()) {
         // A compositor can hand back the preceding frame before a new overlay
@@ -744,7 +744,7 @@ void Engine::report(Shot type) {
         auto output = QGuiApplication::screenAt(anchor);
         if (output) {
             const auto geometry = output->geometry();
-            const auto bounds = card.frameGeometry().translated(-geometry.topLeft());
+            const auto bounds = card.place().translated(-geometry.topLeft());
             const auto size = image.deviceIndependentSize();
             QPainter painter(&image);
             painter.scale(size.width() / geometry.width(), size.height() / geometry.height());
@@ -759,7 +759,9 @@ void Engine::copyShot(const QImage& image) {
             shotError = "Could not capture the active screen";
         return;
     }
-    QGuiApplication::clipboard()->setImage(image);
+    auto* data = new QMimeData;
+    data->setImageData(image);
+    KSystemClipboard::instance()->setMimeData(data, QClipboard::Clipboard);
     ++copies;
 }
 void Engine::wake() {
@@ -773,7 +775,7 @@ int Engine::idle() const {
     constexpr int polling = 14, unfocused = 150, watching = 50, heartbeat = 1000;
     if (!screen.eventful())
         return target.id ? polling : unfocused;
-    if (target.id && !target.wayland && !triggerOf(target.keys.hold).isEmpty())
+    if (target.id && !target.native && !triggerOf(target.keys.hold).isEmpty())
         return polling;
     if ((target.id && target.silver && config.prefetch) || clock.elapsed() < alertUntil)
         return watching;

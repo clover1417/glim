@@ -1,4 +1,5 @@
 #include "card.h"
+#include "desktop/hyprland.h"
 #include "lexicon.h"
 #include "lookups.h"
 #include "meaning.h"
@@ -10,6 +11,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QPainter>
 #include <QTemporaryDir>
 #include <QTextStream>
@@ -31,9 +33,42 @@ Block line(const QString& text) {
 Page read(const Block& b, const QString& marked, const QHash<QString, QString>& words = {}) {
     return interpret(b, Rendering::read(marked), words);
 }
+// Hyprland lists its windows in no useful order.
+void windowsOnHyprland() {
+    const auto client = [](const char* name, int left, const char* more) {
+        return QString(R"({"class":"%1","title":"","stableId":"%1","pid":7,"monitor":0,"mapped":true,
+            "hidden":false,"pinned":false,"at":[%2,0],"size":[100,50],"focusHistoryID":1,
+            "floating":false,"fullscreen":0,"workspace":{"id":1,"address":"1"},%3})")
+            .arg(name)
+            .arg(left)
+            .arg(more);
+    };
+    const auto order = [&](const QStringList& clients, const char* special = "") {
+        const auto monitor = QString(R"([{"id":0,"scale":1.25,"activeWorkspace":{"id":1,"address":"1"},
+            "specialWorkspace":{"address":"%1"}}])").arg(special);
+        QStringList names;
+        for (const auto& window : Hyprland::visible(
+                 QJsonDocument::fromJson(("[" + clients.join(',') + "]").toUtf8()).array(),
+                 QJsonDocument::fromJson(monitor.toUtf8()).array()))
+            names << window.name;
+        return names.join(' ');
+    };
+    const auto tiled = client("tiled", 0, R"("x":0)"),
+               floating = client("floating", 0, R"("floating":true)"),
+               full = client("full", 0, R"("fullscreen":2)"),
+               scratch = client("scratch", 0, R"("workspace":{"address":"special:a"})"),
+               away = client("away", 0, R"("workspace":{"id":2,"address":"2"})"),
+               pinned = client("pinned", 0, R"("pinned":true,"floating":true)");
+    check(order({floating, tiled}) == "tiled floating", "a floating window covers a tiled one");
+    check(order({full, floating, tiled}) == "tiled floating full", "full screen covers the workspace");
+    check(order({pinned, full}) == "full pinned", "a pinned window stays above full screen");
+    check(order({scratch, tiled, away}) == "tiled", "windows of other workspaces are not on screen");
+    check(order({scratch, full}, "special:a") == "full scratch", "a special workspace is on top");
+}
 int main(int argc, char** argv) {
     Q_INIT_RESOURCE(defaults);
     QApplication app(argc, argv);
+    windowsOnHyprland();
     QString err;
     auto source = templateText();
     check(!source.isEmpty(), "configuration resources");

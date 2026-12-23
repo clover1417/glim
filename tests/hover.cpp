@@ -58,7 +58,7 @@ void draw(bool complete) {
 }
 } // namespace
 // Link-time screen and translation doubles: no X server, game input, network or screenshot files.
-struct glim::Screen::Connection {};
+class glim::X11 {};
 Screen* screen = nullptr;
 bool announces = false;
 int polls = 0;
@@ -86,6 +86,12 @@ Camera Screen::camera(const Target&) const {
 }
 bool Screen::eventful() const {
     return announces;
+}
+QString Screen::source(const Target&) const {
+    return {};
+}
+bool Screen::native() const {
+    return false;
 }
 void Screen::rebind() {}
 QImage Screen::screenshot(QPoint, QString& error) {

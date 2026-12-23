@@ -6,6 +6,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 include(GNUInstallDirs)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Network Concurrent Sql DBus Quick QuickControls2)
 find_package(KF6GlobalAccel REQUIRED)
+find_package(KF6GuiAddons REQUIRED)
+find_package(LayerShellQt REQUIRED)
 find_package(KF6StatusNotifierItem REQUIRED)
 find_package(KF6Kirigami REQUIRED)
 find_package(KF6KirigamiAddons REQUIRED)
@@ -15,12 +17,13 @@ pkg_check_modules(OCR REQUIRED IMPORTED_TARGET tesseract)
 pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb xcb-xinput xcb-keysyms)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
-foreach(spec "client-header;keystate.h" "private-code;keystate.c")
-    list(GET spec 0 mode)
-    list(GET spec 1 output)
-    add_custom_command(OUTPUT ${output} COMMAND "${WAYLAND_SCANNER}" ${mode}
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/keystate.xml" "${output}"
-        DEPENDS assets/keystate.xml VERBATIM)
+foreach(protocol keystate ext-foreign-toplevel-list-v1 ext-image-capture-source-v1 ext-image-copy-capture-v1)
+    set(source "${CMAKE_CURRENT_SOURCE_DIR}/assets/protocols/${protocol}.xml")
+    add_custom_command(OUTPUT ${protocol}.h ${protocol}.c
+        COMMAND "${WAYLAND_SCANNER}" client-header "${source}" ${protocol}.h
+        COMMAND "${WAYLAND_SCANNER}" private-code "${source}" ${protocol}.c
+        DEPENDS "${source}" VERBATIM)
+    list(APPEND PROTOCOLS ${protocol}.h ${protocol}.c)
 endforeach()
 configure_file(assets/terminology.conf terminology.conf COPYONLY)
 install(FILES assets/terminology.conf assets/focus.js assets/pointer.js DESTINATION ${CMAKE_INSTALL_DATADIR}/glim)
@@ -87,7 +90,9 @@ foreach(spec
     endif()
 endforeach()
 install(DIRECTORY "${TRANSLATOR}" DESTINATION ${CMAKE_INSTALL_DATADIR}/glim)
-add_library(glim_core STATIC src/lexicon.cpp src/lookups.cpp src/phrases.cpp src/dialogue.cpp src/meaning.cpp src/pieces.cpp src/network.cpp src/offline.cpp src/acronyms.cpp src/accessible.cpp src/reader.cpp src/recognizers.cpp src/document.cpp src/textlines.cpp src/texttrack.cpp src/translation.cpp src/terminology.cpp src/config.cpp src/card.cpp src/screen.cpp src/plasma.cpp src/engine.cpp keystate.h keystate.c)
+add_library(glim_core STATIC src/lexicon.cpp src/lookups.cpp src/phrases.cpp src/dialogue.cpp src/meaning.cpp src/pieces.cpp src/network.cpp src/offline.cpp src/acronyms.cpp src/accessible.cpp src/reader.cpp src/recognizers.cpp src/document.cpp src/textlines.cpp src/texttrack.cpp src/translation.cpp src/terminology.cpp src/config.cpp src/card.cpp src/screen.cpp src/engine.cpp
+    src/desktop/desktop.cpp src/desktop/choose.cpp src/desktop/x11.cpp src/desktop/plasma.cpp src/desktop/hyprland.cpp
+    src/desktop/capture.cpp ${PROTOCOLS})
 set_target_properties(glim_core PROPERTIES AUTOMOC ON)
 add_dependencies(glim_core glim-lexicon)
 target_include_directories(glim_core PUBLIC src PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
@@ -95,7 +100,7 @@ target_compile_options(glim_core PRIVATE -Wall -Wextra -Wpedantic)
 # Sums become vector instructions only when their order may change.
 set_source_files_properties(src/network.cpp PROPERTIES COMPILE_OPTIONS
     "-O3;-fno-math-errno;-fno-trapping-math;-fno-signed-zeros;-fassociative-math;-freciprocal-math")
-target_link_libraries(glim_core PUBLIC Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::Sql Qt6::DBus KF6::GlobalAccel PkgConfig::WAYLAND PkgConfig::OCR PkgConfig::XCB)
+target_link_libraries(glim_core PUBLIC Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::Sql Qt6::DBus KF6::GlobalAccel KF6::GuiAddons LayerShellQt::Interface PkgConfig::WAYLAND PkgConfig::OCR PkgConfig::XCB)
 add_executable(glim src/main.cpp src/tray.cpp src/commands.cpp src/preferences.cpp)
 target_sources(glim PRIVATE src/tui.cpp src/tui/banner.cpp)
 qt_add_resources(glim terminal PREFIX "/" FILES assets/bay.png)
@@ -104,7 +109,7 @@ target_link_libraries(glim PRIVATE glim_core Qt6::Quick Qt6::QuickControls2 KF6:
 target_compile_options(glim PRIVATE -Wall -Wextra -Wpedantic)
 qt_add_resources(glim settings PREFIX "/" FILES ui/Main.qml ui/SettingsPage.qml ui/CardPreview.qml ui/PreviewStrip.qml
     ui/ApplicationsPage.qml ui/ApplicationPage.qml ui/AboutPage.qml ui/KeyDelegate.qml ui/NumberDelegate.qml ui/ChoiceDelegate.qml)
-qt_add_resources(glim_core defaults PREFIX "/" FILES assets/glim.conf assets/glim.svg)
+qt_add_resources(glim_core defaults PREFIX "/" FILES assets/glim.conf assets/glim.svg assets/hyprland.lua)
 install(TARGETS glim RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES "${MODEL}" assets/tessdata-LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/glim)
 install(FILES assets/glim.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
