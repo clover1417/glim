@@ -87,7 +87,20 @@ Hyprland::Hyprland(std::function<void()> changed)
         running = false;
         modifiers = {};
         focus({});
+        retry.start();
     });
+    connect(&events, &QLocalSocket::connected, this, [this] {
+        running = install();
+        front.clear();
+        close();
+        survey();
+        ask();
+    });
+    // Hyprland drops a program that falls behind with its events, for example after a pause.
+    retry.setInterval(500);
+    retry.setSingleShot(true);
+    connect(&retry, &QTimer::timeout, this,
+            [this] { events.connectToServer(folder + ".socket2.sock", QIODevice::ReadOnly); });
     pace.setInterval(8);
     pace.setTimerType(Qt::PreciseTimer);
     connect(&pace, &QTimer::timeout, this, &Hyprland::ask);
@@ -96,9 +109,7 @@ Hyprland::Hyprland(std::function<void()> changed)
     settle.setSingleShot(true);
     connect(&settle, &QTimer::timeout, this, &Hyprland::survey);
     events.connectToServer(folder + ".socket2.sock", QIODevice::ReadOnly);
-    running = events.waitForConnected(500) && install();
-    if (running)
-        survey();
+    events.waitForConnected(500);
 }
 Hyprland::~Hyprland() {
     events.disconnect(this);
@@ -154,10 +165,12 @@ void Hyprland::hear(const QByteArray& event) {
         running = install();
         close();
         survey();
-    } else if (kind == "activewindowv2")
-        survey();
-    else if (!kind.startsWith("windowtitle") && kind != "activewindow" && kind != "activelayout" &&
-             kind != "submap" && kind != "screencast" && kind != "screencastv2")
+    } else if (kind == "activewindowv2") {
+        // This also comes with every new title.
+        if (std::exchange(front, text) != text)
+            survey();
+    } else if (!kind.startsWith("windowtitle") && kind != "activewindow" && kind != "activelayout" &&
+               kind != "submap" && kind != "screencast" && kind != "screencastv2")
         settle.start();
 }
 void Hyprland::survey() {

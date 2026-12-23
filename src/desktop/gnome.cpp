@@ -15,12 +15,20 @@ namespace glim {
 namespace {
 const QString shell = "org.gnome.Shell", path = "/org/glim/Desktop", api = "org.glim.Desktop",
               service = "org.glim.Reader", identity = "glim@clover1417.github.io";
-constexpr int version = 1;
+constexpr int version = 1, oldest = 46;
 constexpr const char* names[] = {"hold", "expand", "copy", "print", "region"};
 QDBusMessage call(const QString& method, const QVariantList& arguments = {}) {
     auto message = QDBusMessage::createMethodCall(shell, path, api, method);
     message.setArguments(arguments);
     return QDBusConnection::sessionBus().call(message, QDBus::Block, 1000);
+}
+int shellRelease() {
+    auto message = QDBusMessage::createMethodCall(shell, "/org/gnome/Shell",
+                                                  "org.freedesktop.DBus.Properties", "Get");
+    message.setArguments({shell, "ShellVersion"});
+    const auto answer = QDBusConnection::sessionBus().call(message, QDBus::Block, 1000);
+    const auto text = answer.arguments().value(0).value<QDBusVariant>().variant().toString();
+    return text.section('.', 0, 0).toInt();
 }
 QImage picture(const QDBusMessage& answer, QString& error) {
     const auto image = QImage::fromData(answer.arguments().value(0).toByteArray(), "PNG");
@@ -53,7 +61,17 @@ bool Gnome::install() {
         QFile source(QString(":/assets/gnome/") + name), copy(folder.filePath(name));
         if (!source.open(QIODevice::ReadOnly))
             return false;
-        const auto text = source.readAll();
+        auto text = source.readAll();
+        if (name == QLatin1String("metadata.json")) {
+            // GNOME refuses an extension that does not name its release, also after an update.
+            auto about = QJsonDocument::fromJson(text).object();
+            auto releases = about["shell-version"].toArray();
+            const auto current = QString::number(shellRelease());
+            if (!releases.contains(current))
+                releases.append(current);
+            about["shell-version"] = releases;
+            text = QJsonDocument(about).toJson();
+        }
         if (copy.open(QIODevice::ReadOnly) && copy.readAll() == text)
             continue;
         copy.close();
@@ -94,6 +112,12 @@ void Gnome::connectShell() {
         answer.type() == QDBusMessage::ReplyMessage && answer.arguments().value(0).toInt() == version;
     if (ready)
         return;
+    if (const int found = shellRelease(); found && found < oldest)
+        return fail(
+            QString("Glim reads Wayland windows from GNOME %1 on. With GNOME %2, choose the Xorg "
+                    "session when you log in.")
+                .arg(oldest)
+                .arg(found));
     fail(install() ? "Log out and in once. Glim can then read windows on GNOME."
                    : "Glim could not add its extension to GNOME");
 }

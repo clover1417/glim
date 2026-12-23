@@ -8,9 +8,10 @@ namespace glim {
 class Hyprland final : public Desktop {
     QString folder;
     QLocalSocket events;
-    QTimer pace, settle;
+    QTimer pace, settle, retry;
     std::shared_ptr<WaylandCapture> pixels;
     bool running = false;
+    QByteArray front;
     QByteArray request(const QByteArray& text) const;
     bool install();
     void hear(const QByteArray& event);
