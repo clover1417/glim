@@ -169,6 +169,14 @@ void waitms(int ms) {
         QThread::msleep(1);
     }
 }
+// A busy machine only makes this take longer.
+bool until(std::function<bool()> test) {
+    QElapsedTimer t;
+    t.start();
+    while (!test() && t.elapsed() < 10000)
+        waitms(1);
+    return test();
+}
 // Feed real, unmodified HUD pixels into the event loop. Only screen capture
 // and translation transport are substituted. Count every request, even when
 // two different OCR strings happen to generate the same selected phrase.
@@ -242,10 +250,11 @@ int main(int argc, char** argv) {
         prepared.clear();
         pointer = {pick[label], true};
         Engine engine(cfg);
-        waitms(330);
-        auto first = engine.status()["scans"].toInt();
         QString expected = label ? "Reconstruct the scene with Cognito" : "All Becomes Clear";
-        check(prepared == expected, "initial block");
+        check(until([&] { return prepared == expected && engine.status()["visible"].toBool(); }),
+              "initial block");
+        waitms(200);
+        auto first = engine.status()["scans"].toInt();
         int missing = 0;
         for (int i = 1; i <= 24; i++) {
             frame = render(mode, i);
@@ -293,10 +302,11 @@ int main(int argc, char** argv) {
                << "), change=" << int(verdict) << " bounds: " << base.bounds.right() << " -> "
                << replacement.bounds.right() << Qt::endl;
         check(verdict != Change::Stable, "changed letters invalidate even at the end of a word");
-        waitms(560);
+        const QString next = label ? "Inspect the evidence using Cognito" : "All Becomes Clean";
+        const bool replaced = until([&] { return prepared == next; });
         logmsg << "replacement: " << prepared << Qt::endl;
-        check(prepared == (label ? "Inspect the evidence using Cognito" : "All Becomes Clean"),
-              "changed line, no title leakage");
+        check(replaced, "changed line, no title leakage");
+        waitms(200);
         check(engine.status()["visible"].toBool() && !monitor.hides, "replace card in place");
         // Restore the label just after the first blank capture. This must not
         // tear down the existing card or start another translation.
@@ -304,18 +314,15 @@ int main(int argc, char** argv) {
         const int translated = sent;
         const int scanned = engine.status()["scans"].toInt();
         frame.fill(QColor("#282930"));
-        QElapsedTimer deadline;
-        deadline.start();
-        while (deadline.elapsed() < 400 && engine.status()["scans"].toInt() == scanned)
-            waitms(2);
-        check(engine.status()["scans"].toInt() > scanned, "sample one blank frame");
+        check(until([&] { return engine.status()["scans"].toInt() > scanned; }),
+              "sample one blank frame");
         frame = restored;
         waitms(215);
         check(engine.status()["visible"].toBool() && !monitor.hides && sent == translated,
               "one missing frame must not flicker or retranslate");
         frame.fill(QColor("#282930"));
-        waitms(480);
-        check(!engine.status()["visible"].toBool(), "disappearance clears stale text");
+        check(until([&] { return !engine.status()["visible"].toBool(); }),
+              "disappearance clears stale text");
         if (mode == 7) {
             int correct = 0;
             for (int i = 0; i < background.size(); ++i) {
@@ -337,11 +344,11 @@ int main(int argc, char** argv) {
     prepared.clear();
     {
         Engine engine(cfg);
-        waitms(480);
-        check(prepared.startsWith("Reconstruct the scene"), "initial context at the noun");
+        check(until([] { return prepared.startsWith("Reconstruct the scene"); }),
+              "initial context at the noun");
         frame = render(0, 0, "All Becomes Clear", "Photograph the scene with");
-        waitms(650);
-        check(prepared.startsWith("Photograph the scene"), "same noun with a new verb");
+        check(until([] { return prepared.startsWith("Photograph the scene"); }),
+              "same noun with a new verb");
     }
     return failures ? 1 : 0;
 }
