@@ -3,6 +3,11 @@
 #include "niri.h"
 #include "plasma.h"
 #include "sway.h"
+#include <LayerShellQt/Window>
+#include <QGuiApplication>
+#include <QScreen>
+#include <QWidget>
+#include <QWindow>
 #include <wayland-client.h>
 namespace glim {
 std::unique_ptr<Desktop> Desktop::open(std::function<void()> changed) {
@@ -38,5 +43,25 @@ bool Desktop::layered() {
     wl_display_roundtrip(display);
     wl_display_disconnect(display);
     return found;
+}
+bool Desktop::lay(QWidget& card, QScreen* screen, QPoint corner) {
+    if (QGuiApplication::platformName() != "wayland")
+        return false;
+    // A Wayland window cannot place itself. The layer shell measures from a screen corner.
+    using Layer = LayerShellQt::Window;
+    auto* layer = Layer::get(card.windowHandle());
+    if (layer->scope() != "glim") {
+        layer->setScope("glim");
+        layer->setLayer(Layer::LayerOverlay);
+        layer->setAnchors({Layer::AnchorTop | Layer::AnchorLeft});
+        layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
+        layer->setExclusiveZone(-1);
+    }
+    if (layer->screen() != screen) {
+        card.hide();
+        layer->setScreen(screen);
+    }
+    layer->setMargins({corner.x(), corner.y(), 0, 0});
+    return true;
 }
 } // namespace glim

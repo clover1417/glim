@@ -1,8 +1,8 @@
 #include "banner.h"
 #include "paint.h"
 #include <QBuffer>
+#include <QCoreApplication>
 #include <QPainter>
-#include <unistd.h>
 
 namespace glim::tui {
 namespace {
@@ -15,7 +15,7 @@ bool supportsImages() {
            term == "xterm-ghostty" || app == "WezTerm" || app == "ghostty" || app == "kitty";
 }
 QByteArray imageId(int part) {
-    return QByteArray::number(getpid() * 2 + part);
+    return QByteArray::number(QCoreApplication::applicationPid() * 2 + part);
 }
 QByteArray erase(int part) {
     return "\033_Ga=d,d=I,q=2,i=" + imageId(part) + "\033\\";

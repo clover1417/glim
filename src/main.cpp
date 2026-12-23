@@ -2,6 +2,7 @@
 #include "engine.h"
 #include "preferences.h"
 #include "tray.h"
+#include "tui/console.h"
 #include <QApplication>
 #include <QFile>
 #include <QJsonArray>
@@ -13,7 +14,6 @@
 #include <QStandardPaths>
 #include <QThread>
 #include <QTimer>
-#include <unistd.h>
 namespace glim {
 static QString endpoint() {
     return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/glim.sock";
@@ -126,7 +126,6 @@ int main(int argc, char** argv) {
     Q_INIT_RESOURCE(defaults);
     QString verb = argc > 1 ? QString::fromLocal8Bit(argv[1]) : "help";
     bool ui = verb == "serve" || verb == "gui";
-    qputenv("OMP_THREAD_LIMIT", "1");
     if (verb == "serve") {
         if (Desktop::layered())
             qputenv("QT_QPA_PLATFORM", "wayland");
@@ -146,7 +145,7 @@ int main(int argc, char** argv) {
         QTextStream(stderr) << msg << Qt::endl;
         return 1;
     };
-    if (verb == "tui" || (argc == 1 && isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)))
+    if (verb == "tui" || (argc == 1 && tui::Console::attached()))
         return terminal();
     if (verb == "help" || verb == "--help" || verb == "-h") {
         out << help;
@@ -185,8 +184,13 @@ int main(int argc, char** argv) {
             if (!QFile::exists(configPath()) && !saveText(templateText(), error))
                 return fail(error);
             if (action == "edit") {
+#ifdef Q_OS_WIN
+                const QString usual = "notepad";
+#else
+                const QString usual = "vi";
+#endif
                 auto editor = QProcess::splitCommand(
-                    qEnvironmentVariable("VISUAL", qEnvironmentVariable("EDITOR", "vi")));
+                    qEnvironmentVariable("VISUAL", qEnvironmentVariable("EDITOR", usual)));
                 if (editor.empty())
                     return fail("Set VISUAL or EDITOR");
                 auto program = editor.takeFirst();
@@ -215,6 +219,10 @@ int main(int argc, char** argv) {
         if (!cfg && verb != "gui")
             return fail(error);
         if (verb == "serve") {
+#ifdef Q_OS_WIN
+            // The reader outlives the terminal it was started from.
+            FreeConsole();
+#endif
             QApplication::setQuitOnLastWindowClosed(false);
             return serve(*cfg);
         }

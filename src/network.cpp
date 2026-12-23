@@ -7,6 +7,8 @@
 #include <numeric>
 #ifdef __x86_64__
 #include <immintrin.h>
+#endif
+#if defined(__x86_64__) && defined(__ELF__)
 #define GLIM_VECTORS __attribute__((target_clones("arch=x86-64-v3", "default")))
 #else
 #define GLIM_VECTORS

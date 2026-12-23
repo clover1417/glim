@@ -51,13 +51,19 @@ void Overlay::enter(Sheet* sheet, QPoint position) {
     find(sheet->output->geometry().topLeft() + position);
 }
 void Overlay::takeKeyboard() {
-    if (!current)
+    if (sheets.empty())
         return;
-    current->layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
-    current->update();
+    auto* sheet = current ? current : sheets.front().get();
+    sheet->layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
+    sheet->update();
 }
 bool Overlay::hasKeyboard() const {
-    return current && QGuiApplication::focusWindow() == current->windowHandle();
+    return std::ranges::any_of(sheets, [window = QGuiApplication::focusWindow()](const auto& sheet) {
+        return sheet->windowHandle() == window;
+    });
+}
+bool Overlay::knowsPointer() const {
+    return current;
 }
 void Overlay::watch(bool on) {
     current = nullptr;
@@ -77,11 +83,7 @@ void Overlay::place(QVector<Window> windows) {
     area = {};
     for (const auto* screen : QGuiApplication::screens())
         area |= screen->geometry();
-    for (auto window = windows.begin(); window != windows.end(); ++window)
-        for (auto above = window + 1; above != windows.end(); ++above)
-            if (const auto shared = window->rect & above->rect; !shared.isEmpty())
-                window->covers << shared.translated(-window->rect.topLeft());
-    arrange(std::move(windows));
+    arrange(std::move(windows), true);
 }
 std::function<QImage(QRect, QString&)> Overlay::picture() const {
     struct Output {

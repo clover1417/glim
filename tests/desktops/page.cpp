@@ -1,7 +1,10 @@
-// A page of text that tells which of its words is under the pointer.
+// A page of text that tells which of its words is under the pointer. With --copied FILE or
+// --screen FILE it saves the picture in the clipboard or on the screen instead.
 #include <QApplication>
+#include <QClipboard>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QScreen>
 #include <QTextStream>
 #include <QWidget>
 class Page : public QWidget {
@@ -35,7 +38,8 @@ class Page : public QWidget {
             int x = 16;
             for (int i = 0; x < width(); ++i)
                 for (const auto& word : lines[(row + i) % lines.size()].split(' ')) {
-                    const QRect box(x, row * step + 8, metrics.horizontalAdvance(word), metrics.height());
+                    const QRect box(x, row * step + 8, metrics.horizontalAdvance(word),
+                                    metrics.height());
                     if (box.right() > width() - 16) {
                         x = width();
                         break;
@@ -56,11 +60,20 @@ class Page : public QWidget {
 };
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
+    const auto what = app.arguments().value(1), file = app.arguments().value(2);
+    if (what == "--copied")
+        return !app.clipboard()->image().save(file);
+    if (what == "--screen")
+        return !app.primaryScreen()->grabWindow(0).save(file);
     app.setApplicationName(app.arguments().value(1));
     app.setDesktopFileName(app.arguments().value(1));
     Page page;
     page.setWindowTitle("Glim test page");
     page.resize(app.arguments().value(2, "1000").toInt(), app.arguments().value(3, "640").toInt());
+#ifdef Q_OS_WIN
+    page.showMaximized();
+#else
     page.show();
+#endif
     return app.exec();
 }

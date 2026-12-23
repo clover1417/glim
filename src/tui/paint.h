@@ -2,6 +2,7 @@
 #include <QColor>
 #include <QString>
 #include <QVector>
+#include <algorithm>
 #include <cwchar>
 
 namespace glim::tui {
@@ -25,16 +26,34 @@ inline QString clean(QString s) {
     });
     return s.simplified();
 }
+// How many cells a terminal uses for a character.
+inline int cells(char32_t c) {
+#ifdef Q_OS_WIN
+    const auto category = QChar::category(c);
+    if (category == QChar::Mark_NonSpacing || category == QChar::Mark_Enclosing)
+        return 0;
+    static constexpr std::pair<char32_t, char32_t> wide[] = {
+        {0x1100, 0x115f}, {0x2e80, 0x303e},   {0x3041, 0x33ff},   {0x3400, 0x4dbf},   {0x4e00, 0x9fff},
+        {0xa000, 0xa4cf}, {0xac00, 0xd7a3},   {0xf900, 0xfaff},   {0xfe30, 0xfe6f},   {0xff00, 0xff60},
+        {0xffe0, 0xffe6}, {0x1f300, 0x1f64f}, {0x1f900, 0x1f9ff}, {0x20000, 0x3fffd},
+    };
+    return std::ranges::any_of(wide, [c](auto range) { return c >= range.first && c <= range.second; })
+               ? 2
+               : 1;
+#else
+    return std::max(0, wcwidth(wchar_t(c)));
+#endif
+}
 inline int cells(const QString& s) {
     int n = 0;
     for (auto c : s.toUcs4())
-        n += std::max(0, wcwidth(c));
+        n += cells(char32_t(c));
     return n;
 }
 inline QString fit(const QString& s, int cols) {
     int used = 0, end = 0;
     for (auto c : s.toUcs4()) {
-        used += std::max(0, wcwidth(c));
+        used += cells(char32_t(c));
         if (used > cols)
             break;
         end += QChar::requiresSurrogates(c) ? 2 : 1;
