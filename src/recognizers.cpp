@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <latch>
+#include <omp.h>
 #include <tesseract/baseapi.h>
 
 namespace glim {
@@ -32,10 +33,14 @@ Recognizers::Recognizers() {
 }
 Recognizers::~Recognizers() = default;
 
+void Recognizers::useOneThread() {
+    omp_set_max_active_levels(0);
+}
 void Recognizers::share(int count, const std::function<void(tesseract::TessBaseAPI&, int)>& job) {
     const int workers = std::min<int>(count, int(engines.size()));
     std::atomic<int> next = 0;
     auto work = [&](tesseract::TessBaseAPI& api) {
+        useOneThread();
         for (int i; (i = next++) < count;)
             job(api, i);
     };

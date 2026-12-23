@@ -126,7 +126,6 @@ int main(int argc, char** argv) {
     Q_INIT_RESOURCE(defaults);
     QString verb = argc > 1 ? QString::fromLocal8Bit(argv[1]) : "help";
     bool ui = verb == "serve" || verb == "gui";
-    qputenv("OMP_THREAD_LIMIT", "1");
     if (verb == "serve") {
         if (Desktop::layered())
             qputenv("QT_QPA_PLATFORM", "wayland");
@@ -185,8 +184,13 @@ int main(int argc, char** argv) {
             if (!QFile::exists(configPath()) && !saveText(templateText(), error))
                 return fail(error);
             if (action == "edit") {
+#ifdef Q_OS_WIN
+                const QString usual = "notepad";
+#else
+                const QString usual = "vi";
+#endif
                 auto editor = QProcess::splitCommand(
-                    qEnvironmentVariable("VISUAL", qEnvironmentVariable("EDITOR", "vi")));
+                    qEnvironmentVariable("VISUAL", qEnvironmentVariable("EDITOR", usual)));
                 if (editor.empty())
                     return fail("Set VISUAL or EDITOR");
                 auto program = editor.takeFirst();
