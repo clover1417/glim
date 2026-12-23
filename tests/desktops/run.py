@@ -306,14 +306,18 @@ def session(name):
             raise RuntimeError("no fake keyboard on this desktop")
         first = s.page("glim.test.first")
         if name == "gnome":
-            # It opens an overview of all windows a while after the start, except on Ubuntu.
-            for wanted, tries in ("true", 12), ("false", 20):
-                while tries and wanted not in s.shell("org.freedesktop.DBus.Properties.Get", "org.gnome.Shell",
-                                                      "OverviewActive"):
-                    if wanted == "false":
-                        s.shell("org.freedesktop.DBus.Properties.Set", "org.gnome.Shell", "OverviewActive", "<false>")
-                    time.sleep(.5)
-                    tries -= 1
+            # It opens an overview of all windows a while after the start, except on Ubuntu. Closing it before it
+            # is fully open would leave it stuck.
+            active = lambda: "true" in s.shell("org.freedesktop.DBus.Properties.Get", "org.gnome.Shell",
+                                               "OverviewActive")
+            for _ in range(12):
+                if active():
+                    time.sleep(3)
+                    s.shell("org.freedesktop.DBus.Properties.Set", "org.gnome.Shell", "OverviewActive", "<false>")
+                    time.sleep(1)
+                    break
+                time.sleep(.5)
+            s.check("shows its windows", not active())
         s.glim()
         state = s.look(first)
         s.check(f"looks up a word ({state.get('backend')}, first card after {state['card_open_ms']:.0f} ms)",
