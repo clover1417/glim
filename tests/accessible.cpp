@@ -96,6 +96,12 @@ class Application : public QDBusVirtualObject {
             for (const auto& child : objects[path].children)
                 objects[path].text += objects[child].text;
     }
+    // A second window of the same size takes the focus.
+    void openFront() {
+        add("/front", "/application", 23, {0, 0, 1200, 700});
+        add("/front-page", "/front", 95, {20, 121, 1160, 560});
+        write("/greeting", "/front-page", "Terminal session", {280, 205});
+    }
     void add(const QString& path, const QString& parent, uint role, QRect box) {
         objects[path] = {parent, {}, role, box, {}};
         if (!objects[parent].children.contains(path))
@@ -125,6 +131,8 @@ class Application : public QDBusVirtualObject {
             reply = QVariant::fromValue(list);
         } else if (call == "GetRole")
             reply = object.role;
+        else if (call == "GetState")
+            reply = QVariant::fromValue(QList<uint>{path == "/front" ? 2u : 0u, 0u});
         else if (call == "GetExtents")
             reply = QVariant::fromValue(
                 Box{object.box.x(), object.box.y(), object.box.width(), object.box.height()});
@@ -193,5 +201,12 @@ int main(int argc, char** argv) {
     auto stranger = surface;
     stranger.pid = 1;
     check(read({310, 215}, stranger).block.words.isEmpty(), "only the application under the pointer");
+    application.openFront();
+    check(read({310, 215}, surface).block.text == "Terminal session",
+          "the window with the focus is told apart by its state");
+    auto behind = surface;
+    behind.focused = false;
+    check(read({310, 215}, behind).block.text == "Alas, this humble clinic of mine is watertight.",
+          "a window behind it is read when the pointer is there");
     QTextStream(stdout) << "PASS" << Qt::endl;
 }

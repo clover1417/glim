@@ -138,25 +138,35 @@ Target Screen::resolve(const Config& cfg) {
     if (x->native)
         nativeApps = x->native->apps;
     auto data = x->root ? x->prop(x->root, x->focus) : QByteArray{};
-    Target t;
+    quint32 id = 0;
     if (data.size() >= 4)
-        memcpy(&t.id, data.data(), 4);
+        memcpy(&id, data.data(), 4);
     const bool cached =
-        t.id && x->cached.id == t.id && x->refreshed.isValid() && x->refreshed.elapsed() < 120;
-    t.name = cached ? x->cached.name : t.id ? x->name(t.id) : QString{};
-    if (t.name.isEmpty()) {
-        if (!x->native)
-            return {};
-        auto native = x->native->target(cfg);
-        warning = x->native->trouble();
-        return native;
-    }
-    if (x->native)
+        id && x->cached.id == id && x->refreshed.isValid() && x->refreshed.elapsed() < 120;
+    const auto name = cached ? x->cached.name : id ? x->name(id) : QString{};
+    const auto own = name.isEmpty() ? Target{} : focused(cfg, id, name);
+    if (!name.isEmpty())
+        warning.clear();
+    if (!x->native)
+        return own;
+    // A game keeps the pointer to itself, so KWin has nothing to add.
+    if (own.game) {
         x->native->suspend();
-    if (!validName(t.name) || t.name.compare("glim", Qt::CaseInsensitive) == 0)
+        return own;
+    }
+    const auto native = x->native->target(cfg, !name.isEmpty());
+    if (name.isEmpty())
+        warning = x->native->trouble();
+    return native.id || x->native->elsewhere() ? native : own;
+}
+// The X11 window that has the keyboard.
+Target Screen::focused(const Config& cfg, quint32 id, const QString& name) {
+    if (!validName(name) || name.compare("glim", Qt::CaseInsensitive) == 0)
         return {};
-    warning.clear();
-    if (cached)
+    Target t;
+    t.id = id;
+    t.name = name;
+    if (x->cached.id == id && x->refreshed.isValid() && x->refreshed.elapsed() < 120)
         t = x->cached;
     else {
         auto title = x->prop(t.id, x->title);
@@ -243,6 +253,11 @@ Pointer Screen::poll(const Target& t) {
         }
         auto state = take(xcb_query_keymap_reply(x->c, xcb_query_keymap(x->c), nullptr));
         result.held = state && x->trigger && (state->keys[x->trigger / 8] & (1u << (x->trigger % 8)));
+    }
+    // The pointer can be on another window, which only KWin knows.
+    if (result.held && plasma && x->native->seeking()) {
+        result.held = false;
+        result.waiting = true;
     }
     if (result.held && plasma)
         x->native->reports(&t);
