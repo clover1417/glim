@@ -15,7 +15,7 @@ int main(int argc, char** argv) {
     if (args.size() < 4)
         return 2;
     Translation api;
-    Card::render(Style{}, sample(), false);
+    Card::render(Style{}, sample().gloss, false);
     Block b;
     QTextStream log(stdout);
     QElapsedTimer time;

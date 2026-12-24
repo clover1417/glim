@@ -42,6 +42,7 @@ class Translation {
     }
     static Page parse(const Block& b, const QJsonArray& answers);
     void translate(const Block& b, std::function<void(const Page&)> done, Page* preview = nullptr);
+    // For words that the dictionary lacks.
     void define(const QString& key, std::function<void(const Definition&)> done);
 };
 } // namespace glim

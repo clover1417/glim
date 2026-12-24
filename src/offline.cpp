@@ -51,6 +51,10 @@ QStringList texts(const Block& block) {
 }
 } // namespace
 
+double likeness(const Direction& a, const Direction& b) {
+    return std::inner_product(a.begin(), a.end(), b.begin(), 0.);
+}
+
 Offline::Offline() {
     const auto vocabulary = mapped("vocab.spm"), model = mapped("model.bin"),
                shortlist = mapped("shortlist.bin");
@@ -160,7 +164,16 @@ QString Offline::translate(const QString& phrase) const {
     return available() ? translate(phrase.split(' ', Qt::SkipEmptyParts)).words.join(' ') : QString{};
 }
 void Offline::prepare(const Block& block) const {
-    translate(block);
+    // A game keeps the other processor cores for itself.
+    if (block.game)
+        translate(block);
+    else {
+        QStringList parts;
+        for (const auto& sentence : sentences(texts(block)))
+            parts << sentence.join(' ');
+        prepare(parts);
+    }
+    // These look at the translation of the text.
     QStringList explanations;
     for (const auto& acronym : acronyms(block))
         explanations += acronym.untranslated();
@@ -176,7 +189,7 @@ void Offline::prepare(QStringList phrases) const {
     }
     QtConcurrent::blockingMap(phrases, [&](const QString& phrase) { translate(phrase); });
 }
-std::vector<float> Offline::topic(const QStringList& words) const {
+Direction Offline::topic(const QStringList& words) const {
     std::vector<float> sum(Network::width);
     if (!available())
         return sum;

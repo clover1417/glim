@@ -1,6 +1,7 @@
 #include "reader.h"
 #include "accessible.h"
 #include "document.h"
+#include "lexicon.h"
 #include "textlines.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -408,6 +409,17 @@ static bool blank(const Frame& f) {
     }
     return high - low < 16;
 }
+// Shapes in a picture can look like single letters, but not like words.
+static bool sensible(const Block& block, QPoint point) {
+    const int hit = block.indexAt(point);
+    if (hit < 0)
+        return false;
+    auto known = [](const Token& word) { return word.key().size() > 2 && knownWord(word.key()); };
+    const auto words = std::ranges::count_if(
+        block.words, [](const Token& word) { return word.key().size() > 2; });
+    const auto real = std::ranges::count_if(block.words, known);
+    return real * 2 >= words && (real > 2 || known(block.words[hit]));
+}
 Block Reader::read(const Frame& f) {
     if (!api || f.image.isNull())
         return {};
@@ -427,6 +439,10 @@ Block Reader::read(const Frame& f) {
         if (!f.fallback || (!flat.words.isEmpty() && flat.quality >= 76))
             return flat;
     }
+    auto block = readPicture(f, std::move(flat));
+    return f.desktop && !sensible(block, f.point) ? Block{} : block;
+}
+Block Reader::readPicture(const Frame& f, Block flat) {
     auto unfamiliar = [&](const Token& word) {
         auto key = word.key();
         return key.size() >= 3 && word.text != word.text.toUpper() &&

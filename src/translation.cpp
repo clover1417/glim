@@ -195,7 +195,7 @@ void Translation::define(const QString& key, std::function<void(const Definition
         return;
     }
     if (!resting.hasExpired()) {
-        done(localEntry(key));
+        done({});
         return;
     }
     auto& queue = details[key];
@@ -203,16 +203,7 @@ void Translation::define(const QString& key, std::function<void(const Definition
     if (queue.size() > 1)
         return;
     lookUp(key, [this, key](const QJsonArray& result) {
-        auto entry = definition(result);
-        const auto local = localEntry(key);
-        if (entry.original.isEmpty())
-            entry.original = local.original;
-        if (entry.meaning.isEmpty()) {
-            entry.meaning = local.meaning;
-            entry.type = local.type;
-        }
-        if (entry.alternatives.isEmpty())
-            entry.alternatives = local.alternatives;
+        const auto entry = definition(result);
         if (!result.empty()) {
             entries.insert(key, new Definition(entry));
             if (!entry.original.isEmpty())

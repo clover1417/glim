@@ -53,6 +53,7 @@ WAYLAND = {
     "labwc": (["labwc"], "kde", "wayland"),
     "cosmic": (["cosmic-comp"], "kde", "wayland"),
 }
+OLDEST = {"kde": [6, 0], "niri": [25, 8], "labwc": [0, 8, 2]}
 # These tell programs only about the keys of a real keyboard, which is the one of the outer desktop.
 OUTER_KEYS = ("niri", "labwc", "cosmic")
 # The shortcuts of the outer desktop would never reach the inner one.
@@ -157,8 +158,8 @@ class Session:
         time.sleep(2)
         if name == "labwc":
             os.environ["LABWC_PID"] = str(server.pid)
-            version = subprocess.run(["labwc", "--version"], capture_output=True, text=True).stdout
-            os.environ["LABWC_VER"] = version.split()[1]
+            if not old(name):
+                os.environ["LABWC_VER"] = ".".join(map(str, version(name)))
         for variable, pattern in (("SWAYSOCK", "sway-ipc.*"), ("NIRI_SOCKET", "niri.*.sock")):
             for path in self.runtime.glob(pattern):
                 os.environ[variable] = str(path)
@@ -183,7 +184,7 @@ class Session:
         """Older desktops do not tell enough about their Wayland windows, and Glim says what helps."""
         self.glim()
         warning = self.until(lambda s: s.get("warning"), 2).get("warning", "")
-        for advice in ("Xorg session", "X11 session", "niri 25.08 or newer"):
+        for advice in ("Xorg session", "X11 session", "niri 25.08 or newer", "labwc 0.8.2 or newer"):
             if advice in warning:
                 self.check(f"asks for: {advice}", True)
                 return None
@@ -333,18 +334,14 @@ class Session:
         return state
 
 
+def version(name):
+    text = subprocess.run([WAYLAND[name][0][0], "--version"], capture_output=True, text=True).stdout
+    return [int(n) for n in re.findall(r"\d+", text)[:3]]
+
+
 def old(name):
     """Whether this release is one that Glim cannot read Wayland windows from."""
-    if name not in ("kde", "niri"):
-        return False
-    text = subprocess.run([WAYLAND[name][0][0], "--version"], capture_output=True, text=True).stdout
-    version = [int(n) for n in re.findall(r"\d+", text)[:2]]
-    if name == "kde":
-        os.environ["KDE_SESSION_VERSION"] = str(version[0])
-        if version[0] == 5:
-            # Its Xwayland crashes on the graphics device of a machine without a graphics card.
-            os.environ["KWIN_COMPOSE"] = "Q"
-    return version < ([6, 0] if name == "kde" else [25, 8])
+    return name in OLDEST and version(name) < OLDEST[name]
 
 
 def matches(state):
@@ -360,6 +357,13 @@ def brief(state):
 def session(name):
     s = Session(name)
     aged = old(name)
+    if name in WAYLAND and "kde" in (name, WAYLAND[name][1]):
+        release = version("kde")[0]
+        if name == "kde":
+            os.environ["KDE_SESSION_VERSION"] = str(release)
+        if release == 5:
+            # Its Xwayland crashes on the graphics device of a machine without a graphics card.
+            os.environ["KWIN_COMPOSE"] = "Q"
     try:
         kind = name if WINDOWS else s.wayland(name) if name in WAYLAND else s.x11(name)
         if name == "gnome":
@@ -430,9 +434,16 @@ def session(name):
         first.wait()
         if name in WAYLAND:
             xwayland = s.page("glim.test.xwayland", QT_QPA_PLATFORM="xcb")
-            state = s.look(xwayland)
-            s.check("reads an XWayland window", matches(state), brief(state))
-            s.release(ALT)
+            # The window has the keyboard after a moment, which changes the way of the keys on COSMIC.
+            time.sleep(1)
+            for check, area in ("reads an XWayland window", (.5, .5)), ("reads it again", (.4, .4)):
+                state = s.look(xwayland, area)
+                if name == "cosmic":
+                    # The pointer is in the first picture and can hide a letter.
+                    state |= s.until(lambda now: matches({**state, **now}), 1)
+                s.check(check, matches(state), brief(state))
+                s.release(ALT)
+                time.sleep(.3)
             xwayland.kill()
             time.sleep(.5)
         secret = s.page("org.keepassxc.KeePassXC")

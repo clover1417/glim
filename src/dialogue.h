@@ -38,7 +38,7 @@ struct Gloss {
     bool draft = false;       // Translated on this computer, before the service answers.
 };
 struct Definition {
-    QString sound, type, meaning, example, alternatives, original;
+    QString head, sound, type, meaning, example, alternatives, original;
 };
 struct Page {
     QVector<Gloss> glosses;

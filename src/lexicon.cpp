@@ -84,40 +84,46 @@ ReadRisk readRisk(const Block& block, int index) {
     }
     return ReadRisk::Uncertain;
 }
-Definition localEntry(const QString& key, const QString& part) {
-    static QCache<QString, Definition> entries(2048);
-    const QString cacheKey = key + '\n' + part;
-    if (const auto* cached = entries.object(cacheKey))
-        return *cached;
+QVector<Entry> entriesOf(const QString& key, const QString& part) {
+    QVector<Entry> result;
     if (key.isEmpty() || !dictionaryReady())
-        return {};
+        return result;
     QSqlQuery row(lexicon());
-    row.prepare("SELECT pos,vi,en FROM forms JOIN senses ON sense=id WHERE word=? "
-                "AND (exact OR ?) ORDER BY (pos=?) DESC, exact DESC, frequency DESC, id");
+    // No pronoun is a form of another word: "his" is not the plural of "hi".
+    row.prepare("SELECT head,pos,sound,vi,en,paired FROM forms JOIN senses ON sense=id "
+                "WHERE word=? AND (exact OR ?) ORDER BY (pos=?) DESC, exact DESC, frequency DESC, id");
     row.addBindValue(key);
     row.addBindValue(part != "pron");
     row.addBindValue(part);
-    Definition result;
+    if (row.exec())
+        while (row.next())
+            result.append({row.value(0).toString(), row.value(1).toString(), row.value(2).toString(),
+                           row.value(3).toString().split('\n', Qt::SkipEmptyParts),
+                           row.value(4).toString().split('\n', Qt::SkipEmptyParts),
+                           row.value(5).toBool()});
+    return result;
+}
+Definition definitionOf(const Entry& entry, int meaning) {
+    const auto original = entry.vietnamese.value(0).section(';', 0, 0).trimmed();
+    return {entry.head, entry.sound,
+            entry.part, entry.english.value(meaning),
+            {},         entry.vietnamese.join("; "),
+            original};
+}
+Definition localEntry(const QString& key, const QString& part) {
+    static QCache<QString, Definition> known(2048);
+    const QString cacheKey = key + '\n' + part;
+    if (const auto* cached = known.object(cacheKey))
+        return *cached;
+    const auto entries = entriesOf(key, part);
+    auto result = entries.isEmpty() ? Definition{} : definitionOf(entries.first());
     QStringList options;
-    if (row.exec()) {
-        while (row.next()) {
-            auto lines = row.value(1).toString().split('\n', Qt::SkipEmptyParts);
-            if (lines.isEmpty())
-                continue;
-            if (result.original.isEmpty()) {
-                result.original = lines.first().section(';', 0, 0).trimmed();
-                result.type = row.value(0).toString();
-                result.meaning = row.value(2).toString();
-            }
-            if (row.value(0).toString() != result.type)
-                continue;
-            for (const auto& line : lines)
-                if (!options.contains(line))
-                    options << line;
-        }
-    }
+    for (const auto& entry : entries)
+        if (entry.part == result.type)
+            options += entry.vietnamese;
+    options.removeDuplicates();
     result.alternatives = options.join("; ");
-    entries.insert(cacheKey, new Definition(result));
+    known.insert(cacheKey, new Definition(result));
     return result;
 }
 QVector<AcronymSense> acronymSenses(const QString& spelling) {

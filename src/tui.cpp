@@ -725,7 +725,7 @@ struct View {
         };
         previewRow(0, {}, Dim);
         previewRow(1, {}, Dim);
-        previewRow(2, example.isEmpty() ? "chắc chắn" : meaning(example), swatch("accent", Mint));
+        previewRow(2, example.isEmpty() ? "chặt chẽ" : meaning(example), swatch("accent", Mint));
         auto additional = str(example, "usage");
         if (additional.isEmpty() || additional == meaning(example)) {
             additional = str(example, "expansion");
@@ -819,7 +819,8 @@ struct View {
         add("Vietnamese", str(r, "sentence"));
         add("Note", str(r, "note"));
         if (str(r, "expansion").isEmpty()) {
-            add("Pronunciation", str(r, "sound"));
+            if (const auto sound = str(r, "sound"); !sound.isEmpty())
+                add("Pronunciation", str(r, "head") + " /" + sound + "/");
             add("Type", str(r, "type"));
             add("Definition", str(r, "meaning"));
             add("Example", str(r, "example"));

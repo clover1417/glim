@@ -7,6 +7,9 @@
 #include <optional>
 
 namespace glim {
+// What some words are about, as a vector of length one.
+using Direction = std::vector<float>;
+double likeness(const Direction& a, const Direction& b);
 // Translates on this computer with Mozilla's English to Vietnamese model. It is quick
 // enough to be ready when the card opens. The service translates better and replaces it.
 class Offline {
@@ -37,7 +40,7 @@ class Offline {
     void prepare(QStringList phrases) const;
     // The English word behind each word of a translation made elsewhere, or -1.
     QVector<int> align(const Block& block, const Rendering& translated) const;
-    // What some words are about, as a direction. Rare words count most.
-    std::vector<float> topic(const QStringList& words) const;
+    // Rare words count most.
+    Direction topic(const QStringList& words) const;
 };
 } // namespace glim

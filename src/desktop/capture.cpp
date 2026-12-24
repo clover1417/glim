@@ -240,7 +240,7 @@ struct WaylandCapture::Connection {
     }
     // The list of windows is closed again at once. Titles change all day, and a desktop drops a
     // program that does not read about them.
-    QImage window(const QString& identifier, QString& error) {
+    QImage window(const QString& identifier, QString& error, QRect part, QSize whole) {
         struct List {
             std::vector<std::unique_ptr<Toplevel>> windows;
             bool complete = false;
@@ -262,15 +262,16 @@ struct WaylandCapture::Connection {
                 if (entry->identifier == identifier)
                     image = copy(ext_foreign_toplevel_image_capture_source_manager_v1_create_source(
                                      windowSource, entry->handle),
-                                 false, error);
+                                 error, part, whole);
         for (const auto& entry : found.windows)
             ext_foreign_toplevel_handle_v1_destroy(entry->handle);
         ext_foreign_toplevel_list_v1_destroy(handle);
         return image;
     }
-    QImage copy(ext_image_capture_source_v1* source, bool pointer, QString& error) {
+    QImage copy(ext_image_capture_source_v1* source, QString& error, QRect part, QSize whole) {
         // The first picture of a session comes at once. Later ones wait until something changes.
         Copy state;
+        const bool pointer = part.isEmpty();
         auto* session = ext_image_copy_capture_manager_v1_create_session(
             copier, source, pointer ? EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS : 0);
         ext_image_copy_capture_session_v1_add_listener(session, &sessionEvents, &state);
@@ -284,7 +285,7 @@ struct WaylandCapture::Connection {
                                                           buffer.size.height());
             ext_image_copy_capture_frame_v1_capture(frame);
             if (wait(state.ready, state.failed, pointer))
-                image = picture(state.transform);
+                image = picture(state.transform, part, whole);
             ext_image_copy_capture_frame_v1_destroy(frame);
         }
         ext_image_copy_capture_session_v1_destroy(session);
@@ -292,9 +293,19 @@ struct WaylandCapture::Connection {
         return check(image, error);
     }
     // The pixels of the last copy, independent of the buffer.
-    QImage picture(uint32_t transform) const {
-        const QImage shared(buffer.pixels, buffer.size.width(), buffer.size.height(), buffer.stride,
-                            formatOf(buffer.format));
+    QImage picture(uint32_t transform, QRect part = {}, QSize whole = {}) const {
+        const QImage all(buffer.pixels, buffer.size.width(), buffer.size.height(), buffer.stride,
+                         formatOf(buffer.format));
+        const auto turn = QImage::trueMatrix(upright(transform), all.width(), all.height());
+        auto area = all.rect();
+        if (!part.isEmpty()) {
+            const auto size = turn.mapRect(area).size();
+            const auto pixels = QTransform::fromScale(double(size.width()) / whole.width(),
+                                                      double(size.height()) / whole.height());
+            area &= turn.inverted().mapRect(pixels.mapRect(QRectF(part))).toRect();
+        }
+        const QImage shared(all.constScanLine(area.y()) + area.x() * all.depth() / 8, area.width(),
+                            area.height(), buffer.stride, all.format());
         const auto image = shared.format() == QImage::Format_RGB32
                                ? shared.copy()
                                : shared.convertToFormat(QImage::Format_RGB32);
@@ -335,11 +346,12 @@ void WaylandCapture::connect() const {
     if (!c->refresh())
         c = std::make_unique<Connection>();
 }
-QImage WaylandCapture::window(const QString& identifier, QString& error) const {
+QImage WaylandCapture::window(const QString& identifier, QString& error, QRect part,
+                              QSize whole) const {
     QMutexLocker lock(&mutex);
     connect();
     if (c->shm && c->list && c->copier && c->windowSource)
-        return c->window(identifier, error);
+        return c->window(identifier, error, part, whole);
     error = "This desktop does not share the pictures of its windows";
     return {};
 }
@@ -356,13 +368,9 @@ QImage WaylandCapture::output(const QString& name, QString& error, QRect part, Q
             continue;
         if (c->screens)
             return c->copy(*output, part, error);
-        const auto image = c->copy(
+        return c->copy(
             ext_output_image_capture_source_manager_v1_create_source(c->outputSource, output->handle),
-            part.isEmpty(), error);
-        if (part.isEmpty() || image.isNull())
-            return image;
-        const double scale = double(image.width()) / whole.width();
-        return image.copy(QRect(part.topLeft() * scale, part.size() * scale));
+            error, part, whole);
     }
     error = "Unknown screen " + name;
     return {};

@@ -301,15 +301,15 @@ int main(int argc, char** argv) {
           "local standalone senses include inflections");
     auto b = line("My conclusion should be watertight, unless the evidence changes.");
     auto page = read(b,
-                     "<a i=1>Kết luận</a> của tôi phải <a i=4>chắc chắn</a> , <a i=5>trừ khi</a> <a "
+                     "<a i=1>Kết luận</a> của tôi phải <a i=4>chặt chẽ</a> , <a i=5>trừ khi</a> <a "
                      "i=7>bằng chứng</a> <a i=8>thay đổi</a> .",
                      {{"watertight", "kín nước"}});
-    check(page.translated == "Kết luận của tôi phải chắc chắn, trừ khi bằng chứng thay đổi.",
+    check(page.translated == "Kết luận của tôi phải chặt chẽ, trừ khi bằng chứng thay đổi.",
           "marks leave no stray spaces in the sentence");
     auto g = page.glosses.at(4);
-    check(g.contextual == "chắc chắn" && g.original == "kín nước", "figurative sense");
+    check(g.contextual == "chặt chẽ" && g.original == "kín nước", "figurative sense");
     check(g.before + g.word + g.after == b.text && g.phrase == "should be watertight" &&
-              g.phrase.mid(g.focus, g.length) == "watertight" && g.usage == "phải chắc chắn",
+              g.phrase.mid(g.focus, g.length) == "watertight" && g.usage == "phải chặt chẽ",
           "verbatim predicate, full sentence retained for expansion");
     const auto office = line("Well, my office is, and it's already unpacked and prepared. I should "
                              "head back and start the analysis right away.");
@@ -442,6 +442,30 @@ int main(int argc, char** argv) {
     auto flat = reader.read({pic, {}, QPoint(pointerX, 82), false, true});
     check(flat.quality >= 78 && flat.words.value(flat.indexAt({pointerX, 82})).text == "scene",
           "on a page, an unfamiliar neighbour does not hold up a clear word");
+    QImage files(900, 300, QImage::Format_RGB32);
+    files.fill(Qt::white);
+    QPainter folders(&files);
+    folders.setRenderHint(QPainter::Antialiasing);
+    folders.setFont(font);
+    const QStringList names{"accounts", "applications", "defaults", "discord"};
+    for (int i = 0; i < names.size(); ++i) {
+        const QRect icon(80 + 210 * i, 60, 88, 70);
+        folders.fillRect(icon.adjusted(0, -12, -50, 0), QColor("#29749c"));
+        folders.fillRect(icon, QColor("#3daee9"));
+        folders.setPen(QPen(QColor("#1d5a7a"), 4));
+        folders.drawEllipse(icon.center(), 16, 16);
+        folders.drawLine(icon.center() - QPoint(0, 10), icon.center() + QPoint(0, 10));
+        folders.setPen(QColor("#232629"));
+        folders.drawText(QRect(icon.left() - 60, 140, 208, 40), Qt::AlignCenter, names[i]);
+    }
+    folders.end();
+    for (int i = 0; i < names.size(); ++i) {
+        const QPoint icon(124 + 210 * i, 95), label(124 + 210 * i, 160);
+        check(reader.read({files, {}, icon, false, true, true}).indexAt(icon) < 0,
+              "an icon is not a word");
+        const auto text = reader.read({files, {}, label, false, true, true});
+        check(text.words.value(text.indexAt(label)).text == names[i], "the name below an icon");
+    }
     QImage panel(1920, 216, QImage::Format_RGB32);
     panel.fill(QColor("#1C2134"));
     QPainter ui(&panel);
@@ -485,7 +509,8 @@ int main(int argc, char** argv) {
     auto face = Card::render(Style{}, g, false);
     auto big = Card::render(Style{}, g, true);
     check(face.width() <= 360 && big.height() > face.height(), "card sizing");
-    check(face == Card::render(Style{}, sample(), false), "settings preview matches the game card");
+    check(face == Card::render(Style{}, sample().gloss, false),
+          "settings preview matches the game card");
     auto shortForm = g;
     shortForm.before = "should be ";
     shortForm.word = "watertight";
@@ -493,7 +518,7 @@ int main(int argc, char** argv) {
     check(face == Card::render(Style{}, shortForm, false), "hover uses only the short phrase");
     check(big != Card::render(Style{}, shortForm, true), "expanded card keeps the source clause");
     auto repeated = g;
-    repeated.original = "Chắc chắn";
+    repeated.original = "Chặt chẽ";
     auto only = g;
     only.original.clear();
     check(Card::render(Style{}, repeated, false) == Card::render(Style{}, only, false) &&
@@ -531,7 +556,7 @@ int main(int argc, char** argv) {
         };
         const QVector<Lookup> recent{
             lookup("task", "nhiệm vụ", "nhiệm vụ"), lookup("clinic", "phòng khám", "phòng khám"),
-            lookup("watertight", "chắc chắn", "kín nước"),
+            lookup("watertight", "chặt chẽ", "kín nước"),
             lookup("humble", "khiêm tốn", "khiêm tốn", "phòng khám khiêm tốn")};
         const auto picked = varied(recent, 3);
         check(picked.size() == 3 && picked[0].gloss.word == "task" &&

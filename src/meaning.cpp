@@ -382,6 +382,14 @@ class Alignment {
 bool isParticle(const QString& key) {
     return particles().contains(key);
 }
+QStringList contentWords(const QString& text) {
+    static const QRegularExpression word(R"(\p{L}[\p{L}'’+-]*)");
+    QStringList result;
+    for (auto it = word.globalMatch(text); it.hasNext();)
+        if (const auto next = it.next().captured(); !isParticle(next.toLower()))
+            result << next;
+    return result;
+}
 bool endsSentence(const QString& word) {
     static const QRegularExpression end(R"([.?!…]["”')\]]*$)");
     return end.match(word).hasMatch();
