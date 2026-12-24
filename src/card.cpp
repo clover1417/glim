@@ -8,12 +8,19 @@
 #include <QScreen>
 #include <QTextLayout>
 namespace glim {
-Gloss sample() {
+Lookup sample() {
     Block b;
     for (const auto& word : QStringLiteral("My conclusion should be watertight.").split(' '))
         b.append(word, {});
-    const auto vi = Rendering::read("<a i=1>Kết luận</a> của tôi phải <a i=4>chắc chắn</a> .");
-    return interpret(b, vi, {{"watertight", "kín nước"}}).glosses.last();
+    const auto vi = Rendering::read("<a i=1>Kết luận</a> của tôi phải <a i=4>chặt chẽ</a> .");
+    return {interpret(b, vi, {{"watertight", "kín nước"}}).glosses.last(),
+            {"watertight",
+             "ˈwɔtɚˌtaɪt",
+             "adj",
+             "without flaws or loopholes",
+             {},
+             "kín nước; chống thấm; chặt chẽ; hoàn hảo (lý lẽ, hợp đồng)",
+             "kín nước"}};
 }
 namespace {
 struct Row {
@@ -88,8 +95,13 @@ QImage Card::render(const Style& s, const Gloss& g, bool expanded, const Definit
         rule = rows.size();
         auto detail = g.word;
         detail.remove(QRegularExpression(R"([.,!?;:]+$)"));
-        if (!entry.type.isEmpty() && g.expansion.isEmpty())
-            detail += "   " + entry.type;
+        if (g.expansion.isEmpty()) {
+            // The pronunciation belongs to the form that the dictionary lists.
+            if (!entry.head.isEmpty() && entry.head.compare(detail, Qt::CaseInsensitive) != 0)
+                detail = entry.head;
+            if (!entry.type.isEmpty())
+                detail += "   " + entry.type;
+        }
         if (!entry.sound.isEmpty())
             detail += "   /" + entry.sound + "/";
         add(detail, em, QFont::DemiBold, s.foreground, 20);

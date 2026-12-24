@@ -1,7 +1,6 @@
 #include "preferences.h"
 #include "card.h"
 #include "commands.h"
-#include "lexicon.h"
 #include "lookups.h"
 #include <QApplication>
 #include <QDesktopServices>
@@ -37,18 +36,6 @@ class Preview : public QQuickImageProvider {
         return image;
     }
 };
-
-Lookup completed(Lookup lookup) {
-    if (lookup.entry.meaning.isEmpty()) {
-        auto key = lookup.gloss.word.toCaseFolded();
-        while (!key.isEmpty() && !key.back().isLetterOrNumber())
-            key.chop(1);
-        const auto local = localEntry(key, lookup.gloss.part);
-        if (!local.meaning.isEmpty())
-            lookup.entry = local;
-    }
-    return lookup;
-}
 
 // The sentence with the word underlined, shortened around it to fit one line.
 QString excerpt(const Gloss& g) {
@@ -91,8 +78,7 @@ class Editor final : public QObject {
             recent.append(lookupFrom(item.toObject()));
         recent = varied(recent, 5);
         if (recent.isEmpty())
-            recent.append({sample(), {}});
-        std::transform(recent.begin(), recent.end(), recent.begin(), completed);
+            recent.append(sample());
         preview->samples = recent;
         ++number;
         emit changed();

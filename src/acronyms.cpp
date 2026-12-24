@@ -97,18 +97,6 @@ QString definedNearby(const Block& block, const QString& acronym) {
     }
     return {};
 }
-QStringList words(const QString& text) {
-    static const QRegularExpression word(R"(\p{L}[\p{L}'’+-]*)");
-    QStringList result;
-    for (auto it = word.globalMatch(text); it.hasNext();)
-        if (const auto next = it.next().captured(); !isParticle(next.toLower()))
-            result << next;
-    return result;
-}
-using Direction = std::vector<float>;
-double likeness(const Direction& a, const Direction& b) {
-    return std::inner_product(a.begin(), a.end(), b.begin(), 0.);
-}
 void normalise(Direction& a) {
     if (const double length = std::sqrt(likeness(a, a)); length > 0)
         for (auto& value : a)
@@ -142,7 +130,7 @@ class Fields {
                 parts.append({1., &*known});
         const bool listed = !parts.isEmpty();
         if (!listed) {
-            const auto topic = Offline::shared().topic(words(sense.full + ' ' + sense.about));
+            const auto topic = Offline::shared().topic(contentWords(sense.full + ' ' + sense.about));
             for (const auto& direction : directions)
                 parts.append({likeness(topic, direction), &direction});
             const auto nearest = parts.begin() + std::min<qsizetype>(3, parts.size());
@@ -202,7 +190,8 @@ Senses sensesOf(const QString& spelling) {
     Senses result;
     for (const auto& entry : acronymSenses(spelling))
         result << std::make_shared<const Sense>(
-            entry, Offline::shared().topic(words(entry.full + ' ' + entry.about + ' ' + entry.field)),
+            entry,
+            Offline::shared().topic(contentWords(entry.full + ' ' + entry.about + ' ' + entry.field)),
             knownFields().of(entry));
     const QMutexLocker guard(&lock);
     known.insert(spelling, new Senses(result), std::max<qsizetype>(1, result.size()));
@@ -223,10 +212,10 @@ Context contextOf(const Block& block, int index, const Candidate& found, const Q
     Context context;
     context.counted = found.counted;
     context.said = spoken(translated, found.text);
-    auto around = words(full);
+    auto around = contentWords(full);
     for (const auto& word : block.words)
         if (!sameLetters(word.text, found.text))
-            around += words(word.text);
+            around += contentWords(word.text);
     context.topic = Offline::shared().topic(around);
     const bool first = !index || endsSentence(block.words[index - 1].text);
     const auto before = first ? QString{} : block.words[index - 1].key();

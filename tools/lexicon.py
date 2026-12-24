@@ -40,6 +40,15 @@ def compounds(senses):
                 yield (unicodedata.normalize("NFC", " ".join(words)),)
 
 
+def explanations(entry):
+    """The meanings in English, and whether each belongs to the Vietnamese one in the same place."""
+    vietnamese = re.compile("[ăđơư\u1ea0-\u1ef9]", re.IGNORECASE)
+    short, full = entry.get("senses_en", []), entry.get("gloss_en", [])
+    if len(short) == len(entry["senses_vi"]) and not any(map(vietnamese.search, short)):
+        return short, True
+    return full, len(full) == len(entry["senses_vi"]) == 1
+
+
 def vocabulary(rows):
     """The words that set each field apart from the others, such as "byte" for computing."""
     total, uses, found = 0, collections.Counter(), {}
@@ -61,13 +70,15 @@ def vocabulary(rows):
         yield field, " ".join(sorted(weight, key=lambda word: (-weight[word], word))[:40])
 
 
-def build(source, acronyms, target):
+def build(source, acronyms, heteronyms, target):
+    # The data has one pronunciation for all meanings, which is wrong for these.
+    unclear = set(heteronyms.read_text(encoding="utf-8").split("\n"))
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         path = Path(tmp) / target.name
         db = sqlite3.connect(path)
         db.executescript("""
-            CREATE TABLE senses (id INTEGER PRIMARY KEY, head TEXT, pos TEXT,
-                                 vi TEXT, en TEXT, frequency REAL);
+            CREATE TABLE senses (id INTEGER PRIMARY KEY, head TEXT, pos TEXT, sound TEXT, vi TEXT,
+                                 en TEXT, paired INTEGER, frequency REAL);
             CREATE TABLE forms (word TEXT, sense INTEGER, exact INTEGER);
             CREATE TABLE compounds (vi TEXT PRIMARY KEY) WITHOUT ROWID;
             CREATE TABLE acronyms (spelling TEXT, expansion TEXT, meaning TEXT, note TEXT, about TEXT,
@@ -79,9 +90,11 @@ def build(source, acronyms, target):
                 head = e["headword"].casefold()
                 db.executemany("INSERT OR IGNORE INTO compounds VALUES (?)", compounds(e["senses_vi"]))
                 forms = {head, *(s.casefold() for s in e.get("inflections", []))}
-                db.execute("INSERT INTO senses VALUES (?,?,?,?,?,?)",
-                           (i, head, e["pos"], "\n".join(e["senses_vi"]),
-                            next(iter(e.get("gloss_en", [])), ""), e.get("freq", 0)))
+                english, paired = explanations(e)
+                sound = "" if head in unclear else e.get("pron", "").strip("/").replace("ɹ", "r")
+                db.execute("INSERT INTO senses VALUES (?,?,?,?,?,?,?,?)",
+                           (i, e["headword"], e["pos"], sound, "\n".join(e["senses_vi"]),
+                            "\n".join(english), paired, e.get("freq", 0)))
                 db.executemany("INSERT INTO forms VALUES (?,?,?)",
                                ((f, i, f == head) for f in sorted(forms)))
             db.execute("CREATE INDEX lookup ON forms(word)")

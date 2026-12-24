@@ -13,12 +13,11 @@ constexpr std::array glossFields{
     std::pair{"note", &Gloss::note},           std::pair{"part", &Gloss::part},
     std::pair{"expansion", &Gloss::expansion}, std::pair{"about", &Gloss::about},
     std::pair{"others", &Gloss::others}};
-constexpr std::array entryFields{std::pair{"sound", &Definition::sound},
-                                 std::pair{"type", &Definition::type},
-                                 std::pair{"meaning", &Definition::meaning},
-                                 std::pair{"example", &Definition::example},
-                                 std::pair{"alternatives", &Definition::alternatives},
-                                 std::pair{"base", &Definition::original}};
+constexpr std::array entryFields{
+    std::pair{"head", &Definition::head},       std::pair{"sound", &Definition::sound},
+    std::pair{"type", &Definition::type},       std::pair{"meaning", &Definition::meaning},
+    std::pair{"example", &Definition::example}, std::pair{"alternatives", &Definition::alternatives},
+    std::pair{"base", &Definition::original}};
 
 // The rows a card shows and how much they wrap decide what it looks like.
 int shape(const Gloss& g) {

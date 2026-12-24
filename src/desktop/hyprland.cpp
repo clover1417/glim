@@ -218,14 +218,10 @@ void Hyprland::drop(Chord chord) {
 }
 Capture Hyprland::capture(const Window& window) const {
     return [pixels = pixels, id = window.id, size = window.rect.size()](QRect region, QString& error) {
-        const auto image = pixels->window(id, error);
-        if (image.isNull())
-            return QImage{};
-        const double x = double(image.width()) / size.width(),
-                     y = double(image.height()) / size.height();
-        const QRect part(qRound(region.x() * x), qRound(region.y() * y), qRound(region.width() * x),
-                         qRound(region.height() * y));
-        return image.copy(part).scaled(region.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        const auto image = pixels->window(id, error, region, size);
+        return image.isNull()
+                   ? image
+                   : image.scaled(region.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     };
 }
 QImage Hyprland::screenshot(const QString& output, QString& error) const {

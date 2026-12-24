@@ -75,8 +75,9 @@ set(DICT_DB "${CMAKE_CURRENT_BINARY_DIR}/english-vi.sqlite")
 set(DICT_LICENSE "${CMAKE_CURRENT_BINARY_DIR}/dict-LICENSE")
 add_custom_command(OUTPUT "${DICT_DB}" "${DICT_LICENSE}"
     COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tools/lexicon.py" "${DICT_ARCHIVE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/acronyms.tsv.gz" "${DICT_DB}"
-    DEPENDS tools/lexicon.py assets/acronyms.tsv.gz "${DICT_ARCHIVE}" VERBATIM)
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/acronyms.tsv.gz" "${CMAKE_CURRENT_SOURCE_DIR}/assets/heteronyms.txt"
+        "${DICT_DB}"
+    DEPENDS tools/lexicon.py assets/acronyms.tsv.gz assets/heteronyms.txt "${DICT_ARCHIVE}" VERBATIM)
 add_custom_target(glim-lexicon DEPENDS "${DICT_DB}" "${DICT_LICENSE}")
 install(FILES "${DICT_DB}" "${DICT_LICENSE}" DESTINATION ${CMAKE_INSTALL_DATADIR}/glim)
 # Mozilla's English to Vietnamese model for Firefox, under the MPL 2.0.
@@ -102,7 +103,7 @@ foreach(spec
     endif()
 endforeach()
 install(DIRECTORY "${TRANSLATOR}" DESTINATION ${CMAKE_INSTALL_DATADIR}/glim)
-add_library(glim_core STATIC src/lexicon.cpp src/lookups.cpp src/phrases.cpp src/dialogue.cpp src/meaning.cpp src/pieces.cpp src/network.cpp src/offline.cpp src/acronyms.cpp src/reader.cpp src/recognizers.cpp src/document.cpp src/textlines.cpp src/texttrack.cpp src/translation.cpp src/terminology.cpp src/config.cpp src/card.cpp src/screen.cpp src/engine.cpp
+add_library(glim_core STATIC src/lexicon.cpp src/lookups.cpp src/phrases.cpp src/dialogue.cpp src/meaning.cpp src/pieces.cpp src/network.cpp src/offline.cpp src/acronyms.cpp src/explanation.cpp src/reader.cpp src/recognizers.cpp src/document.cpp src/textlines.cpp src/texttrack.cpp src/translation.cpp src/terminology.cpp src/config.cpp src/card.cpp src/screen.cpp src/engine.cpp
     src/desktop/desktop.cpp ${PLATFORM_SOURCES})
 set_target_properties(glim_core PROPERTIES AUTOMOC ON)
 add_dependencies(glim_core glim-lexicon)

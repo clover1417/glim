@@ -81,7 +81,7 @@ class Engine : public QObject {
     int lookups = 0;
     QVector<Lookup> history;
     int selected = -1;
-    Definition detail;
+    Definition detail, answer; // What the card shows, and what the service said about detailKey.
     QString detailKey;
     bool expanded = false, enabled = true, busy = false, verifying = false, early = false;
     qint64 nextPrefetch = 0, nextVerify = 0, nextHover = 0;
@@ -124,6 +124,7 @@ class Engine : public QObject {
     Look inspect(Look look, const Camera& camera);
     void finish(Slot& slot, const Look& look);
     void accept(Slot& slot, const Look& look);
+    bool outdated(const Slot& slot) const;
     void verify(Slot& slot);
     void requestReview();
     bool holdThroughGap(Slot& slot, Change change);

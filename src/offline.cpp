@@ -51,6 +51,10 @@ QStringList texts(const Block& block) {
 }
 } // namespace
 
+double likeness(const Direction& a, const Direction& b) {
+    return std::inner_product(a.begin(), a.end(), b.begin(), 0.);
+}
+
 Offline::Offline() {
     const auto vocabulary = mapped("vocab.spm"), model = mapped("model.bin"),
                shortlist = mapped("shortlist.bin");
@@ -185,7 +189,7 @@ void Offline::prepare(QStringList phrases) const {
     }
     QtConcurrent::blockingMap(phrases, [&](const QString& phrase) { translate(phrase); });
 }
-std::vector<float> Offline::topic(const QStringList& words) const {
+Direction Offline::topic(const QStringList& words) const {
     std::vector<float> sum(Network::width);
     if (!available())
         return sum;

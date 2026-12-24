@@ -1,6 +1,6 @@
 #pragma once
 #include "config.h"
-#include "dialogue.h"
+#include "lookups.h"
 #include <QWidget>
 #include <functional>
 namespace glim {
@@ -23,5 +23,5 @@ class Card final : public QWidget {
         return spot;
     }
 };
-Gloss sample();
+Lookup sample();
 } // namespace glim

@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "explanation.h"
 #include "lexicon.h"
 #include "offline.h"
 #include "phrases.h"
@@ -37,12 +38,11 @@ Engine::Slot& Engine::nextSlot() {
     return *empty;
 }
 namespace {
-Change compare(const TextTrack& track, const Camera& camera) {
-    const auto rect = track.region();
-    if (rect.isEmpty())
-        return Change::Gone;
-    const auto image = camera(rect);
-    return image.isNull() ? Change::Altered : track.compare(image, rect.topLeft());
+// On a scaled screen the edges of letters depend on where the picture begins, so this needs the
+// rectangle that the text was read from.
+Change compare(const TextTrack& track, QRect area, const Camera& camera) {
+    const auto image = camera(area);
+    return image.isNull() ? Change::Altered : track.compare(image, area.topLeft());
 }
 bool supports(Change change) {
     return change == Change::Supported || change == Change::Growth;
@@ -91,7 +91,7 @@ Engine::Engine(Config cfg) : config(std::move(cfg)) {
     files.addPath(QFileInfo(configPath()).absolutePath());
     terms = watchFiles();
     // Load the font and underline layout before the first real hover.
-    Card::render(config.style, sample(), false);
+    Card::render(config.style, sample().gloss, false);
     clock.start();
     tick.start(0);
 }
@@ -110,12 +110,14 @@ Engine::~Engine() {
 // Keeps words the user stopped on, in memory only. Words passed on the way do not count.
 void Engine::remember() {
     constexpr int glance = 400, capacity = 40;
-    const auto lookup = std::exchange(shown, {});
+    auto lookup = std::exchange(shown, {});
     if (lookup.gloss.word.isEmpty() || clock.elapsed() - shownAt < glance)
         return;
     history.removeIf([&](const Lookup& old) {
         return old.gloss.word == lookup.gloss.word && old.gloss.phrase == lookup.gloss.phrase;
     });
+    if (lookup.entry.meaning.isEmpty())
+        lookup.entry = explain(lookup.gloss);
     history.prepend(lookup);
     if (history.size() > capacity)
         history.removeLast();
@@ -268,8 +270,11 @@ void Engine::draw() {
             g.contextual = "Chưa có bản dịch";
     }
     const auto word = g.expansion.isEmpty() ? s.block.words[selected].key() : g.expansion;
-    if ((expanded || g.original.isEmpty()) && detailKey != word)
-        detail = localEntry(word, g.part);
+    if (expanded || g.original.isEmpty()) {
+        detail = explain(g);
+        if (detail.meaning.isEmpty() && detailKey == word)
+            detail = answer;
+    }
     card.present(config.style, g, expanded, detail,
                  target.native ? std::optional<QPoint>(pointer.global) : std::nullopt);
     if (timing && !opened) {
@@ -294,15 +299,16 @@ void Engine::draw() {
     const bool missing = selected < s.page.glosses.size() && g.original.isEmpty();
     if (!missing && !expanded)
         return;
-    if (word.isEmpty() || detailKey == word)
+    if (word.isEmpty() || detailKey == word || !detail.meaning.isEmpty())
         return;
     detailKey = word;
+    answer = {};
     web.define(word, [this, word](const Definition& d) {
         if (!visible || word != detailKey || screen.active(config).id != target.id)
             return;
-        detail = d;
-        if (detail.original.isEmpty())
-            detail.original = "Chưa có bản dịch";
+        answer = d;
+        if (answer.original.isEmpty())
+            answer.original = "Chưa có bản dịch";
         draw();
     });
 }
@@ -320,8 +326,7 @@ void Engine::showAtPointer(Slot* fresh) {
     if (!pointer.held || expanded)
         return;
     auto slot = at(pointer.pos);
-    if (slot && slot != visible && slot != fresh &&
-        (slot->confirmed < 0 || clock.elapsed() - slot->confirmed > 100)) {
+    if (slot && slot != visible && slot != fresh && outdated(*slot)) {
         verify(*slot);
         return;
     }
@@ -380,11 +385,14 @@ void Engine::translate(Slot& slot) {
         &slot.preview);
 }
 // Text read earlier is shown again only after a fresh look at its pixels.
+bool Engine::outdated(const Slot& slot) const {
+    return slot.confirmed < 0 || clock.elapsed() - slot.confirmed > 100;
+}
 void Engine::verify(Slot& slot) {
     if (verifying)
         return;
     verifying = true;
-    QtConcurrent::run(&glance, compare, slot.track, screen.camera(target))
+    QtConcurrent::run(&glance, compare, slot.track, slot.region, screen.camera(target))
         .then(this, [this, gen = generation, s = &slot, text = slot.block.text](Change change) {
             verifying = false;
             if (gen != generation || s == visible || s->block.text != text)
@@ -458,17 +466,17 @@ Engine::Look Engine::inspect(Look look, const Camera& camera) {
         look.uncovered = true;
         look.frame.review = 0;
     }
+    const auto image = camera(look.area);
+    if (image.isNull())
+        return look;
     if (look.tracking) {
-        look.change = compare(look.known, camera);
+        look.change = look.known.compare(image, look.area.topLeft());
         if (!look.settling &&
             (look.change == Change::Stable || (supports(look.change) && look.recent))) {
             look.outcome = Look::Outcome::Kept;
             return look;
         }
     }
-    const auto image = camera(look.area);
-    if (image.isNull())
-        return look;
     if (look.band) {
         look.hash = signature(image);
         if (look.seen == look.hash)
@@ -847,8 +855,11 @@ int Engine::step() {
                 nextPrefetch = now + 85;
         }
         pointer = next;
-        if (pressed && !busy && !at(next.pos) &&
-            (!ahead || (ahead->frame.point - next.pos).manhattanLength() > 5)) {
+        if (auto* known = pressed ? at(next.pos) : nullptr) {
+            if (outdated(*known))
+                verify(*known);
+        } else if (pressed && !busy &&
+                   (!ahead || (ahead->frame.point - next.pos).manhattanLength() > 5)) {
             web.connect();
             prepare(false);
         }

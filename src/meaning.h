@@ -15,6 +15,8 @@ struct Rendering {
 };
 // Articles, pronouns, prepositions and auxiliaries, which often vanish in Vietnamese.
 bool isParticle(const QString& key);
+// The words of a text that carry a meaning of their own.
+QStringList contentWords(const QString& text);
 bool endsSentence(const QString& word);
 QString markup(const Block& block, const QHash<int, QString>& replacements = {});
 Page interpret(const Block& block, const Rendering& vi, const QHash<QString, QString>& bases);
