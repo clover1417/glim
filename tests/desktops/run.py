@@ -122,7 +122,7 @@ class Session:
             pointers.mkdir(parents=True)
             for shape in ("default", "left_ptr", "text"):
                 (pointers / shape).write_bytes(CLEAR)
-            # Before Sway 1.10 every program brings its own pointer.
+            # Before Sway 1.9 every program brings its own pointer.
             os.environ["XCURSOR_THEME"] = "clear"
         taken = displays()
         sockets = set(self.runtime.glob("wayland-*[0-9]")) | set(self.runtime.glob("glim-test"))
