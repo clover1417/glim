@@ -295,6 +295,9 @@ QStringList X11::apps() const {
 std::optional<Target> X11::focused(const Config&) {
     return {};
 }
+std::optional<Target> X11::pointed(const Config&) {
+    return {};
+}
 Pointer X11::poll(const Target&, Desktop*) {
     return {};
 }

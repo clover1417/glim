@@ -6,7 +6,7 @@
 namespace glim {
 namespace {
 using Microsoft::WRL::ComPtr;
-constexpr int retryAfter = 20000, patience = 150, around = 80;
+constexpr int retryAfter = 20000, around = 80;
 QVector<QRect> boxesOf(IUIAutomationTextRange& range, QPoint corner) {
     SAFEARRAY* list = nullptr;
     QVector<QRect> boxes;
@@ -35,6 +35,8 @@ QString textOf(IUIAutomationTextRange& range) {
 }
 } // namespace
 struct Accessible::Session {
+    const int patience;
+    explicit Session(int patience) : patience(patience) {}
     ComPtr<IUIAutomation> automation;
     ComPtr<IUIAutomationTreeWalker> tree;
     QHash<int, qint64> silent;
@@ -66,7 +68,7 @@ struct Accessible::Session {
         return range;
     }
 };
-Accessible::Accessible() : session(std::make_unique<Session>()) {}
+Accessible::Accessible(int patience) : session(std::make_unique<Session>(patience)) {}
 Accessible::~Accessible() = default;
 // Windows shares the text of applications without being asked.
 bool Accessible::enable() {
@@ -120,7 +122,7 @@ Accessible::Reading Accessible::read(const Frame& f, const Check& shown) {
         if (order >= 0)
             break;
         // Reading the picture is faster than a slow application.
-        if (spent.elapsed() > patience)
+        if (spent.elapsed() > s.patience)
             return silence();
         const auto text = textOf(*word.Get());
         const auto piece = text.trimmed();
