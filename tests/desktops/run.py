@@ -240,7 +240,7 @@ class Session:
         return child
 
     def activate(self):
-        if self.kind in ("x11", "gnome"):
+        if self.kind == "x11":
             # Some window managers do not give the keyboard to a new window.
             self.input("move", WIDTH // 2, HEIGHT // 2, "click", 1)
 
@@ -376,7 +376,6 @@ def session(name):
                     break
                 time.sleep(.5)
             time.sleep(1)
-            s.activate()
         s.glim()
         state = s.look(first)
         s.check(f"looks up a word ({state.get('backend')}, first card after {state['card_open_ms']:.0f} ms)",
