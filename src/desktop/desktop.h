@@ -12,6 +12,9 @@
 class QScreen;
 class QWidget;
 namespace glim {
+// How long a picture of the whole screen may take, in milliseconds. A person asked for it with a key,
+// so a busy computer gets the time it needs.
+constexpr int screenshotLimit = 3000;
 struct Target {
     quint32 id = 0;
     QString name;

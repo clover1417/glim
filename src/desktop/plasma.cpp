@@ -263,7 +263,8 @@ QImage capturePixels(QRect region, QString& issue) {
         args = {region.x(), region.y(), uint(region.width()), uint(region.height())};
     args << options << QVariant::fromValue(writeEnd);
     msg.setArguments(args);
-    QDBusReply<QVariantMap> r = QDBusConnection::sessionBus().call(msg, QDBus::Block, 550);
+    QDBusReply<QVariantMap> r =
+        QDBusConnection::sessionBus().call(msg, QDBus::Block, whole ? screenshotLimit : 550);
     if (!r.isValid()) {
         issue = "KWin capture: " + r.error().message();
         return {};
@@ -280,7 +281,7 @@ QImage capturePixels(QRect region, QString& issue) {
     QElapsedTimer deadline;
     deadline.start();
     for (int n = 0; n < bytes.size();) {
-        int remaining = 350 - int(deadline.elapsed());
+        int remaining = (whole ? screenshotLimit : 350) - int(deadline.elapsed());
         if (remaining <= 0 || ::poll(&fd, 1, remaining) <= 0)
             return {};
         auto count = ::read(fd.fd, bytes.data() + n, bytes.size() - n);
