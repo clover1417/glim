@@ -11,10 +11,12 @@ class Shared final : public Overlay {
     const bool cosmic;
     std::unique_ptr<Connection> link;
     std::unique_ptr<Keys> keys;
-    QTimer settle, patience;
+    QTimer settle, grace;
+    uint heard = 0; // The modifier keys as the desktop told them last.
     std::array<QKeySequence, Chords> strokes;
     void survey() override;
     void hold(uint mask);
+    void obey();
     void typed() override;
     void pressed(QKeyCombination stroke, bool down) override;
     void watch(bool on) override;

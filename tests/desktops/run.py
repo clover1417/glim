@@ -125,7 +125,7 @@ class Session:
         if inside and not outer:
             self.wayland(inside, name)
             self.outer = os.environ["WAYLAND_DISPLAY"]
-        if name == "sway":
+        if name in ("sway", "labwc"):
             pointers = Path(os.environ["HOME"]) / ".icons/clear/cursors"
             pointers.mkdir(parents=True)
             for shape in ("default", "left_ptr", "text"):

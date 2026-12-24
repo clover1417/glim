@@ -5,7 +5,7 @@
 namespace glim {
 class Sway final : public Overlay {
     Events events{qEnvironmentVariable("SWAYSOCK")};
-    QTimer settle, patience, pace, nudge;
+    QTimer settle, nudge;
     QStringList keys, listened; // The modifiers Glim hears about, and their shortcuts.
     std::array<QString, Chords> taken;
     QSet<QString> releases;
@@ -18,7 +18,6 @@ class Sway final : public Overlay {
     void unbind(const QString& combination) const;
     void listen(const QString& chord);
     void forget();
-    void check();
     void survey() override;
     void typed() override;
     void watch(bool on) override;

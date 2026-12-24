@@ -97,15 +97,6 @@ Sway::Sway(std::function<void()> changed) : Overlay(std::move(changed)) {
         if (!looking())
             survey();
     });
-    // Sway stops reporting a key once another one is pressed. The clear surface asks for the
-    // keyboard shortly before the card opens and then sees for itself.
-    patience.setSingleShot(true);
-    connect(&patience, &QTimer::timeout, this, [this] {
-        takeKeyboard();
-        pace.start();
-    });
-    pace.setInterval(8);
-    connect(&pace, &QTimer::timeout, this, &Sway::check);
     // Sway looks at what is under the pointer before a new surface has its size, and again only
     // when the pointer moves. This is a move by nothing.
     nudge.setInterval(5);
@@ -177,7 +168,7 @@ void Sway::hear(quint32 type, const QByteArray& text) {
         const auto chord = Chord(std::ranges::find(taken, words[2]) - taken.begin());
         // The key ends the reports about the modifiers.
         if (looking() && chord != Hold)
-            patience.start(0);
+            takeKeyboard(0);
         if (chord != Chords)
             fired(chord, down);
     } else if (type == WorkspaceEvent && change == "reload") {
@@ -210,21 +201,13 @@ void Sway::typed() {
     modifiers = {};
     changed();
 }
-void Sway::check() {
-    if (!hasKeyboard())
-        return;
-    const auto now = QGuiApplication::queryKeyboardModifiers() &
-                     (Qt::AltModifier | Qt::ControlModifier | Qt::ShiftModifier | Qt::MetaModifier);
-    if (std::exchange(modifiers, now) != now)
-        changed();
-}
 void Sway::watch(bool on) {
-    patience.stop();
-    pace.stop();
     nudge.stop();
     Overlay::watch(on);
     if (on && looking()) {
-        patience.start(std::max(0, delay() - 30));
+        // Sway stops reporting a key once another one is pressed, so this comes shortly before the
+        // card opens.
+        takeKeyboard(std::max(0, delay() - 30));
         nudge.start();
     } else if (!on)
         settle.start(20);

@@ -4,7 +4,6 @@
 #include <QKeyEvent>
 #include <QPainter>
 #include <QScreen>
-#include <QTimer>
 #include <QWindow>
 namespace glim {
 class Overlay::Sheet final : public QWidget {
@@ -45,28 +44,50 @@ class Overlay::Sheet final : public QWidget {
         layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
     }
 };
-Overlay::Overlay(std::function<void()> changed) : Desktop(std::move(changed)) {}
+Overlay::Overlay(std::function<void()> changed) : Desktop(std::move(changed)) {
+    patience.setSingleShot(true);
+    connect(&patience, &QTimer::timeout, this, &Overlay::lend);
+    pace.setInterval(8);
+    connect(&pace, &QTimer::timeout, this, &Overlay::check);
+}
 Overlay::~Overlay() = default;
 void Overlay::enter(Sheet* sheet, QPoint position) {
     current = sheet;
     find(sheet->output->geometry().topLeft() + position);
 }
-void Overlay::takeKeyboard() {
+void Overlay::takeKeyboard(int after) {
+    patience.start(after);
+}
+void Overlay::lend() {
+    pace.start();
     if (sheets.empty())
         return;
     auto* sheet = current ? current : sheets.front().get();
     sheet->layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
     sheet->update();
 }
+bool Overlay::wantsKeyboard() const {
+    return pace.isActive();
+}
 bool Overlay::hasKeyboard() const {
     return std::ranges::any_of(sheets, [window = QGuiApplication::focusWindow()](const auto& sheet) {
         return sheet->windowHandle() == window;
     });
 }
+void Overlay::check() {
+    if (!hasKeyboard())
+        return;
+    const auto now = QGuiApplication::queryKeyboardModifiers() &
+                     (Qt::AltModifier | Qt::ControlModifier | Qt::ShiftModifier | Qt::MetaModifier);
+    if (std::exchange(modifiers, now) != now)
+        changed();
+}
 bool Overlay::knowsPointer() const {
     return current;
 }
 void Overlay::watch(bool on) {
+    patience.stop();
+    pace.stop();
     current = nullptr;
     sheets.clear();
     if (!on)

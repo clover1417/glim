@@ -1,5 +1,7 @@
 #include "shared.h"
 #include "ext-foreign-toplevel-list-v1.h"
+#include "ext-image-capture-source-v1.h"
+#include "ext-image-copy-capture-v1.h"
 #include "ext-workspace-v1.h"
 #include "keysym.h"
 #include "toplevels.h"
@@ -87,6 +89,15 @@ struct Shared::Connection {
         uint32_t global;
         wl_output* handle = nullptr;
         QString name{};
+        QSize size{};
+        uint32_t transform = 0;
+    };
+    // Asks where the pointer is on a screen. COSMIC tells a new surface only once it moves.
+    struct Probe {
+        Connection* link;
+        Output* output;
+        ext_image_capture_source_v1* source;
+        ext_image_copy_capture_cursor_session_v1* session;
     };
     struct Space {
         ext_workspace_handle_v1* handle;
@@ -108,6 +119,9 @@ struct Shared::Connection {
     wl_registry* registry = nullptr;
     wl_seat* seat = nullptr;
     wl_keyboard* keyboard = nullptr;
+    wl_pointer* pointer = nullptr;
+    ext_image_copy_capture_manager_v1* copier = nullptr;
+    ext_output_image_capture_source_manager_v1* sources = nullptr;
     zwlr_foreign_toplevel_manager_v1* common = nullptr;
     ext_foreign_toplevel_list_v1* list = nullptr;
     zcosmic_toplevel_info_v1* info = nullptr;
@@ -115,6 +129,7 @@ struct Shared::Connection {
     std::vector<std::unique_ptr<Output>> outputs;
     std::vector<std::unique_ptr<Space>> spaces;
     std::vector<std::unique_ptr<Entry>> entries;
+    std::vector<std::unique_ptr<Probe>> probes;
     std::unique_ptr<QSocketNotifier> notifier;
     quint64 clock = 0;
 
@@ -213,9 +228,13 @@ struct Shared::Connection {
             auto& output = self.outputs.emplace_back(std::make_unique<Output>(id));
             self.take(output->handle, id, wl_output_interface, 4);
             static constexpr wl_output_listener listener{
-                [](void*, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*,
-                   const char*, int32_t) {},
-                [](void*, wl_output*, uint32_t, int32_t, int32_t, int32_t) {},
+                [](void* d, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*,
+                   const char*,
+                   int32_t transform) { static_cast<Output*>(d)->transform = uint32_t(transform); },
+                [](void* d, wl_output*, uint32_t flags, int32_t w, int32_t h, int32_t) {
+                    if (flags & WL_OUTPUT_MODE_CURRENT)
+                        static_cast<Output*>(d)->size = QSize(w, h);
+                },
                 [](void*, wl_output*) {},
                 [](void*, wl_output*, int32_t) {},
                 [](void* d, wl_output*, const char* text) {
@@ -230,13 +249,18 @@ struct Shared::Connection {
                 self.take(self.info, id, zcosmic_toplevel_info_v1_interface, 3);
             else if (name == ext_workspace_manager_v1_interface.name)
                 self.take(self.workspaces, id, ext_workspace_manager_v1_interface, 1);
+            else if (name == ext_image_copy_capture_manager_v1_interface.name)
+                self.take(self.copier, id, ext_image_copy_capture_manager_v1_interface, 1);
+            else if (name == ext_output_image_capture_source_manager_v1_interface.name)
+                self.take(self.sources, id, ext_output_image_capture_source_manager_v1_interface, 1);
         } else if (name == zwlr_foreign_toplevel_manager_v1_interface.name)
             self.take(self.common, id, zwlr_foreign_toplevel_manager_v1_interface, 1);
-        else if (name == wl_seat_interface.name && !self.seat)
+        if (name == wl_seat_interface.name && !self.seat)
             self.take(self.seat, id, wl_seat_interface, 1);
     }
     static void remove(void* data, wl_registry*, uint32_t id) {
         auto& self = *static_cast<Connection*>(data);
+        self.rest();
         std::erase_if(self.outputs, [&](const auto& output) {
             if (output->global != id)
                 return false;
@@ -254,7 +278,9 @@ struct Shared::Connection {
             static constexpr wl_seat_listener listener{
                 [](void* d, wl_seat* seat, uint32_t kinds) {
                     auto& self = *static_cast<Connection*>(d);
-                    if (!(kinds & WL_SEAT_CAPABILITY_KEYBOARD) || self.keyboard)
+                    if (kinds & WL_SEAT_CAPABILITY_POINTER && !self.pointer)
+                        self.pointer = wl_seat_get_pointer(seat);
+                    if (!(kinds & WL_SEAT_CAPABILITY_KEYBOARD) || self.keyboard || self.desktop.cosmic)
                         return;
                     self.keyboard = wl_seat_get_keyboard(seat);
                     static constexpr wl_keyboard_listener keys{
@@ -327,6 +353,51 @@ struct Shared::Connection {
                 [](void*, auto*) {}};
             ext_foreign_toplevel_list_v1_add_listener(list, &listener, this);
         }
+    }
+    void find(const Output& output, QPoint position) {
+        const auto screens = QGuiApplication::screens();
+        const auto screen = std::ranges::find(screens, output.name, &QScreen::name);
+        if (screen == screens.end() || output.size.isEmpty() || desktop.knowsPointer())
+            return;
+        const auto turn =
+            QImage::trueMatrix(upright(output.transform), output.size.width(), output.size.height());
+        const auto whole = turn.mapRect(QRectF(QPointF(), output.size)).size();
+        const auto place = turn.map(QPointF(position));
+        const auto area = (*screen)->geometry();
+        desktop.find(area.topLeft() + QPointF(place.x() * area.width() / whole.width(),
+                                              place.y() * area.height() / whole.height())
+                                          .toPoint());
+    }
+    void locate() {
+        rest();
+        if (!pointer || !copier || !sources)
+            return;
+        for (const auto& output : outputs) {
+            auto* source =
+                ext_output_image_capture_source_manager_v1_create_source(sources, output->handle);
+            auto& probe = probes.emplace_back(std::make_unique<Probe>(
+                this, output.get(), source,
+                ext_image_copy_capture_manager_v1_create_pointer_cursor_session(copier, source,
+                                                                                pointer)));
+            static constexpr ext_image_copy_capture_cursor_session_v1_listener listener{
+                [](void*, auto*) {}, [](void*, auto*) {},
+                [](void* d, auto*, int32_t x, int32_t y) {
+                    const auto& probe = *static_cast<Probe*>(d);
+                    probe.link->find(*probe.output, {x, y});
+                },
+                [](void*, auto*, int32_t, int32_t) {}};
+            ext_image_copy_capture_cursor_session_v1_add_listener(probe->session, &listener,
+                                                                  probe.get());
+        }
+        wl_display_flush(display);
+    }
+    void rest() {
+        for (const auto& probe : probes) {
+            ext_image_copy_capture_cursor_session_v1_destroy(probe->session);
+            ext_image_capture_source_v1_destroy(probe->source);
+        }
+        probes.clear();
+        wl_display_flush(display);
     }
     explicit Connection(Shared& desktop) : desktop(desktop) {
         if (!display)
@@ -425,9 +496,11 @@ QVector<Window> Shared::visible(QVector<Toplevel> windows, const QVector<Monitor
 Shared::Shared(bool cosmic, std::function<void()> changed) : Overlay(std::move(changed)), cosmic(cosmic) {
     settle.setSingleShot(true);
     connect(&settle, &QTimer::timeout, this, &Shared::survey);
-    // The clear surface takes the keyboard shortly before the card opens, for the keys of the card.
-    patience.setSingleShot(true);
-    connect(&patience, &QTimer::timeout, this, &Shared::takeKeyboard);
+    grace.setSingleShot(true);
+    connect(&grace, &QTimer::timeout, this, [this] {
+        if (!hasKeyboard())
+            obey();
+    });
     link = std::make_unique<Connection>(*this);
     if (!link->works() || (!cosmic && !reportsKeys())) {
         fail(cosmic ? "Glim needs COSMIC 1.0 or newer" : "Glim needs labwc 0.8.2 or newer");
@@ -480,7 +553,15 @@ void Shared::survey() {
     place(visible(windows, monitors), false);
 }
 void Shared::hold(uint mask) {
-    const auto now = modifiersIn(mask);
+    heard = mask;
+    if (!wantsKeyboard())
+        obey();
+    else if (!hasKeyboard())
+        // An application that loses the keyboard is told that all keys are up.
+        grace.start(300);
+}
+void Shared::obey() {
+    const auto now = modifiersIn(heard);
     if (std::exchange(modifiers, now) != now)
         changed();
 }
@@ -496,15 +577,19 @@ void Shared::pressed(QKeyCombination stroke, bool down) {
         typed();
 }
 void Shared::watch(bool on) {
-    patience.stop();
+    grace.stop();
     Overlay::watch(on);
-    if (on && looking())
-        patience.start(std::max(0, delay() - 30));
-    else if (!on)
+    if (on && looking()) {
+        link->locate();
+        // The keys of the card arrive at the clear surface.
+        takeKeyboard(std::max(0, delay() - 30));
+    } else if (!on) {
+        link->rest();
         settle.start(20);
+    }
 }
-// The keys arrive at the clear surface, so there is nothing to take from the desktop. It hears
-// nothing before a lookup, so a letter cannot start one.
+// Nothing is taken from the desktop, because the clear surface hears the keys. It is only there
+// during a lookup, so a letter cannot start one.
 bool Shared::grab(Chord chord, const QString& shortcut) {
     if (chord == Hold)
         return false;

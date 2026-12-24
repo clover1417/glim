@@ -126,16 +126,14 @@ const ext_foreign_toplevel_handle_v1_listener toplevelEvents{
     [](void* d, auto*, const char* id) {
         static_cast<Toplevel*>(d)->identifier = QString::fromUtf8(id);
     }};
-QImage upright(QImage image, uint32_t transform) {
-    if (transform == WL_OUTPUT_TRANSFORM_NORMAL)
-        return image;
+} // namespace
+QTransform upright(uint32_t transform) {
     QTransform turn;
     turn.rotate(-90.0 * (transform % 4));
     if (transform >= WL_OUTPUT_TRANSFORM_FLIPPED)
         turn.scale(-1, 1);
-    return image.transformed(turn);
+    return turn;
 }
-} // namespace
 struct WaylandCapture::Connection {
     wl_display* display = wl_display_connect(nullptr);
     wl_registry* registry = nullptr;
@@ -300,7 +298,7 @@ struct WaylandCapture::Connection {
         const auto image = shared.format() == QImage::Format_RGB32
                                ? shared.copy()
                                : shared.convertToFormat(QImage::Format_RGB32);
-        return upright(image, transform);
+        return image.transformed(upright(transform));
     }
     QImage check(QImage image, QString& error) {
         if (image.isNull()) {
@@ -324,7 +322,7 @@ struct WaylandCapture::Connection {
             if (wait(state.ready, state.failed, pointer)) {
                 image = picture(output.transform);
                 if (state.flipped)
-                    image = upright(image, WL_OUTPUT_TRANSFORM_FLIPPED_180);
+                    image = image.transformed(upright(WL_OUTPUT_TRANSFORM_FLIPPED_180));
             }
         }
         zwlr_screencopy_frame_v1_destroy(frame);
