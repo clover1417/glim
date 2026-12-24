@@ -56,10 +56,9 @@ WAYLAND = {
 KWIN = {"kwinrc": """[Plugins]
 shakecursorEnabled=false
 """,
-    # KWin looks in the menu for the programs that may read windows.
+    # The menu of Plasma, which lists the programs that KWin knows. A container has none.
     "menus/applications.menu": """<Menu><Name>Applications</Name><DefaultAppDirs/><Include><All/></Include></Menu>
-""",
-}
+"""}
 OUTER = {
     "kwinrulesrc": """[General]
 count=1
@@ -127,6 +126,8 @@ class Session:
             pointers.mkdir(parents=True)
             for shape in ("default", "left_ptr", "text"):
                 (pointers / shape).write_bytes(CLEAR)
+            # Before Sway 1.9 every program brings its own pointer.
+            os.environ["XCURSOR_THEME"] = "clear"
         taken = displays()
         sockets = set(self.runtime.glob("wayland-*[0-9]")) | set(self.runtime.glob("glim-test"))
         os.environ["XDG_CURRENT_DESKTOP"] = DESKTOP_NAME.get(name, name)
@@ -246,11 +247,13 @@ class Session:
     def settle(self, page):
         """Some window managers need a while to work through all titles, and then leave the keyboard to nobody."""
         end = time.monotonic() + 60
-        before = page.words.stat().st_size
-        while page.words.stat().st_size == before and time.monotonic() < end:
-            for aside in range(0, 90, 30):
-                self.input("move", WIDTH // 2 + aside, HEIGHT // 2)
-            time.sleep(.2)
+        step = quick = 0
+        while quick < 5 and time.monotonic() < end:
+            before = page.words.stat().st_size
+            step += 1
+            self.input("move", WIDTH // 2 + 30 * (step % 3), HEIGHT // 2)
+            time.sleep(.1)
+            quick = quick + 1 if page.words.stat().st_size > before else 0
         self.activate()
 
     def picture(self, what):
@@ -330,7 +333,7 @@ def matches(state):
 
 
 def brief(state):
-    keys = ("app", "backend", "word", "wanted", "visible", "expanded", "scans", "source", "warning", "screenshot_error")
+    keys = ("app", "backend", "word", "wanted", "visible", "expanded", "scans", "source", "warning", "screenshots", "screenshot_error")
     return {key: state.get(key) for key in keys}
 
 
@@ -359,7 +362,9 @@ def session(name):
             raise RuntimeError("no fake keyboard on this desktop")
         first = s.page("glim.test.first")
         if name == "gnome":
-            # It opens an overview of all windows at the end of its start. Closing it earlier would leave it stuck.
+            # The pointer can start in the corner that opens an overview of all windows when it moves.
+            s.input("move", WIDTH // 2, HEIGHT // 2)
+            # The end of the start opens it too. Closing it earlier would leave it stuck.
             ready = "Main.layoutManager._startingUp ? 'later' : (Main.overview.hide(), 'ready')"
             for _ in range(80):
                 if "ready" in s.shell("org.gnome.Shell.Eval", ready):
@@ -474,6 +479,9 @@ def main():
             subprocess.run(["cmake", "--install", build, "--prefix", prefix], check=True, stdout=subprocess.DEVNULL)
             for tool in ("glim-test-input", "glim-test-page"):
                 shutil.copy(build / tool, prefix / "bin" / tool)
+            # KWin shows windows only to the program that this file names.
+            entry = prefix / "share/applications/glim.desktop"
+            entry.write_text(re.sub(r'Exec=".*?"', f'Exec="{prefix}/bin/glim"', entry.read_text()))
         for name in sys.argv[2:]:
             command = WAYLAND[name][0] if name in WAYLAND else X11[name]
             if not shutil.which(command[0]):
@@ -492,7 +500,10 @@ def main():
                 "XDG_DATA_DIRS": f"{prefix}/share:/usr/local/share:/usr/share",
                 "INPUT_SIZE": f"{WIDTH}x{HEIGHT}", "NO_AT_BRIDGE": "1", "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1",
                 "WLR_BACKENDS": "headless", "WLR_LIBINPUT_NO_DEVICES": "1", "HYPRLAND_NO_SD_NOTIFY": "1",
+                "WLR_RENDERER": "pixman",
                 "QT_FORCE_STDERR_LOGGING": "1",
+                # Xwayland 23.2 crashes on the graphics device of a machine without a graphics card.
+                "XWAYLAND_NO_GLAMOR": "1",
             }
             if keep.get("GLIM_LOGS") == "all":
                 environment["QT_LOGGING_RULES"] = "kwin_*.debug=true;KWIN_UTILS.debug=true"

@@ -75,7 +75,8 @@ QJsonObject command(const QString& verb) {
         if (s.waitForConnected(160)) {
             s.write(verb.toUtf8() + "\n");
             s.flush();
-            while (!s.canReadLine() && s.waitForReadyRead(1200))
+            // A reader that has just been started needs a while on a busy computer.
+            while (!s.canReadLine() && s.waitForReadyRead(attempt ? 10000 : 1200))
                 ;
             auto obj = QJsonDocument::fromJson(s.readAll()).object();
             if (obj.isEmpty())
