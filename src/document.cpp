@@ -2,6 +2,7 @@
 #include "lexicon.h"
 #include <QRegularExpression>
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <numeric>
 #include <tesseract/baseapi.h>
@@ -13,6 +14,8 @@ namespace {
 constexpr int scale = 2;
 // The lengths of the pieces a line is cut into, in line heights. Sixteen are about 35 letters.
 constexpr int shortest = 7, longest = 16;
+// What a line gets above and below its letters.
+constexpr int room = 3;
 
 QImage enlarged(const QImage& image, int factor) {
     return image.scaled(image.size() * factor, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
@@ -33,7 +36,46 @@ QImage normalized(const Frame& f) {
     return gray;
 }
 
-QVector<QRect> layout(tesseract::TessBaseAPI& api, QVector<QRect>& words) {
+// Letters are made of thin strokes, whatever their colour. An icon or a picture has a filled square.
+bool filled(const QImage& gray, QRect box, int side) {
+    const auto around = box.adjusted(-3, -3, 3, 3).intersected(gray.rect());
+    std::array<int, 256> ring{};
+    int total = 0;
+    auto take = [&](int x, int y) {
+        ++ring[gray.constScanLine(y)[x]];
+        ++total;
+    };
+    for (int x = around.left(); x <= around.right(); ++x) {
+        take(x, around.top());
+        take(x, around.bottom());
+    }
+    for (int y = around.top(); y <= around.bottom(); ++y) {
+        take(around.left(), y);
+        take(around.right(), y);
+    }
+    int ground = 0;
+    for (int seen = ring[0]; seen * 2 < total; seen += ring[++ground])
+        ;
+    int contrast = 0;
+    for (int y = box.top(); y <= box.bottom(); ++y)
+        for (int x = box.left(); x <= box.right(); ++x)
+            contrast = std::max(contrast, std::abs(gray.constScanLine(y)[x] - ground));
+    // The side of the largest filled square that ends at each pixel.
+    QVector<int> above(box.width() + 1), row(box.width() + 1);
+    for (int y = box.top(); y <= box.bottom(); ++y) {
+        const auto* line = gray.constScanLine(y) + box.left();
+        for (int x = 0; x < box.width(); ++x) {
+            const bool ink = std::abs(line[x] - ground) * 2 > contrast;
+            row[x + 1] = ink ? 1 + std::min({above[x], above[x + 1], row[x]}) : 0;
+            if (row[x + 1] >= side)
+                return true;
+        }
+        std::swap(above, row);
+    }
+    return false;
+}
+
+QVector<QRect> layout(tesseract::TessBaseAPI& api, const QImage& page, QVector<QRect>& words) {
     QVector<QRect> pieces;
     api.SetPageSegMode(tesseract::PSM_SPARSE_TEXT);
     std::unique_ptr<tesseract::PageIterator> it(api.AnalyseLayout());
@@ -48,8 +90,22 @@ QVector<QRect> layout(tesseract::TessBaseAPI& api, QVector<QRect>& words) {
     do {
         int l, t, r, b;
         if (it->BoundingBox(tesseract::RIL_WORD, &l, &t, &r, &b))
-            words.append(QRect(QPoint(l, t), QPoint(r - 1, b - 1)));
+            words.append(QRect(QPoint(l, t), QPoint(r - 1, b - 1)).intersected(page.rect()));
     } while (it->Next(tesseract::RIL_WORD));
+    for (auto& piece : pieces) {
+        QRect text;
+        bool pictures = false;
+        for (const auto& word : std::as_const(words))
+            if (piece.contains(word.center())) {
+                const bool picture = filled(page, word, std::max(8, piece.height() * 2 / 5));
+                pictures |= picture;
+                if (!picture)
+                    text |= word;
+            }
+        if (pictures)
+            piece = text;
+    }
+    pieces.removeIf([](QRect piece) { return piece.isEmpty(); });
     std::sort(words.begin(), words.end(), [](QRect a, QRect b) { return a.left() < b.left(); });
     // Sparse layout can cut one line at a wide word space.
     std::sort(pieces.begin(), pieces.end(), [](QRect a, QRect b) { return a.left() < b.left(); });
@@ -72,7 +128,8 @@ QVector<QRect> layout(tesseract::TessBaseAPI& api, QVector<QRect>& words) {
 QVector<QRect> paragraph(const QVector<QRect>& lines, QPoint point, int bottom) {
     int hit = -1;
     for (int i = 0; i < lines.size(); ++i) {
-        const int pad = std::max(6, lines[i].height() / 4);
+        // A word reaches as far as Block::indexAt lets it, measured from the box with its room.
+        const int pad = scale * (room + std::clamp((lines[i].height() / scale + 2 * room) / 4, 4, 6));
         if (lines[i].adjusted(-pad, -pad, pad, pad).contains(point) &&
             (hit < 0 || std::abs(lines[i].center().y() - point.y()) <
                             std::abs(lines[hit].center().y() - point.y())))
@@ -145,7 +202,7 @@ QVector<QRect> divided(QRect line, const QVector<QRect>& words) {
     pieces.append(QRect(QPoint(left, line.top()), line.bottomRight()));
     // Room around the line, but none at a cut, where the next letter is close.
     for (auto& piece : pieces)
-        piece = QRect(piece.topLeft() / scale, piece.size() / scale).adjusted(0, -3, 0, 3);
+        piece = QRect(piece.topLeft() / scale, piece.size() / scale).adjusted(0, -room, 0, room);
     pieces.first().adjust(-4, 0, 0, 0);
     pieces.last().adjust(0, 0, 4, 0);
     return pieces;
@@ -252,7 +309,7 @@ Block readDocument(Recognizers& recognizers, const Frame& f) {
     const auto page = enlarged(gray, scale);
     api.SetImage(page.constBits(), page.width(), page.height(), 1, page.bytesPerLine());
     QVector<QRect> spaced;
-    const auto lines = paragraph(layout(api, spaced), point * scale, page.height());
+    const auto lines = paragraph(layout(api, page, spaced), point * scale, page.height());
     api.SetPageSegMode(tesseract::PSM_SINGLE_LINE);
 
     struct Piece {
