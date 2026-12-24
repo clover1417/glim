@@ -107,10 +107,12 @@ Without a network, or when the service does not answer, the translation from you
 * **GNOME 46 or newer on Wayland**: native and XWayland windows under the pointer. GNOME only answers its own extensions, so Glim adds one the first time it starts. Log out and in once after that. On older releases, choose the Xorg session at login.
 * **Sway 1.7 or newer**: native and XWayland windows under the pointer. When Sway draws the pointer itself, as with `WLR_NO_HARDWARE_CURSORS=1`, the pointer is part of the picture and can hide a letter.
 * **niri 25.08 or newer**: native windows, and X11 windows through xwayland-satellite. niri does not tell where tiled windows are, so Glim reads the screen around the pointer.
+* **COSMIC 1.0 or newer**: native and XWayland windows under the pointer, after one change. COSMIC keeps the modifier keys to itself at first. Open Settings, Applications, X11 applications compatibility, and set Global shortcuts in X11 applications to Modifiers. Glim reminds you while this is missing.
+* **labwc 0.8.2 or newer**, also below LXQt, Xfce, Budgie and Raspberry Pi OS: native and XWayland windows. labwc does not tell where windows are, so Glim reads the screen around the pointer. While an input method such as Fcitx is active in a text field, labwc does not report the modifier keys.
 * **X11**: Xfce, Cinnamon, MATE, LXQt, Plasma, i3, awesome, bspwm, IceWM, Fluxbox, herbstluftwm and other window managers. Glim reads the window under the pointer. Right-click can also open the details here and in XWayland windows that have the focus.
 * **Windows 10 and 11**: the window under the pointer. Windows keeps programs that run as administrator and exclusive full-screen games closed to Glim. Borderless full screen works.
 
-On other Wayland desktops, such as COSMIC, labwc, Wayfire and river, no interface reports the modifier keys. Glim reads X11 windows only there. Set `wayland = false` under `[general]` to do the same everywhere.
+On other Wayland desktops, such as Wayfire and river, no interface reports the modifier keys. Glim reads X11 windows only there. Set `wayland = false` under `[general]` to do the same everywhere.
 
 KDE shows a larger pointer for two seconds after quick back and forth movement. It is part of the picture and can hide a letter for that time.
 
