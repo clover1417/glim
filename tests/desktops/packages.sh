@@ -25,6 +25,8 @@ case " $ID $ID_LIKE " in
         kwin-wayland kwin-common gnome-shell sway"
     install="apt-get install -y --no-install-recommends"
     apt-get update
+    # The X11 session of Plasma, where it still exists.
+    ! apt-cache show kwin-x11 > /dev/null 2>&1 || desktops="$desktops kwin-x11"
     ;;
 *" fedora "*)
     libraries="git gcc-c++ cmake ninja-build ccache pkgconf-pkg-config wayland-devel qt6-qtbase-devel
@@ -33,7 +35,7 @@ case " $ID $ID_LIKE " in
         layer-shell-qt-devel tesseract-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel"
     desktops="python3 python3-dbusmock google-noto-sans-fonts dbus-daemon mesa-dri-drivers
         xorg-x11-server-Xvfb xorg-x11-server-Xwayland libcap
-        xfwm4 cinnamon cinnamon-settings-daemon marco mate-settings-daemon openbox i3 bspwm icewm fluxbox herbstluftwm
+        xfwm4 cinnamon cinnamon-settings-daemon gcr3 marco mate-settings-daemon openbox i3 bspwm icewm fluxbox herbstluftwm
         kwin gnome-shell sway niri xwayland-satellite"
     install="dnf install -y --setopt=install_weak_deps=False"
     ;;
@@ -44,7 +46,8 @@ case " $ID $ID_LIKE " in
         layer-shell-qt6-devel tesseract-ocr-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel
         libcurl-devel"
     desktops="python3 python3-python-dbusmock google-noto-sans-fonts dbus-1-daemon Mesa-dri xorg-x11-server-Xvfb
-        xwayland libcap-progs xfwm4 marco mate-settings-daemon openbox i3 icewm fluxbox kwin6 gnome-shell sway niri xwayland-satellite"
+        xwayland libcap-progs xfwm4 marco marco-themes mate-settings-daemon openbox i3 icewm fluxbox kwin6 gnome-shell sway niri
+        xwayland-satellite"
     install="zypper --non-interactive install --no-recommends"
     ;;
 *)

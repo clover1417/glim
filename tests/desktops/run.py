@@ -9,6 +9,7 @@ Every desktop gets its own bus, home, screen, keyboard and pointer, so nothing
 reaches the session this is started from. Desktops that are missing are skipped."""
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -45,7 +46,7 @@ WAYLAND = {
     "kde": (["kwin_wayland", "--no-lockscreen", "--no-kactivities", "--virtual", "--xwayland",
              "--width", str(WIDTH), "--height", str(HEIGHT), "--socket", "glim-test"], None, "wayland"),
     "gnome": (["gnome-shell", "--headless", "--wayland", "--wayland-display", "glim-test",
-               "--virtual-monitor", f"{WIDTH}x{HEIGHT}"], None, "gnome"),
+               "--virtual-monitor", f"{WIDTH}x{HEIGHT}", "--unsafe-mode"], None, "gnome"),
     "sway": (["sway", "-c", str(HERE / "sway.conf")], None, "wayland"),
     "niri": (["niri", "-c", str(HERE / "niri.kdl")], "kde", "wayland"),
     "hyprland": (["Hyprland", "--config", str(HERE / "hyprland.lua")], "kde", "wayland"),
@@ -54,7 +55,11 @@ WAYLAND = {
 # KWin draws an enlarged pointer into every picture after quick movement, which is all this test does.
 KWIN = {"kwinrc": """[Plugins]
 shakecursorEnabled=false
-"""}
+""",
+    # KWin looks in the menu for the programs that may read windows.
+    "menus/applications.menu": """<Menu><Name>Applications</Name><DefaultAppDirs/><Include><All/></Include></Menu>
+""",
+}
 OUTER = {
     "kwinrulesrc": """[General]
 count=1
@@ -112,6 +117,7 @@ class Session:
             settings = Path(os.environ["HOME"]) / ".config"
             settings.mkdir(exist_ok=True)
             for file, text in (KWIN | (OUTER if inside else {})).items():
+                (settings / file).parent.mkdir(parents=True, exist_ok=True)
                 (settings / file).write_text(text)
         if inside and not outer:
             self.wayland(inside, name)
@@ -156,12 +162,20 @@ class Session:
                                "/org/gnome/Shell", "--method", method, *arguments], stdout=subprocess.PIPE,
                               stderr=self.log, text=True).stdout
 
-    def login_again(self, name):
-        """GNOME reads new extensions at login, so Glim has to be started once before."""
+    def advised(self):
+        """Older desktops do not tell enough about their Wayland windows, and Glim says what helps."""
         self.glim()
         warning = self.until(lambda s: s.get("warning"), 2).get("warning", "")
-        if "Xorg" in warning:
-            self.check("asks for the X11 session", True)
+        for advice in ("Xorg session", "X11 session", "niri 25.08 or newer"):
+            if advice in warning:
+                self.check(f"asks for: {advice}", True)
+                return None
+        return warning
+
+    def login_again(self, name):
+        """GNOME reads new extensions at login, so Glim has to be started once before."""
+        warning = self.advised()
+        if warning is None:
             return None
         self.check("asks for a new login", "Log out" in warning, warning)
         self.stop()
@@ -174,6 +188,9 @@ class Session:
         display = next(n for n in range(90, 200) if n not in displays())
         os.environ["DISPLAY"] = f":{display}"
         os.environ["XDG_SESSION_TYPE"] = "x11"
+        settings = Path(os.environ["HOME"]) / ".config"
+        settings.mkdir(exist_ok=True)
+        (settings / "kwinrc").write_text(KWIN["kwinrc"])
         os.environ["XDG_CURRENT_DESKTOP"] = DESKTOP_NAME.get(name, name)
         self.start(["Xvfb", f":{display}", "-screen", "0", f"{WIDTH}x{HEIGHT}x24", "-nolisten", "tcp"])
         for _ in range(100):
@@ -223,8 +240,18 @@ class Session:
 
     def activate(self):
         if self.kind == "x11":
-            # Some window managers do not give the keyboard to a new window, or to the next one after it closes.
+            # Some window managers do not give the keyboard to a new window.
             self.input("move", WIDTH // 2, HEIGHT // 2, "click", 1)
+
+    def settle(self, page):
+        """Some window managers need a while to work through all titles, and then leave the keyboard to nobody."""
+        end = time.monotonic() + 60
+        before = page.words.stat().st_size
+        while page.words.stat().st_size == before and time.monotonic() < end:
+            for aside in range(0, 90, 30):
+                self.input("move", WIDTH // 2 + aside, HEIGHT // 2)
+            time.sleep(.2)
+        self.activate()
 
     def picture(self, what):
         path = Path(os.environ.get("GLIM_PICTURES", os.environ["HOME"])) / f"{self.name}-{what}.png"
@@ -266,12 +293,36 @@ class Session:
                     return page.words.read_text().split()[-1]
         return ""
 
+    def uncovered(self, page):
+        """A place where this page is in front, with room for a few words."""
+        def reacts(x, y):
+            before = page.words.stat().st_size
+            self.input("move", x, y)
+            time.sleep(.04)
+            return page.words.stat().st_size > before
+        for y in range(HEIGHT // 8, HEIGHT, HEIGHT // 10):
+            for x in range(WIDTH // 6, WIDTH - WIDTH // 6, WIDTH // 12):
+                if all(reacts(x + aside, y) for aside in (-WIDTH // 12, WIDTH // 8, 0)):
+                    return x / WIDTH, y / HEIGHT
+        return .5, .5
+
     def look(self, page, area=(.5, .5), keys=(ALT,), seconds=4):
         word = self.seek(page, area)
         self.press(*keys)
         state = self.until(lambda s: s["visible"], seconds)
         state["wanted"] = word
         return state
+
+
+def old(name):
+    """Whether this release is one that Glim cannot read Wayland windows from."""
+    if name not in ("kde", "niri"):
+        return False
+    text = subprocess.run([WAYLAND[name][0][0], "--version"], capture_output=True, text=True).stdout
+    version = [int(n) for n in re.findall(r"\d+", text)[:2]]
+    if name == "kde":
+        os.environ["KDE_SESSION_VERSION"] = str(version[0])
+    return version < ([6, 0] if name == "kde" else [25, 8])
 
 
 def matches(state):
@@ -296,6 +347,8 @@ def session(name):
                 return s.failed
             if os.environ.get("GLIM_LOGS"):
                 s.start(["dbus-monitor", "--session", "interface='org.glim.Desktop'"])
+        elif old(name) and s.advised() is None:
+            return s.failed
         s.kind = kind
         # niri hands the keys of a virtual keyboard to the application without looking at them.
         display = {"WAYLAND_DISPLAY": s.outer} if name == "niri" else {}
@@ -306,18 +359,13 @@ def session(name):
             raise RuntimeError("no fake keyboard on this desktop")
         first = s.page("glim.test.first")
         if name == "gnome":
-            # It opens an overview of all windows a while after the start, except on Ubuntu. Closing it before it
-            # is fully open would leave it stuck.
-            active = lambda: "true" in s.shell("org.freedesktop.DBus.Properties.Get", "org.gnome.Shell",
-                                               "OverviewActive")
-            for _ in range(12):
-                if active():
-                    time.sleep(3)
-                    s.shell("org.freedesktop.DBus.Properties.Set", "org.gnome.Shell", "OverviewActive", "<false>")
-                    time.sleep(1)
+            # It opens an overview of all windows at the end of its start. Closing it earlier would leave it stuck.
+            ready = "Main.layoutManager._startingUp ? 'later' : (Main.overview.hide(), 'ready')"
+            for _ in range(80):
+                if "ready" in s.shell("org.gnome.Shell.Eval", ready):
                     break
                 time.sleep(.5)
-            s.check("shows its windows", not active())
+            time.sleep(1)
         s.glim()
         state = s.look(first)
         s.check(f"looks up a word ({state.get('backend')}, first card after {state['card_open_ms']:.0f} ms)",
@@ -336,13 +384,20 @@ def session(name):
         s.release(ALT)
         # The desktop closes connections that nobody reads.
         subprocess.run(["glim-test-page", "--titles", "60000"], stderr=s.log, timeout=40)
-        s.activate()
+        s.settle(first)
         state = s.look(first)
         s.check("reads after many changes in other windows", matches(state), brief(state))
         s.release(ALT)
         state = s.look(first, keys=(CTRL, ALT), seconds=.7)
         s.check("leaves Ctrl+Alt to others", not state["visible"], brief(state))
         s.release(ALT, CTRL)
+        second = s.page("glim.test.second", 500, 300)
+        state = s.look(first, s.uncovered(first))
+        s.check("reads a window beside the one in use",
+                matches(state) and state["app"].lower().endswith("glim.test.first"), brief(state))
+        s.release(ALT)
+        second.kill()
+        second.wait()
         # Some window managers open a new window behind the one in use.
         first.kill()
         first.wait()
@@ -439,10 +494,12 @@ def main():
                 "WLR_BACKENDS": "headless", "WLR_LIBINPUT_NO_DEVICES": "1", "HYPRLAND_NO_SD_NOTIFY": "1",
                 "QT_FORCE_STDERR_LOGGING": "1",
             }
+            if keep.get("GLIM_LOGS") == "all":
+                environment["QT_LOGGING_RULES"] = "kwin_*.debug=true;KWIN_UTILS.debug=true"
             child = subprocess.Popen(["dbus-run-session", "--", sys.executable, __file__, build, "--inside", name],
                                      env=environment, start_new_session=True)
             try:
-                bad = child.wait(150)
+                bad = child.wait(200)
             except subprocess.TimeoutExpired:
                 print("  FAIL does not finish")
                 bad = True
