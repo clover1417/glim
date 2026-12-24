@@ -114,6 +114,11 @@ Plasma::Plasma(std::function<void()> changed)
         modifiers = d->keys.pressed;
         this->changed();
     };
+    if (qEnvironmentVariableIntValue("KDE_SESSION_VERSION") == 5) {
+        fail("Glim reads Wayland windows from Plasma 6 on. With Plasma 5, choose the X11 session when "
+             "you log in.");
+        return;
+    }
     auto bus = QDBusConnection::sessionBus();
     if (!bus.isConnected())
         return;
