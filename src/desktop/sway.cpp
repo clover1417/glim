@@ -91,7 +91,6 @@ Sway::Sway(std::function<void()> changed) : Overlay(std::move(changed)) {
         running = true;
         survey();
     });
-    settle.setInterval(20);
     settle.setSingleShot(true);
     connect(&settle, &QTimer::timeout, this, [this] {
         if (!looking())
@@ -191,7 +190,13 @@ void Sway::hear(quint32 type, const QByteArray& text) {
         settle.start(change == "focus" ? 0 : 20);
 }
 void Sway::survey() {
-    const auto windows = visible(QJsonDocument::fromJson(request(Tree)).object());
+    const auto tree = QJsonDocument::fromJson(request(Tree));
+    if (!tree.isObject()) {
+        if (running)
+            settle.start(busy);
+        return;
+    }
+    const auto windows = visible(tree.object());
     apps.clear();
     for (const auto& window : windows)
         if (validName(window.name) && !apps.contains(window.name))
@@ -221,7 +226,7 @@ void Sway::watch(bool on) {
         patience.start(std::max(0, delay() - 30));
         nudge.start();
     } else if (!on)
-        settle.start();
+        settle.start(20);
 }
 // Every way to press the modifiers is a shortcut of its own, because the last key is the one
 // that counts.

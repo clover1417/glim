@@ -13,7 +13,7 @@ class Hyprland final : public Desktop {
     bool running = false;
     QByteArray front;
     QByteArray request(const QByteArray& text) const;
-    bool install();
+    void install();
     void hear(const QByteArray& event);
     void survey();
     void ask();
