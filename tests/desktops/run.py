@@ -240,7 +240,7 @@ class Session:
         return child
 
     def activate(self):
-        if self.kind == "x11":
+        if self.kind in ("x11", "gnome"):
             # Some window managers do not give the keyboard to a new window.
             self.input("move", WIDTH // 2, HEIGHT // 2, "click", 1)
 
@@ -325,6 +325,9 @@ def old(name):
     version = [int(n) for n in re.findall(r"\d+", text)[:2]]
     if name == "kde":
         os.environ["KDE_SESSION_VERSION"] = str(version[0])
+        if version[0] == 5:
+            # Its Xwayland crashes on the graphics device of a machine without a graphics card.
+            os.environ["KWIN_COMPOSE"] = "Q"
     return version < ([6, 0] if name == "kde" else [25, 8])
 
 
@@ -333,12 +336,14 @@ def matches(state):
 
 
 def brief(state):
-    keys = ("app", "backend", "word", "wanted", "visible", "expanded", "scans", "source", "warning", "screenshots", "screenshot_error")
+    keys = ("app", "backend", "word", "wanted", "visible", "expanded", "scans", "source", "warning",
+            "screenshots", "screenshot_error")
     return {key: state.get(key) for key in keys}
 
 
 def session(name):
     s = Session(name)
+    aged = old(name)
     try:
         kind = name if WINDOWS else s.wayland(name) if name in WAYLAND else s.x11(name)
         if name == "gnome":
@@ -350,7 +355,7 @@ def session(name):
                 return s.failed
             if os.environ.get("GLIM_LOGS"):
                 s.start(["dbus-monitor", "--session", "interface='org.glim.Desktop'"])
-        elif old(name) and s.advised() is None:
+        elif aged and s.advised() is None:
             return s.failed
         s.kind = kind
         # niri hands the keys of a virtual keyboard to the application without looking at them.
@@ -371,6 +376,7 @@ def session(name):
                     break
                 time.sleep(.5)
             time.sleep(1)
+            s.activate()
         s.glim()
         state = s.look(first)
         s.check(f"looks up a word ({state.get('backend')}, first card after {state['card_open_ms']:.0f} ms)",
@@ -379,7 +385,7 @@ def session(name):
         state = s.until(lambda s: s.get("expanded"), 1.5)
         s.check("Alt+F6 opens the details", state.get("expanded"), brief(state))
         s.input("down", F8, "wait", 40, "up", F8)
-        state = s.until(lambda s: s.get("screenshots"), 3)
+        state = s.until(lambda s: s.get("screenshots"), 5)
         s.check("Alt+F8 copies the screen", state.get("screenshots") == 1 and not state["screenshot_error"]
                 and (kind not in ("x11", "windows") or s.picture("copied")), brief(state))
         state = s.release(ALT)
@@ -502,8 +508,6 @@ def main():
                 "WLR_BACKENDS": "headless", "WLR_LIBINPUT_NO_DEVICES": "1", "HYPRLAND_NO_SD_NOTIFY": "1",
                 "WLR_RENDERER": "pixman",
                 "QT_FORCE_STDERR_LOGGING": "1",
-                # Xwayland 23.2 crashes on the graphics device of a machine without a graphics card.
-                "XWAYLAND_NO_GLAMOR": "1",
             }
             if keep.get("GLIM_LOGS") == "all":
                 environment["QT_LOGGING_RULES"] = "kwin_*.debug=true;KWIN_UTILS.debug=true"

@@ -164,6 +164,11 @@ class Gnome : public Device {
     void key(uint32_t code, bool down) override {
         call("NotifyKeyboardKeycode", {code, down});
     }
+    void click(int) override {
+        constexpr int left = 0x110;
+        call("NotifyPointerButton", {left, true});
+        call("NotifyPointerButton", {left, false});
+    }
     void sync() override {}
 };
 int main(int argc, char** argv) {
