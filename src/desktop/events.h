@@ -2,6 +2,9 @@
 #include <QLocalSocket>
 #include <QTimer>
 namespace glim {
+// A desktop with much to do can leave a question unanswered. This is when to ask again, in
+// milliseconds.
+constexpr int busy = 100;
 // Where a desktop announces its changes. Desktops hang up on a program that falls behind, for
 // example after a pause or when titles change all the time, so this calls again.
 class Events final : public QLocalSocket {
