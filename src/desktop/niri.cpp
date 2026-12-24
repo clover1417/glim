@@ -123,23 +123,23 @@ Niri::Niri(std::function<void()> changed) : Overlay(std::move(changed)) {
     });
     connect(&events, &QLocalSocket::disconnected, this, [this] {
         running = false;
-        modifiers = {};
         focus({});
     });
-    settle.setInterval(20);
+    connect(&events, &QLocalSocket::connected, this, [this] {
+        events.write("\"EventStream\"\n");
+        running = true;
+        survey();
+    });
     settle.setSingleShot(true);
     connect(&settle, &QTimer::timeout, this, &Niri::survey);
-    events.connectToServer(qEnvironmentVariable("NIRI_SOCKET"));
-    running = events.waitForConnected(500);
-    if (!running)
+    events.call();
+    if (!events.waitForConnected(500))
         return;
-    events.write("\"EventStream\"\n");
     QDBusConnection::sessionBus().connect(service, path, api, "KeyEvent", this,
                                           SLOT(key(bool, uint, uint, uint, ushort)));
     keyboard = call("WatchKeyboard");
     if (!keyboard)
         fail("Glim needs niri 25.08 or newer, started as a session");
-    survey();
 }
 Niri::~Niri() {
     events.disconnect(this);
@@ -151,7 +151,7 @@ QString Niri::name() const {
     return "niri";
 }
 bool Niri::available() const {
-    return running;
+    return running && keyboard;
 }
 bool Niri::reportsKeys() const {
     return keyboard;
@@ -178,13 +178,20 @@ void Niri::hear(const QByteArray& event) {
         settle.start(20);
 }
 void Niri::survey() {
-    const auto windows = request("Windows").toArray();
+    const auto list = request("Windows"), workspaces = request("Workspaces"),
+               outputs = request("Outputs");
+    if (!list.isArray() || !workspaces.isArray() || !outputs.isObject()) {
+        if (running)
+            settle.start(busy);
+        return;
+    }
+    const auto windows = list.toArray();
     apps.clear();
     for (const auto& window : windows)
         if (const auto name = window.toObject()["app_id"].toString();
             validName(name) && !apps.contains(name))
             apps << name;
-    place(visible(windows, request("Workspaces").toArray(), request("Outputs").toObject()));
+    place(visible(windows, workspaces.toArray(), outputs.toObject()));
 }
 // niri tells about every key. Only the modifiers and the keys of Glim are looked at.
 void Niri::key(bool released, uint state, uint symbol, uint, ushort) {

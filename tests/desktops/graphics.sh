@@ -5,9 +5,10 @@ set -euo pipefail
 if ! modprobe vgem 2> /dev/null; then
     release=$(uname -r)
     folder=$(mktemp -d)
-    for name in vgem_drv.c vgem_drv.h vgem_fence.c; do
-        curl -fsSL --retry 3 -o "$folder/$name" \
-            "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/drivers/gpu/drm/vgem/$name?h=v${release%.*}"
+    # Linux 6.15 moved the device to a bus that the libraries of Debian 13 do not know.
+    for file in vgem_drv.c@v6.14 vgem_drv.h@v6.14 "vgem_fence.c@v${release%.*}"; do
+        curl -fsSL --retry 3 -o "$folder/${file%@*}" \
+            "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/drivers/gpu/drm/vgem/${file%@*}?h=${file#*@}"
     done
     printf 'obj-m := vgem.o\nvgem-y := vgem_drv.o vgem_fence.o\n' > "$folder/Kbuild"
     make -C "/lib/modules/$release/build" M="$folder" modules

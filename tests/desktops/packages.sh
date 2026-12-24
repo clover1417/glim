@@ -2,17 +2,17 @@
 # Installs on this distribution: "libraries" to build Glim, the "desktops" to test, or both for "build".
 set -e
 . /etc/os-release
-case "$ID" in
-arch)
+case " $ID $ID_LIKE " in
+*" arch "*)
     libraries="gcc cmake ninja ccache pkgconf wayland wayland-protocols qt6-base qt6-declarative qt6-wayland
         kglobalaccel kguiaddons kstatusnotifieritem kirigami kirigami-addons qqc2-desktop-style layer-shell-qt tesseract
         tesseract-data-eng libxcb xcb-util-keysyms xcb-util-wm libxkbcommon"
     desktops="python python-dbusmock noto-fonts ttf-dejavu dbus mesa xorg-server-xvfb xorg-xwayland
-        xfwm4 cinnamon marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm
+        xfwm4 cinnamon marco mate-settings-daemon openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm
         kwin gnome-shell sway niri hyprland xwayland-satellite"
     install="pacman -Syu --noconfirm --needed"
     ;;
-debian | ubuntu | linuxmint)
+*" debian "* | *" ubuntu "*)
     export DEBIAN_FRONTEND=noninteractive
     libraries="git ca-certificates g++ cmake ninja-build ccache pkg-config libwayland-dev libwayland-bin
         qt6-base-dev qt6-declarative-dev qt6-wayland qt6-declarative-dev-tools libqt6sql6-sqlite
@@ -21,28 +21,33 @@ debian | ubuntu | linuxmint)
         libxcb-xtest0-dev libxkbcommon-dev qml6-module-qttest qml6-module-org-kde-kirigami qml6-module-org-kde-desktop
         qml6-module-org-kde-kirigamiaddons-formcard qml6-module-qtquick-controls qml6-module-qtquick-layouts"
     desktops="python3 python3-dbusmock fonts-noto-core dbus dbus-x11 libgl1-mesa-dri xvfb xwayland libcap2-bin
-        libglib2.0-bin xfwm4 cinnamon marco openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm
-        kwin-wayland gnome-shell sway"
+        libglib2.0-bin xfwm4 cinnamon marco mate-settings-daemon openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm
+        kwin-wayland kwin-common gnome-shell sway"
     install="apt-get install -y --no-install-recommends"
     apt-get update
+    # The X11 session of Plasma, where it still exists.
+    ! apt-cache show kwin-x11 > /dev/null 2>&1 || desktops="$desktops kwin-x11"
     ;;
-fedora)
+*" fedora "*)
     libraries="git gcc-c++ cmake ninja-build ccache pkgconf-pkg-config wayland-devel qt6-qtbase-devel
         qt6-qtdeclarative-devel qt6-qtwayland kf6-kglobalaccel-devel kf6-kguiaddons-devel
         kf6-kstatusnotifieritem-devel kf6-kirigami-devel kf6-kirigami-addons-devel kf6-qqc2-desktop-style
         layer-shell-qt-devel tesseract-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel"
     desktops="python3 python3-dbusmock google-noto-sans-fonts dbus-daemon mesa-dri-drivers
         xorg-x11-server-Xvfb xorg-x11-server-Xwayland libcap
-        xfwm4 cinnamon marco openbox i3 bspwm icewm fluxbox herbstluftwm kwin gnome-shell sway niri xwayland-satellite"
+        xfwm4 cinnamon cinnamon-settings-daemon gcr3 marco mate-settings-daemon openbox i3 bspwm icewm fluxbox herbstluftwm
+        kwin gnome-shell sway niri xwayland-satellite"
     install="dnf install -y --setopt=install_weak_deps=False"
     ;;
-opensuse*)
+*" opensuse"*)
     libraries="git gcc-c++ cmake ninja ccache pkgconf gzip tar wayland-devel qt6-base-devel qt6-declarative-devel
         qt6-wayland qt6-declarative-tools qt6-sql-sqlite kf6-kglobalaccel-devel kf6-kguiaddons-devel
         kf6-kstatusnotifieritem-devel kf6-kirigami-devel kirigami-addons6-devel kf6-qqc2-desktop-style
-        layer-shell-qt6-devel tesseract-ocr-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel"
+        layer-shell-qt6-devel tesseract-ocr-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel
+        libcurl-devel"
     desktops="python3 python3-python-dbusmock google-noto-sans-fonts dbus-1-daemon Mesa-dri xorg-x11-server-Xvfb
-        xwayland libcap-progs xfwm4 marco openbox i3 icewm fluxbox kwin6 gnome-shell sway niri xwayland-satellite"
+        xwayland libcap-progs xfwm4 marco marco-themes mate-settings-daemon openbox i3 icewm fluxbox kwin6 gnome-shell sway niri
+        xwayland-satellite"
     install="zypper --non-interactive install --no-recommends"
     ;;
 *)

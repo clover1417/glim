@@ -78,7 +78,7 @@ QVector<Window> Hyprland::visible(const QJsonArray& clients, const QJsonArray& m
 Hyprland::Hyprland(std::function<void()> changed)
     : Desktop(std::move(changed)), folder(qEnvironmentVariable("XDG_RUNTIME_DIR") + "/hypr/" +
                                           qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE") + "/"),
-      pixels(std::make_shared<WaylandCapture>()) {
+      events(folder + ".socket2.sock"), pixels(std::make_shared<WaylandCapture>()) {
     connect(&events, &QLocalSocket::readyRead, this, [this] {
         while (events.canReadLine())
             hear(events.readLine().trimmed());
@@ -88,17 +88,15 @@ Hyprland::Hyprland(std::function<void()> changed)
         modifiers = {};
         focus({});
     });
+    connect(&events, &QLocalSocket::connected, this, &Hyprland::install);
     pace.setInterval(8);
     pace.setTimerType(Qt::PreciseTimer);
     connect(&pace, &QTimer::timeout, this, &Hyprland::ask);
     // Closing or moving a window announces several changes at once.
-    settle.setInterval(20);
     settle.setSingleShot(true);
     connect(&settle, &QTimer::timeout, this, &Hyprland::survey);
-    events.connectToServer(folder + ".socket2.sock", QIODevice::ReadOnly);
-    running = events.waitForConnected(500) && install();
-    if (running)
-        survey();
+    events.call();
+    events.waitForConnected(500);
 }
 Hyprland::~Hyprland() {
     events.disconnect(this);
@@ -128,15 +126,22 @@ QByteArray Hyprland::request(const QByteArray& text) const {
             answer += socket.readAll();
     return answer + socket.readAll();
 }
-bool Hyprland::install() {
+void Hyprland::install() {
     QFile script(":/assets/hyprland.lua");
-    if (!script.open(QIODevice::ReadOnly))
-        return false;
+    if (events.state() != QLocalSocket::ConnectedState || !script.open(QIODevice::ReadOnly))
+        return;
     const auto answer = request("repl " + script.readAll()).trimmed();
-    if (answer.split(' ').size() == 3)
-        return true;
-    fail("Glim needs Hyprland 0.56 or newer with a Lua configuration");
-    return false;
+    running = answer.split(' ').size() == 3;
+    if (answer.isEmpty())
+        QTimer::singleShot(busy, this, &Hyprland::install);
+    else if (!running)
+        fail("Glim needs Hyprland 0.56 or newer with a Lua configuration");
+    front.clear();
+    close();
+    if (running) {
+        survey();
+        ask();
+    }
 }
 void Hyprland::hear(const QByteArray& event) {
     const auto split = event.indexOf(">>");
@@ -151,18 +156,24 @@ void Hyprland::hear(const QByteArray& event) {
         ask();
     } else if (kind == "configreloaded") {
         // The new configuration starts without anything Glim had added.
-        running = install();
-        close();
-        survey();
-    } else if (kind == "activewindowv2")
-        survey();
-    else if (!kind.startsWith("windowtitle") && kind != "activewindow" && kind != "activelayout" &&
-             kind != "submap" && kind != "screencast" && kind != "screencastv2")
-        settle.start();
+        install();
+    } else if (kind == "activewindowv2") {
+        // This also comes with every new title.
+        if (std::exchange(front, text) != text)
+            survey();
+    } else if (!kind.startsWith("windowtitle") && kind != "activewindow" && kind != "activelayout" &&
+               kind != "submap" && kind != "screencast" && kind != "screencastv2")
+        settle.start(20);
 }
 void Hyprland::survey() {
-    const auto clients = QJsonDocument::fromJson(request("j/clients")).array(),
-               monitors = QJsonDocument::fromJson(request("j/monitors")).array();
+    const auto windows = QJsonDocument::fromJson(request("j/clients")),
+               screens = QJsonDocument::fromJson(request("j/monitors"));
+    if (!windows.isArray() || !screens.isArray()) {
+        if (running)
+            settle.start(busy);
+        return;
+    }
+    const auto clients = windows.array(), monitors = screens.array();
     area = {};
     for (const auto& monitor : monitors)
         area |= areaOf(monitor.toObject());
@@ -175,8 +186,12 @@ void Hyprland::survey() {
 }
 void Hyprland::ask() {
     const auto words = request("repl return glim.look()").trimmed().split(' ');
-    if (words.size() == 3)
+    if (words.size() == 3) {
+        if (!looking())
+            pace.stop();
         look(words[0].toInt(), {words[1].toInt(), words[2].toInt()});
+    } else if (running)
+        pace.start();
 }
 void Hyprland::watch(bool on) {
     if (!on) {

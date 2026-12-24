@@ -1,11 +1,13 @@
 // A keyboard and a pointer for private test sessions, driven by words on the standard input:
-// move X Y, down CODE, up CODE, wait MS, sync. The codes are those of linux/input-event-codes.h.
+// move X Y, down CODE, up CODE, click BUTTON, wait MS, sync. The codes are those of
+// linux/input-event-codes.h.
 #include "fake-input.h"
 #include "virtual-input.h"
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
+#include <QSize>
 #include <iostream>
 #include <memory>
 #include <sys/mman.h>
@@ -18,8 +20,13 @@ struct Device {
     virtual bool ready() const = 0;
     virtual void move(int x, int y) = 0;
     virtual void key(uint32_t code, bool down) = 0;
+    virtual void click(int) {}
     virtual void sync() = 0;
 };
+const QSize screen = [] {
+    const auto size = qgetenv("INPUT_SIZE").split('x');
+    return QSize(size.value(0).toInt(), size.value(1).toInt());
+}();
 class X11 : public Device {
     xcb_connection_t* c = xcb_connect(nullptr, nullptr);
     void send(uint8_t type, uint8_t detail, int x = 0, int y = 0) {
@@ -38,14 +45,17 @@ class X11 : public Device {
     void key(uint32_t code, bool down) override {
         send(down ? XCB_KEY_PRESS : XCB_KEY_RELEASE, uint8_t(code + 8));
     }
+    void click(int button) override {
+        send(XCB_BUTTON_PRESS, uint8_t(button));
+        send(XCB_BUTTON_RELEASE, uint8_t(button));
+    }
     void sync() override {
         free(xcb_get_input_focus_reply(c, xcb_get_input_focus(c), nullptr));
     }
 };
 class Wayland : public Device {
-    wl_display* display = wl_display_connect(qgetenv("INPUT_DISPLAY").isEmpty()
-                                                 ? nullptr
-                                                 : qgetenv("INPUT_DISPLAY").constData());
+    wl_display* display = wl_display_connect(
+        qgetenv("INPUT_DISPLAY").isEmpty() ? nullptr : qgetenv("INPUT_DISPLAY").constData());
     wl_seat* seat = nullptr;
     org_kde_kwin_fake_input* kwin = nullptr;
     zwp_virtual_keyboard_manager_v1* keyboards = nullptr;
@@ -53,9 +63,9 @@ class Wayland : public Device {
     zwp_virtual_keyboard_v1* keyboard = nullptr;
     zwlr_virtual_pointer_v1* pointer = nullptr;
     xkb_state* state = nullptr;
-    const QList<QByteArray> size = qgetenv("INPUT_SIZE").split('x');
     uint32_t now = 0;
-    static void add(void* data, wl_registry* registry, uint32_t id, const char* name, uint32_t version) {
+    static void add(void* data, wl_registry* registry, uint32_t id, const char* name,
+                    uint32_t version) {
         auto& self = *static_cast<Wayland*>(data);
         const auto take = [&]<typename T>(T*& slot, const wl_interface& type, uint32_t most) {
             if (!strcmp(name, type.name))
@@ -96,10 +106,11 @@ class Wayland : public Device {
     }
     void move(int x, int y) override {
         if (kwin)
-            org_kde_kwin_fake_input_pointer_motion_absolute(kwin, wl_fixed_from_int(x), wl_fixed_from_int(y));
+            org_kde_kwin_fake_input_pointer_motion_absolute(kwin, wl_fixed_from_int(x),
+                                                            wl_fixed_from_int(y));
         else {
-            zwlr_virtual_pointer_v1_motion_absolute(pointer, ++now, x, y, size.value(0, "1920").toInt(),
-                                                    size.value(1, "1080").toInt());
+            zwlr_virtual_pointer_v1_motion_absolute(pointer, ++now, x, y, screen.width(),
+                                                    screen.height());
             zwlr_virtual_pointer_v1_frame(pointer);
         }
         wl_display_flush(display);
@@ -110,8 +121,8 @@ class Wayland : public Device {
         else {
             zwp_virtual_keyboard_v1_key(keyboard, ++now, code, down);
             xkb_state_update_key(state, code + 8, down ? XKB_KEY_DOWN : XKB_KEY_UP);
-            zwp_virtual_keyboard_v1_modifiers(keyboard, xkb_state_serialize_mods(state, XKB_STATE_MODS_DEPRESSED),
-                                              0, 0, 0);
+            zwp_virtual_keyboard_v1_modifiers(
+                keyboard, xkb_state_serialize_mods(state, XKB_STATE_MODS_DEPRESSED), 0, 0, 0);
         }
         wl_display_flush(display);
     }
@@ -145,8 +156,10 @@ class Gnome : public Device {
         return !session.isEmpty();
     }
     void move(int x, int y) override {
-        call("NotifyPointerMotionRelative", {-10000., -10000.});
-        call("NotifyPointerMotionRelative", {double(x), double(y)});
+        // The corner at the top left would open the overview.
+        call("NotifyPointerMotionRelative", {10000., 10000.});
+        call("NotifyPointerMotionRelative",
+             {double(x + 1 - screen.width()), double(y + 1 - screen.height())});
     }
     void key(uint32_t code, bool down) override {
         call("NotifyKeyboardKeycode", {code, down});
@@ -172,7 +185,9 @@ int main(int argc, char** argv) {
         if (word == "move") {
             std::cin >> y;
             device->move(x, y);
-        } else if (word == "wait")
+        } else if (word == "click")
+            device->click(x);
+        else if (word == "wait")
             usleep(x * 1000);
         else if (word == "sync") {
             device->sync();

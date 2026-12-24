@@ -99,8 +99,8 @@ class Application : public QDBusVirtualObject {
     // A second window of the same size takes the focus.
     void openFront() {
         add("/front", "/application", 23, {0, 0, 1200, 700});
-        add("/front-page", "/front", 95, {20, 121, 1160, 560});
-        write("/greeting", "/front-page", "Terminal session", {280, 205});
+        add("/front_page", "/front", 95, {20, 121, 1160, 560});
+        write("/greeting", "/front_page", "Terminal session", {280, 205});
     }
     void add(const QString& path, const QString& parent, uint role, QRect box) {
         objects[path] = {parent, {}, role, box, {}};

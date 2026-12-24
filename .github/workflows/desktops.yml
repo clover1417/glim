@@ -7,8 +7,8 @@ on:
         description: Systems to test, separated by spaces
         default: arch debian fedora ubuntu opensuse mint ubuntu-24.04 debian-12 leap windows
       desktops:
-        description: Desktops to start. Those that are not installed are skipped.
-        default: xfce cinnamon mate lxqt i3 awesome bspwm icewm fluxbox herbstluftwm kde gnome sway niri hyprland
+        description: Desktops to start. Those that are not installed are skipped. Hyprland needs a graphics card.
+        default: xfce cinnamon mate lxqt i3 awesome bspwm icewm fluxbox herbstluftwm plasma-x11 kde gnome sway niri
       logs:
         description: How much of the log of a failed desktop to print
         type: choice
@@ -141,7 +141,7 @@ jobs:
       - name: Build
         run: |
           docker exec system cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          docker exec system cmake --build build
+          docker exec system cmake --build build -- -k 0
           sudo chmod -R a+rX .ccache build
       - uses: actions/cache/save@v6
         if: ${{ !cancelled() }}

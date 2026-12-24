@@ -10,17 +10,24 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QStandardPaths>
-#include <QThread>
 namespace glim {
 namespace {
 const QString shell = "org.gnome.Shell", path = "/org/glim/Desktop", api = "org.glim.Desktop",
               service = "org.glim.Reader", identity = "glim@clover1417.github.io";
-constexpr int version = 1;
+constexpr int version = 1, oldest = 46;
 constexpr const char* names[] = {"hold", "expand", "copy", "print", "region"};
 QDBusMessage call(const QString& method, const QVariantList& arguments = {}) {
     auto message = QDBusMessage::createMethodCall(shell, path, api, method);
     message.setArguments(arguments);
     return QDBusConnection::sessionBus().call(message, QDBus::Block, 1000);
+}
+int shellRelease() {
+    auto message = QDBusMessage::createMethodCall(shell, "/org/gnome/Shell",
+                                                  "org.freedesktop.DBus.Properties", "Get");
+    message.setArguments({shell, "ShellVersion"});
+    const auto answer = QDBusConnection::sessionBus().call(message, QDBus::Block, 1000);
+    const auto text = answer.arguments().value(0).value<QDBusVariant>().variant().toString();
+    return text.section('.', 0, 0).toInt();
 }
 QImage picture(const QDBusMessage& answer, QString& error) {
     const auto image = QImage::fromData(answer.arguments().value(0).toByteArray(), "PNG");
@@ -53,7 +60,17 @@ bool Gnome::install() {
         QFile source(QString(":/assets/gnome/") + name), copy(folder.filePath(name));
         if (!source.open(QIODevice::ReadOnly))
             return false;
-        const auto text = source.readAll();
+        auto text = source.readAll();
+        if (name == QLatin1String("metadata.json")) {
+            // GNOME refuses an extension that does not name its release, also after an update.
+            auto about = QJsonDocument::fromJson(text).object();
+            auto releases = about["shell-version"].toArray();
+            const auto current = QString::number(shellRelease());
+            if (!releases.contains(current))
+                releases.append(current);
+            about["shell-version"] = releases;
+            text = QJsonDocument(about).toJson();
+        }
         if (copy.open(QIODevice::ReadOnly) && copy.readAll() == text)
             continue;
         copy.close();
@@ -76,30 +93,37 @@ Gnome::Gnome(std::function<void()> changed) : Desktop(std::move(changed)) {
         fail("Another Glim is running");
         return;
     }
+    bus.connect(shell, path, api, "Ready", this, SLOT(greeted()));
     bus.connect(shell, path, api, "Keys", this, SLOT(keys(int, int, int)));
     bus.connect(shell, path, api, "Windows", this, SLOT(windows(QString)));
     bus.connect(shell, path, api, "Pressed", this, SLOT(pressed(QString, bool)));
     connectShell();
 }
 void Gnome::connectShell() {
-    // The extension learns about this program's name a moment after the name is taken.
-    QDBusMessage answer;
-    for (int attempt = 0; attempt < 10; ++attempt) {
-        answer = call("Open");
-        if (answer.errorName() != "org.freedesktop.DBus.Error.AccessDenied")
-            break;
-        QThread::msleep(20);
-    }
+    const auto answer = call("Open");
     ready =
         answer.type() == QDBusMessage::ReplyMessage && answer.arguments().value(0).toInt() == version;
-    if (ready)
-        return;
+    // The extension greets as soon as it knows this program's name.
+    if (ready || answer.errorName() == "org.freedesktop.DBus.Error.AccessDenied")
+        return fail({});
+    if (const int found = shellRelease(); found && found < oldest)
+        return fail(
+            QString("Glim reads Wayland windows from GNOME %1 on. With GNOME %2, choose the Xorg "
+                    "session when you log in.")
+                .arg(oldest)
+                .arg(found));
     fail(install() ? "Log out and in once. Glim can then read windows on GNOME."
                    : "Glim could not add its extension to GNOME");
+}
+// GNOME starts its extensions late at login, and again after every unlock of the screen.
+void Gnome::greeted() {
+    close();
+    connectShell();
 }
 Gnome::~Gnome() {
     auto bus = QDBusConnection::sessionBus();
     close();
+    bus.disconnect(shell, path, api, "Ready", this, SLOT(greeted()));
     bus.disconnect(shell, path, api, "Keys", this, SLOT(keys(int, int, int)));
     bus.disconnect(shell, path, api, "Windows", this, SLOT(windows(QString)));
     bus.disconnect(shell, path, api, "Pressed", this, SLOT(pressed(QString, bool)));
@@ -115,7 +139,8 @@ bool Gnome::reportsKeys() const {
     return ready;
 }
 void Gnome::keys(int held, int x, int y) {
-    look(held, {x, y});
+    place = {x, y};
+    look(held, place);
 }
 void Gnome::windows(const QString& text) {
     const auto state = QJsonDocument::fromJson(text.toUtf8()).object();
@@ -147,8 +172,11 @@ void Gnome::pressed(const QString& name, bool down) {
         if (name == QLatin1String(names[chord]))
             fired(Chord(chord), down);
 }
-// The extension reports the pointer by itself while a modifier key is down.
-void Gnome::watch(bool) {}
+// The extension reports the pointer only when a modifier key is pressed and when it moves.
+void Gnome::watch(bool on) {
+    if (on)
+        find(place);
+}
 bool Gnome::grab(Chord chord, const QString& keys) {
     if (chord == Region)
         return false;

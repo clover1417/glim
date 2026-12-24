@@ -46,7 +46,7 @@ Target Screen::resolve(const Config& cfg) {
         warning.clear();
         return desktop->target(cfg, false);
     }
-    const auto own = x->focused(cfg);
+    const auto own = desktop ? x->focused(cfg) : x->pointed(cfg);
     if (own)
         warning.clear();
     if (!desktop) {

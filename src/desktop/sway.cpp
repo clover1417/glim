@@ -6,7 +6,6 @@
 #include <QJsonObject>
 namespace glim {
 namespace {
-constexpr const char* names[] = {"hold", "expand", "copy", "print", "region"};
 constexpr char magic[] = "i3-ipc";
 constexpr int header = 14;
 enum Message : quint32 {
@@ -86,7 +85,12 @@ Sway::Sway(std::function<void()> changed) : Overlay(std::move(changed)) {
         modifiers = {};
         focus({});
     });
-    settle.setInterval(20);
+    connect(&events, &QLocalSocket::connected, this, [this] {
+        buffer.clear();
+        events.write(packed(Subscribe, R"(["window","workspace","output","binding"])"));
+        running = true;
+        survey();
+    });
     settle.setSingleShot(true);
     connect(&settle, &QTimer::timeout, this, [this] {
         if (!looking())
@@ -108,12 +112,8 @@ Sway::Sway(std::function<void()> changed) : Overlay(std::move(changed)) {
         if (knowsPointer() || !run("seat - cursor move 0 0"))
             nudge.stop();
     });
-    events.connectToServer(qEnvironmentVariable("SWAYSOCK"));
-    if (!events.waitForConnected(500))
-        return;
-    events.write(packed(Subscribe, R"(["window","workspace","output","binding"])"));
-    running = true;
-    survey();
+    events.call();
+    events.waitForConnected(500);
 }
 Sway::~Sway() {
     events.disconnect(this);
@@ -162,7 +162,7 @@ void Sway::hear(quint32 type, const QByteArray& text) {
             return;
         }
         const bool down = words[3] == "down";
-        if (words[2] == "keys") {
+        if (listened.contains(words[2])) {
             modifiers = {};
             if (down)
                 for (const auto& part : keys)
@@ -173,15 +173,16 @@ void Sway::hear(quint32 type, const QByteArray& text) {
             this->changed();
             return;
         }
+        const auto chord = Chord(std::ranges::find(taken, words[2]) - taken.begin());
         // The key ends the reports about the modifiers.
-        if (looking() && words[2] != "hold")
+        if (looking() && chord != Hold)
             patience.start(0);
-        for (int chord = 0; chord < Chords; ++chord)
-            if (words[2] == names[chord])
-                return fired(Chord(chord), down);
+        if (chord != Chords)
+            fired(chord, down);
     } else if (type == WorkspaceEvent && change == "reload") {
         // The new configuration starts without anything Glim had added.
         listened.clear();
+        releases.clear();
         keys.clear();
         close();
         survey();
@@ -189,7 +190,13 @@ void Sway::hear(quint32 type, const QByteArray& text) {
         settle.start(change == "focus" ? 0 : 20);
 }
 void Sway::survey() {
-    const auto windows = visible(QJsonDocument::fromJson(request(Tree)).object());
+    const auto tree = QJsonDocument::fromJson(request(Tree));
+    if (!tree.isObject()) {
+        if (running)
+            settle.start(busy);
+        return;
+    }
+    const auto windows = visible(tree.object());
     apps.clear();
     for (const auto& window : windows)
         if (validName(window.name) && !apps.contains(window.name))
@@ -219,7 +226,7 @@ void Sway::watch(bool on) {
         patience.start(std::max(0, delay() - 30));
         nudge.start();
     } else if (!on)
-        settle.start();
+        settle.start(20);
 }
 // Every way to press the modifiers is a shortcut of its own, because the last key is the one
 // that counts.
@@ -237,29 +244,32 @@ void Sway::listen(const QString& chord) {
             listened << spelled(combination.join('+') + side);
     }
     for (const auto& combination : listened)
-        bind(combination, "keys");
+        bind(combination);
 }
 void Sway::forget() {
     for (const auto& combination : std::exchange(listened, {}))
         unbind(combination);
     keys.clear();
 }
-bool Sway::bind(const QString& combination, const QString& word) const {
-    const auto command = QStringLiteral("bindsym --no-warn %1 %2 nop glim %3 %4");
-    return run(command.arg("--no-repeat", combination, word, "down") + "; " +
-               command.arg("--release", combination, word, "up"));
+bool Sway::bind(const QString& combination) {
+    const auto command = QStringLiteral("bindsym --no-warn %1 %2 nop glim %2 %3");
+    // Sway crashes when the shortcut for letting a key go is removed or replaced while that key is
+    // down. It does nothing by itself, so it stays.
+    if (!releases.contains(combination) && run(command.arg("--release", combination, "up")))
+        releases.insert(combination);
+    return run(command.arg("--no-repeat", combination, "down"));
 }
 void Sway::unbind(const QString& combination) const {
-    run("unbindsym --no-repeat " + combination + "; unbindsym --release " + combination);
+    run("unbindsym --no-repeat " + combination);
 }
 bool Sway::grab(Chord chord, const QString& shortcut) {
     if (chord == Region)
         return false;
     listen(shortcut);
     taken[chord] = spelled(shortcut);
-    return bind(taken[chord], names[chord]);
+    return bind(taken[chord]);
 }
 void Sway::drop(Chord chord) {
-    unbind(taken[chord]);
+    unbind(std::exchange(taken[chord], {}));
 }
 } // namespace glim

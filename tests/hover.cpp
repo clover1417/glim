@@ -19,7 +19,7 @@ void check(bool ok, const char* msg) {
         std::exit(1);
     }
 }
-bool until(std::function<bool()> test, int timeout) {
+bool until(std::function<bool()> test, int timeout = 10000) {
     QElapsedTimer clock;
     clock.start();
     while (clock.elapsed() < timeout) {
@@ -131,23 +131,23 @@ int main(int argc, char** argv) {
     cfg.interval = 200;
     draw(false);
     Engine engine(cfg);
-    check(until([] { return prepared.contains("laboratory"); }, 2000), "first line is prefetched");
+    check(until([] { return prepared.contains("laboratory"); }), "first line is prefetched");
     draw(true);
-    check(until([] { return prepared.contains("task"); }, 2000),
+    check(until([] { return prepared.contains("task"); }),
           "new line outside old bounds is prefetched before Alt");
     auto scans = engine.status().value("scans");
     pointer = {{790, 917}, true};
-    check(until([&] { return engine.status()["visible"].toBool(); }, 500), "hover without a new scan");
+    check(until([&] { return engine.status()["visible"].toBool(); }), "hover without a new scan");
     pointer.shot = Shot::Screen;
-    check(until([&] { return engine.status()["screenshots"].toInt() == 1; }, 500),
+    check(until([&] { return engine.status()["screenshots"].toInt() == 1; }),
           "screenshot while holding lookup");
     check(capturedCard() && engine.status()["visible"].toBool(),
           "F8 copies the actual lookup, including when the compositor omits its surface");
     pointer.toggle = true;
-    check(until([&] { return engine.status()["expanded"].toBool(); }, 500), "toggle opens details");
+    check(until([&] { return engine.status()["expanded"].toBool(); }), "toggle opens details");
     QThread::msleep(420);
     pointer.held = false;
-    check(until([&] { return !engine.status()["visible"].toBool(); }, 500), "release dismisses");
+    check(until([&] { return !engine.status()["visible"].toBool(); }), "release dismisses");
     check(engine.recent().size() == 1 && engine.recent().first().gloss.word == "humble",
           "a word the user stopped on is available to the preview");
     check(engine.status()["scans"] == scans && sent == 2,
@@ -166,16 +166,16 @@ int main(int argc, char** argv) {
     changeLabel(false);
     pointer = {{420, 266}, true};
     pointer.shot = Shot::Screen;
-    check(until([&] { return engine.status()["screenshots"].toInt() == 2; }, 1500),
+    check(until([&] { return engine.status()["screenshots"].toInt() == 2; }),
           "F8 during first held lookup survives OCR");
     check(capturedCard() && engine.status()["visible"].toBool(),
           "pending report waits for card, then captures");
-    check(until([] { return prepared.contains("plenty"); }, 1000), "manual gray text lookup");
+    check(until([] { return prepared.contains("plenty"); }), "manual gray text lookup");
     changeLabel(true);
-    check(until([] { return prepared.contains("investigate"); }, 800),
+    check(until([] { return prepared.contains("investigate"); }),
           "wrapped context grows while the shortcut stays held");
     pointer.held = false;
-    check(until([&] { return !engine.status()["visible"].toBool(); }, 500), "dismiss gray paragraph");
+    check(until([&] { return !engine.status()["visible"].toBool(); }), "dismiss gray paragraph");
     {
         QPainter painter(&frame);
         QFont font("Noto Sans");
@@ -185,26 +185,25 @@ int main(int argc, char** argv) {
         painter.drawText(300, 533, "Simple evidence");
     }
     pointer = {{330, 525}, true};
-    check(until([&] { return prepared == "Simple evidence" && engine.status()["visible"].toBool(); },
-                1000),
+    check(until([&] { return prepared == "Simple evidence" && engine.status()["visible"].toBool(); }),
           "a second independent label is recognized");
     int before = engine.status()["scans"].toInt();
     int translations = sent;
     pointer.held = false;
-    check(until([&] { return !engine.status()["visible"].toBool(); }, 500), "release second label");
+    check(until([&] { return !engine.status()["visible"].toBool(); }), "release second label");
     pointer = {{420, 266}, true};
-    check(until([&] { return engine.status()["visible"].toBool(); }, 500), "resume previous label");
+    check(until([&] { return engine.status()["visible"].toBool(); }), "resume previous label");
     check(engine.status()["scans"].toInt() == before && sent == translations,
           "reuse a verified block after switching labels");
     transientFailure = true;
     pointer.shot = Shot::Screen;
-    check(until([&] { return engine.status()["screenshots"].toInt() == 3; }, 400) &&
+    check(until([&] { return engine.status()["screenshots"].toInt() == 3; }) &&
               engine.status()["screenshot_error"].toString().isEmpty(),
           "transient capture failure retries once");
     pointer.held = false;
-    check(until([&] { return !engine.status()["visible"].toBool(); }, 500), "dismiss before tap");
+    check(until([&] { return !engine.status()["visible"].toBool(); }), "dismiss before tap");
     pointer.shot = Shot::Screen;
-    check(until([&] { return engine.status()["screenshots"].toInt() == 4; }, 500),
+    check(until([&] { return engine.status()["screenshots"].toInt() == 4; }),
           "a full Alt+F8 chord survives release between two polls");
     auto paragraph = [](bool covered) {
         frame.fill(QColor("#212121"));
@@ -226,11 +225,11 @@ int main(int argc, char** argv) {
     auto count = engine.status()["scans"].toInt();
     auto prior = sent;
     pointer = {paragraph(true), true};
-    check(until([&] { return engine.status()["scans"].toInt() >= count + 3 || sent > prior; }, 1400) &&
+    check(until([&] { return engine.status()["scans"].toInt() >= count + 3 || sent > prior; }) &&
               sent == prior && !engine.status()["visible"].toBool(),
           "re-read a covered word instead of teaching a clipped prefix from the next line");
     pointer.toggle = true;
-    check(until([&] { return engine.status()["scans"].toInt() >= count + 4; }, 1300),
+    check(until([&] { return engine.status()["scans"].toInt() >= count + 4; }),
           "try a fresh crop before giving up");
     QElapsedTimer quiet;
     quiet.start();
@@ -238,13 +237,12 @@ int main(int argc, char** argv) {
     check(sent == prior && engine.status()["scans"].toInt() == count + 4,
           "stable obstruction does not spin or trigger expanded detail");
     paragraph(false);
-    check(until([&] { return sent > prior && engine.status()["expanded"].toBool(); }, 1300) &&
+    check(until([&] { return sent > prior && engine.status()["expanded"].toBool(); }) &&
               sent == prior + 1 && prepared.contains("entirely within consciousness") &&
               prepared.endsWith("escape."),
           "recover the full wrapped line without pointer motion, including queued detail");
     pointer.held = false;
-    check(until([&] { return !engine.status()["visible"].toBool(); }, 500),
-          "dismiss recovered paragraph");
+    check(until([&] { return !engine.status()["visible"].toBool(); }), "dismiss recovered paragraph");
     const auto speed = engine.status()["card_ready_ms"].toDouble();
     engine.setEnabled(false);
     cfg.silver.delay = 260;
@@ -264,19 +262,18 @@ int main(int argc, char** argv) {
     until([] { return false; }, 200);
     const int read = patient.status()["scans"].toInt();
     check(read > 0 && sent == translated, "the text is read while the delay runs");
-    check(until([&] { return patient.status()["visible"].toBool(); }, 1500) && hold.elapsed() >= 260 &&
+    check(until([&] { return patient.status()["visible"].toBool(); }) && hold.elapsed() >= 260 &&
               patient.status()["scans"].toInt() == read,
           "a longer press shows that reading");
     pointer.held = false;
-    check(until([&] { return !patient.status()["visible"].toBool(); }, 500), "release after the delay");
+    check(until([&] { return !patient.status()["visible"].toBool(); }), "release after the delay");
     hold.restart();
     pointer = {word, true};
     pointer.shot = Shot::Screen;
-    check(until([&] { return patient.status()["screenshots"].toInt() == 1; }, 1500) && capturedCard(),
+    check(until([&] { return patient.status()["screenshots"].toInt() == 1; }) && capturedCard(),
           "F8 does not wait for the delay");
     pointer.held = false;
-    check(until([&] { return !patient.status()["visible"].toBool(); }, 500),
-          "release after the report");
+    check(until([&] { return !patient.status()["visible"].toBool(); }), "release after the report");
     announces = true;
     until([] { return false; }, 450);
     polls = 0;

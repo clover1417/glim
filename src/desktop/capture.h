@@ -1,5 +1,6 @@
 #pragma once
 #include <QImage>
+#include <QMutex>
 #include <QString>
 #include <memory>
 namespace glim {
@@ -7,12 +8,14 @@ namespace glim {
 // Safe to call from any thread.
 class WaylandCapture {
     struct Connection;
-    std::unique_ptr<Connection> c;
+    mutable QMutex mutex;
+    mutable std::unique_ptr<Connection> c;
+    // The desktop can have closed the last connection.
+    void connect() const;
 
   public:
     WaylandCapture();
     ~WaylandCapture();
-    bool windows() const;
     // The identifier is the one from ext-foreign-toplevel-list-v1.
     QImage window(const QString& identifier, QString& error) const;
     // A whole screen, or a part of it, measured like a screen of this size.

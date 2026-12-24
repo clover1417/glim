@@ -5,6 +5,7 @@ namespace glim {
 class Gnome final : public Desktop {
     Q_OBJECT
     bool ready = false;
+    QPoint place;
     void connectShell();
     bool grab(Chord chord, const QString& keys) override;
     void drop(Chord chord) override;
@@ -12,6 +13,7 @@ class Gnome final : public Desktop {
     Capture capture(const Window& window) const override;
 
   private slots:
+    void greeted();
     void keys(int held, int x, int y);
     void windows(const QString& text);
     void pressed(const QString& name, bool down);
