@@ -12,13 +12,14 @@ class Overlay::Sheet final : public QWidget {
     bool event(QEvent* event) override {
         if (event->type() == QEvent::Enter || event->type() == QEvent::MouseMove)
             desktop.enter(this, static_cast<QSinglePointEvent*>(event)->position().toPoint());
-        else if (event->type() == QEvent::KeyPress) {
+        else if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
             static constexpr int modifiers[] = {Qt::Key_Alt,    Qt::Key_AltGr, Qt::Key_Control,
                                                 Qt::Key_Shift,  Qt::Key_Meta,  Qt::Key_Super_L,
                                                 Qt::Key_Super_R};
-            if (std::ranges::find(modifiers, static_cast<QKeyEvent*>(event)->key()) ==
-                std::end(modifiers))
-                desktop.typed();
+            const auto* key = static_cast<QKeyEvent*>(event);
+            if (!key->isAutoRepeat() &&
+                std::ranges::find(modifiers, key->key()) == std::end(modifiers))
+                desktop.pressed(key->keyCombination(), event->type() == QEvent::KeyPress);
         }
         return QWidget::event(event);
     }
@@ -79,11 +80,11 @@ void Overlay::watch(bool on) {
     for (const auto& sheet : sheets)
         sheet->show();
 }
-void Overlay::place(QVector<Window> windows) {
+void Overlay::place(QVector<Window> windows, bool ordered) {
     area = {};
     for (const auto* screen : QGuiApplication::screens())
         area |= screen->geometry();
-    arrange(std::move(windows), true);
+    arrange(std::move(windows), ordered);
 }
 std::function<QImage(QRect, QString&)> Overlay::picture() const {
     struct Output {

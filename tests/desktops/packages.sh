@@ -9,7 +9,7 @@ case " $ID $ID_LIKE " in
         tesseract-data-eng libxcb xcb-util-keysyms xcb-util-wm libxkbcommon"
     desktops="python python-dbusmock noto-fonts ttf-dejavu dbus mesa xorg-server-xvfb xorg-xwayland
         xfwm4 cinnamon marco mate-settings-daemon openbox i3-wm awesome bspwm icewm fluxbox herbstluftwm
-        kwin gnome-shell sway niri hyprland xwayland-satellite"
+        kwin gnome-shell sway niri hyprland xwayland-satellite labwc cosmic-comp"
     install="pacman -Syu --noconfirm --needed"
     ;;
 *" debian "* | *" ubuntu "*)
@@ -27,6 +27,7 @@ case " $ID $ID_LIKE " in
     apt-get update
     # The X11 session of Plasma, where it still exists.
     ! apt-cache show kwin-x11 > /dev/null 2>&1 || desktops="$desktops kwin-x11"
+    ! apt-cache show labwc > /dev/null 2>&1 || desktops="$desktops labwc"
     ;;
 *" fedora "*)
     libraries="git gcc-c++ cmake ninja-build ccache pkgconf-pkg-config wayland-devel qt6-qtbase-devel
@@ -36,7 +37,7 @@ case " $ID $ID_LIKE " in
     desktops="python3 python3-dbusmock google-noto-sans-fonts dbus-daemon mesa-dri-drivers
         xorg-x11-server-Xvfb xorg-x11-server-Xwayland libcap
         xfwm4 cinnamon cinnamon-settings-daemon gcr3 marco mate-settings-daemon openbox i3 bspwm icewm fluxbox herbstluftwm
-        kwin gnome-shell sway niri xwayland-satellite"
+        kwin gnome-shell sway niri xwayland-satellite labwc cosmic-comp"
     install="dnf install -y --setopt=install_weak_deps=False"
     ;;
 *" opensuse"*)

@@ -2,6 +2,7 @@
 #include "hyprland.h"
 #include "niri.h"
 #include "plasma.h"
+#include "shared.h"
 #include "sway.h"
 #include <LayerShellQt/Window>
 #include <QGuiApplication>
@@ -23,6 +24,8 @@ std::unique_ptr<Desktop> Desktop::open(std::function<void()> changed) {
         return std::make_unique<Gnome>(std::move(changed));
     if (Plasma::running())
         return std::make_unique<Plasma>(std::move(changed));
+    if (Shared::running())
+        return std::make_unique<Shared>(qEnvironmentVariableIsEmpty("LABWC_PID"), std::move(changed));
     return {};
 }
 bool Desktop::layered() {

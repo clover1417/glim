@@ -50,7 +50,11 @@ WAYLAND = {
     "sway": (["sway", "-c", str(HERE / "sway.conf")], None, "wayland"),
     "niri": (["niri", "-c", str(HERE / "niri.kdl")], "kde", "wayland"),
     "hyprland": (["Hyprland", "--config", str(HERE / "hyprland.lua")], "kde", "wayland"),
+    "labwc": (["labwc"], "kde", "wayland"),
+    "cosmic": (["cosmic-comp"], "kde", "wayland"),
 }
+# These tell programs only about the keys of a real keyboard, which is the one of the outer desktop.
+OUTER_KEYS = ("niri", "labwc", "cosmic")
 # The shortcuts of the outer desktop would never reach the inner one.
 # KWin draws an enlarged pointer into every picture after quick movement, which is all this test does.
 KWIN = {"kwinrc": """[Plugins]
@@ -76,7 +80,7 @@ Window Resize=none,Alt+F8,Resize Window
 # A clear pointer in the format of libXcursor.
 CLEAR = struct.pack("<4s15I2304x", b"Xcur", 16, 0x10000, 1, 0xfffd0002, 24, 28,
                     36, 0xfffd0002, 24, 1, 24, 24, 0, 0, 0)
-DESKTOP_NAME = {"kde": "KDE", "gnome": "GNOME", "hyprland": "Hyprland", "plasma-x11": "KDE"}
+DESKTOP_NAME = {"kde": "KDE", "gnome": "GNOME", "hyprland": "Hyprland", "plasma-x11": "KDE", "cosmic": "COSMIC"}
 
 
 def displays():
@@ -128,6 +132,14 @@ class Session:
                 (pointers / shape).write_bytes(CLEAR)
             # Before Sway 1.9 every program brings its own pointer.
             os.environ["XCURSOR_THEME"] = "clear"
+        if name == "labwc":
+            os.environ["WLR_BACKENDS"] = "wayland"
+        if name == "cosmic":
+            os.environ["COSMIC_BACKEND"] = "winit"
+            # Global shortcuts in X11 applications: Modifiers
+            setting = settings / "cosmic/com.system76.CosmicComp/v1/xwayland_eavesdropping"
+            setting.parent.mkdir(parents=True)
+            setting.write_text("(keyboard: Modifiers, pointer: false)")
         taken = displays()
         sockets = set(self.runtime.glob("wayland-*[0-9]")) | set(self.runtime.glob("glim-test"))
         os.environ["XDG_CURRENT_DESKTOP"] = DESKTOP_NAME.get(name, name)
@@ -143,6 +155,10 @@ class Session:
             raise RuntimeError(f"{command[0]} did not start")
         os.environ["WAYLAND_DISPLAY"] = fresh[0].name
         time.sleep(2)
+        if name == "labwc":
+            os.environ["LABWC_PID"] = str(server.pid)
+            version = subprocess.run(["labwc", "--version"], capture_output=True, text=True).stdout
+            os.environ["LABWC_VER"] = version.split()[1]
         for variable, pattern in (("SWAYSOCK", "sway-ipc.*"), ("NIRI_SOCKET", "niri.*.sock")):
             for path in self.runtime.glob(pattern):
                 os.environ[variable] = str(path)
@@ -358,8 +374,7 @@ def session(name):
         elif aged and s.advised() is None:
             return s.failed
         s.kind = kind
-        # niri hands the keys of a virtual keyboard to the application without looking at them.
-        display = {"WAYLAND_DISPLAY": s.outer} if name == "niri" else {}
+        display = {"WAYLAND_DISPLAY": s.outer} if name in OUTER_KEYS else {}
         s.keyboard = subprocess.Popen(["glim-test-input", kind], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=s.log, text=True, env={**os.environ, **display})
         s.children.append(s.keyboard)
@@ -403,8 +418,10 @@ def session(name):
         s.release(ALT, CTRL)
         second = s.page("glim.test.second", 500, 300)
         state = s.look(first, s.uncovered(first))
+        # labwc does not tell where windows are, so the one in use stands for all.
         s.check("reads a window beside the one in use",
-                matches(state) and state["app"].lower().endswith("glim.test.first"), brief(state))
+                matches(state) and (name == "labwc" or state["app"].lower().endswith("glim.test.first")),
+                brief(state))
         s.release(ALT)
         second.kill()
         second.wait()

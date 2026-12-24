@@ -29,38 +29,11 @@ namespace glim {
 namespace {
 const QString service = "org.freedesktop.a11y.Manager", path = "/org/freedesktop/a11y/Manager",
               api = "org.freedesktop.a11y.KeyboardMonitor";
-enum Mask : uint {
-    ShiftMask = 1,
-    LockMask = 2,
-    ControlMask = 4,
-    AltMask = 8,
-    NumMask = 16,
-    MetaMask = 64
-};
 bool call(const QString& method, const QVariantList& arguments = {}) {
     auto message = QDBusMessage::createMethodCall(service, path, api, method);
     message.setArguments(arguments);
     return QDBusConnection::sessionBus().call(message, QDBus::Block, 500).type() ==
            QDBusMessage::ReplyMessage;
-}
-uint maskOf(uint symbol) {
-    switch (symbol) {
-    case XK_Alt_L:
-    case XK_Alt_R:
-    case XK_Meta_L:
-    case XK_Meta_R:
-        return AltMask;
-    case XK_Control_L:
-    case XK_Control_R:
-        return ControlMask;
-    case XK_Shift_L:
-    case XK_Shift_R:
-        return ShiftMask;
-    case XK_Super_L:
-    case XK_Super_R:
-        return MetaMask;
-    }
-    return 0;
 }
 QRect boxOf(const QJsonValue& corner, const QJsonValue& offset, const QJsonValue& size) {
     return {qRound(corner[0].toDouble() + offset[0].toDouble()),
@@ -196,12 +169,7 @@ void Niri::survey() {
 // niri tells about every key. Only the modifiers and the keys of Glim are looked at.
 void Niri::key(bool released, uint state, uint symbol, uint, ushort) {
     if (const uint own = maskOf(symbol)) {
-        const uint mask = released ? state & ~own : state | own;
-        Qt::KeyboardModifiers now;
-        now.setFlag(Qt::AltModifier, mask & AltMask);
-        now.setFlag(Qt::ControlModifier, mask & ControlMask);
-        now.setFlag(Qt::ShiftModifier, mask & ShiftMask);
-        now.setFlag(Qt::MetaModifier, mask & MetaMask);
+        const auto now = modifiersIn(released ? state & ~own : state | own);
         if (std::exchange(modifiers, now) != now)
             changed();
         return;

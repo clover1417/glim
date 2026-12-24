@@ -2,6 +2,7 @@
 #ifdef Q_OS_LINUX
 #include "desktop/hyprland.h"
 #include "desktop/niri.h"
+#include "desktop/shared.h"
 #include "desktop/sway.h"
 #endif
 #include "lexicon.h"
@@ -119,6 +120,30 @@ void windowsOnNiri() {
           "every application of the workspace is known");
     check(windows[1].rect == QRect(112, 22, 300, 200), "a floating window on niri has its own place");
 }
+void windowsOnSharedDesktops() {
+    const QVector<Shared::Monitor> monitors{{"A", {0, 0, 1536, 864}, 1.25}, {"B", {1536, 0, 800, 600}}};
+    auto windows = Shared::visible({{.id = "1", .name = "one", .title = "", .outputs = {"A"}, .focused = true},
+                                    {.id = "2", .name = "two", .title = "", .outputs = {"A"}, .used = 5},
+                                    {.id = "3", .name = "gone", .title = "", .outputs = {"A"}, .shown = false},
+                                    {.id = "4", .name = "far", .title = "", .outputs = {"B"}}},
+                                   monitors);
+    check(windows.size() == 2 && windows[1].name == "one" && windows[1].surface.focused &&
+              windows[1].rect == monitors[0].area && windows[0].name == "far",
+          "windows without a known place are read as one for each screen");
+    check(windows[1].others == QStringList{"two", "one"}, "every application on the screen is known");
+    windows = Shared::visible(
+        {{.id = "1", .name = "front", .title = "", .outputs = {"B"}, .place = {10, 20, 300, 200}, .used = 9},
+         {.id = "2", .name = "secret", .title = "", .outputs = {"B"}, .place = {200, 100, 300, 200}},
+         {.id = "3", .name = "alone", .title = "", .outputs = {"B"}, .place = {600, 0, 100, 50}}},
+        monitors);
+    check(windows.size() == 3 && windows[2].name == "front" && windows[2].rect == QRect(1546, 20, 300, 200),
+          "a window on COSMIC has its own place, and the one used last is on top");
+    check(windows[2].others == QStringList{"secret"} && windows[1].others.isEmpty(),
+          "a window that touches another one counts for it");
+    check(Shared::allows("(\n    keyboard: Modifiers,\n    pointer: false,\n)") &&
+              !Shared::allows("(keyboard: None, pointer: true)") && !Shared::allows(""),
+          "the setting of COSMIC for the modifier keys");
+}
 #endif
 int main(int argc, char** argv) {
     Q_INIT_RESOURCE(defaults);
@@ -127,6 +152,7 @@ int main(int argc, char** argv) {
     windowsOnHyprland();
     windowsOnSway();
     windowsOnNiri();
+    windowsOnSharedDesktops();
 #endif
     QString err;
     auto source = templateText();
