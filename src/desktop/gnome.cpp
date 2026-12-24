@@ -16,10 +16,10 @@ const QString shell = "org.gnome.Shell", path = "/org/glim/Desktop", api = "org.
               service = "org.glim.Reader", identity = "glim@clover1417.github.io";
 constexpr int version = 1, oldest = 46;
 constexpr const char* names[] = {"hold", "expand", "copy", "print", "region"};
-QDBusMessage call(const QString& method, const QVariantList& arguments = {}) {
+QDBusMessage call(const QString& method, const QVariantList& arguments = {}, int limit = 1000) {
     auto message = QDBusMessage::createMethodCall(shell, path, api, method);
     message.setArguments(arguments);
-    return QDBusConnection::sessionBus().call(message, QDBus::Block, 1000);
+    return QDBusConnection::sessionBus().call(message, QDBus::Block, limit);
 }
 int shellRelease() {
     auto message = QDBusMessage::createMethodCall(shell, "/org/gnome/Shell",
@@ -202,6 +202,6 @@ Capture Gnome::capture(const Window& window) const {
     };
 }
 QImage Gnome::screenshot(const QString& output, QString& error) const {
-    return picture(call("Screen", {output}), error);
+    return picture(call("Screen", {output}, screenshotLimit), error);
 }
 } // namespace glim

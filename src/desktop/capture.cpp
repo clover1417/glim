@@ -1,4 +1,5 @@
 #include "capture.h"
+#include "desktop.h"
 #include "ext-foreign-toplevel-list-v1.h"
 #include "ext-image-capture-source-v1.h"
 #include "ext-image-copy-capture-v1.h"
@@ -205,8 +206,8 @@ struct WaylandCapture::Connection {
         if (display)
             wl_display_disconnect(display);
     }
-    bool wait(const bool& done, const bool& failed) {
-        const QDeadlineTimer deadline(500);
+    bool wait(const bool& done, const bool& failed, bool whole = false) {
+        const QDeadlineTimer deadline(whole ? screenshotLimit : 500);
         while (!done && !failed) {
             while (wl_display_prepare_read(display))
                 if (wl_display_dispatch_pending(display) < 0)
@@ -276,7 +277,7 @@ struct WaylandCapture::Connection {
             copier, source, pointer ? EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS : 0);
         ext_image_copy_capture_session_v1_add_listener(session, &sessionEvents, &state);
         QImage image;
-        if (wait(state.described, state.failed) && state.format &&
+        if (wait(state.described, state.failed, pointer) && state.format &&
             buffer.fit(shm, state.size, *state.format, state.size.width() * 4)) {
             auto* frame = ext_image_copy_capture_session_v1_create_frame(session);
             ext_image_copy_capture_frame_v1_add_listener(frame, &frameEvents, &state);
@@ -284,7 +285,7 @@ struct WaylandCapture::Connection {
             ext_image_copy_capture_frame_v1_damage_buffer(frame, 0, 0, buffer.size.width(),
                                                           buffer.size.height());
             ext_image_copy_capture_frame_v1_capture(frame);
-            if (wait(state.ready, state.failed))
+            if (wait(state.ready, state.failed, pointer))
                 image = picture(state.transform);
             ext_image_copy_capture_frame_v1_destroy(frame);
         }
@@ -317,10 +318,10 @@ struct WaylandCapture::Connection {
                                     part.height());
         zwlr_screencopy_frame_v1_add_listener(frame, &screenEvents, &state);
         QImage image;
-        if (wait(state.described, state.failed) &&
+        if (wait(state.described, state.failed, pointer) &&
             buffer.fit(shm, state.size, *state.format, state.stride)) {
             zwlr_screencopy_frame_v1_copy(frame, buffer.handle);
-            if (wait(state.ready, state.failed)) {
+            if (wait(state.ready, state.failed, pointer)) {
                 image = picture(output.transform);
                 if (state.flipped)
                     image = upright(image, WL_OUTPUT_TRANSFORM_FLIPPED_180);
