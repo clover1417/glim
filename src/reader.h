@@ -23,6 +23,8 @@ class Reader {
     std::unique_ptr<Recognizers> recognizers;
     tesseract::TessBaseAPI* api = nullptr;
     std::unique_ptr<Accessible> applications;
+    // Reads letters over a moving or coloured background, starting from what is known of them.
+    Block readPicture(const Frame& frame, Block known);
 
   public:
     Reader();

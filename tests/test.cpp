@@ -442,6 +442,30 @@ int main(int argc, char** argv) {
     auto flat = reader.read({pic, {}, QPoint(pointerX, 82), false, true});
     check(flat.quality >= 78 && flat.words.value(flat.indexAt({pointerX, 82})).text == "scene",
           "on a page, an unfamiliar neighbour does not hold up a clear word");
+    QImage files(900, 300, QImage::Format_RGB32);
+    files.fill(Qt::white);
+    QPainter folders(&files);
+    folders.setRenderHint(QPainter::Antialiasing);
+    folders.setFont(font);
+    const QStringList names{"accounts", "applications", "defaults", "discord"};
+    for (int i = 0; i < names.size(); ++i) {
+        const QRect icon(80 + 210 * i, 60, 88, 70);
+        folders.fillRect(icon.adjusted(0, -12, -50, 0), QColor("#29749c"));
+        folders.fillRect(icon, QColor("#3daee9"));
+        folders.setPen(QPen(QColor("#1d5a7a"), 4));
+        folders.drawEllipse(icon.center(), 16, 16);
+        folders.drawLine(icon.center() - QPoint(0, 10), icon.center() + QPoint(0, 10));
+        folders.setPen(QColor("#232629"));
+        folders.drawText(QRect(icon.left() - 60, 140, 208, 40), Qt::AlignCenter, names[i]);
+    }
+    folders.end();
+    for (int i = 0; i < names.size(); ++i) {
+        const QPoint icon(124 + 210 * i, 95), label(124 + 210 * i, 160);
+        check(reader.read({files, {}, icon, false, true, true}).indexAt(icon) < 0,
+              "an icon is not a word");
+        const auto text = reader.read({files, {}, label, false, true, true});
+        check(text.words.value(text.indexAt(label)).text == names[i], "the name below an icon");
+    }
     QImage panel(1920, 216, QImage::Format_RGB32);
     panel.fill(QColor("#1C2134"));
     QPainter ui(&panel);
