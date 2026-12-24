@@ -44,7 +44,8 @@ class Shared::Keys {
                 const uint own =
                     maskOf(xcb_key_symbols_get_keysym(symbols, xcb_keycode_t(key->detail), 0));
                 const uint now = down ? mask | own : mask & ~own;
-                if (std::exchange(mask, now) != now)
+                // The release goes to the clear surface alone when an X11 window had the keyboard.
+                if (std::exchange(mask, now) != now || (down && own))
                     tell(now);
             } else if ((event->response_type & 127) == XCB_MAPPING_NOTIFY)
                 xcb_refresh_keyboard_mapping(
