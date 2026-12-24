@@ -22,6 +22,7 @@ const VERSION = 1;
 const RELEASES = GObject.signal_lookup('accelerator-deactivated', Meta.Display) !== 0;
 const RESTING = 25, LOOKING = 8, AWAY = 2000;
 const {MOD1_MASK, CONTROL_MASK, SHIFT_MASK, MOD4_MASK, SUPER_MASK} = Clutter.ModifierType;
+const HOLDING = MOD1_MASK | CONTROL_MASK | SHIFT_MASK | SUPER_MASK;
 
 export default class Glim extends Extension {
     enable() {
@@ -168,9 +169,17 @@ export default class Glim extends Extension {
                 return value.get_type_string() === 'as' && value.deepUnpack().includes(keys);
             });
             if (taken) {
-                Main.wm.setCustomKeybindingHandler(taken, Shell.ActionMode.NORMAL,
-                    () => this._emit('Pressed', '(sb)', [name, true]));
-                this._grabs.set(name, {taken});
+                const press = () => this._emit('Pressed', '(sb)', [name, true]);
+                Main.wm.setCustomKeybindingHandler(taken, Shell.ActionMode.NORMAL, press);
+                // GNOME leaves the keys that change a window alone while no window has the keyboard.
+                const unfocused = global.stage.connect('key-press-event', (_stage, event) => {
+                    if (Meta.accelerator_name(event.get_state() & HOLDING, event.get_key_symbol()) !== keys)
+                        return Clutter.EVENT_PROPAGATE;
+                    if (!(event.get_flags() & Clutter.EventFlags.FLAG_REPEATED))
+                        press();
+                    return Clutter.EVENT_STOP;
+                });
+                this._grabs.set(name, {taken, unfocused});
             }
         }
         invocation.return_value(new GLib.Variant('(b)', [this._grabs.has(name)]));
@@ -187,8 +196,10 @@ export default class Glim extends Extension {
         const grab = this._grabs.get(name);
         if (grab?.action)
             global.display.ungrab_accelerator(grab.action);
-        else if (grab?.taken)
+        else if (grab?.taken) {
             Meta.keybindings_set_custom_handler(grab.taken, null);
+            global.stage.disconnect(grab.unfocused);
+        }
         this._grabs.delete(name);
     }
 

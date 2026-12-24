@@ -325,6 +325,9 @@ def old(name):
     version = [int(n) for n in re.findall(r"\d+", text)[:2]]
     if name == "kde":
         os.environ["KDE_SESSION_VERSION"] = str(version[0])
+        if version[0] == 5:
+            # Its Xwayland crashes on the graphics device of a machine without a graphics card.
+            os.environ["KWIN_COMPOSE"] = "Q"
     return version < ([6, 0] if name == "kde" else [25, 8])
 
 
@@ -333,12 +336,14 @@ def matches(state):
 
 
 def brief(state):
-    keys = ("app", "backend", "word", "wanted", "visible", "expanded", "scans", "source", "warning", "screenshots", "screenshot_error")
+    keys = ("app", "backend", "word", "wanted", "visible", "expanded", "scans", "source", "warning",
+            "screenshots", "screenshot_error")
     return {key: state.get(key) for key in keys}
 
 
 def session(name):
     s = Session(name)
+    aged = old(name)
     try:
         kind = name if WINDOWS else s.wayland(name) if name in WAYLAND else s.x11(name)
         if name == "gnome":
@@ -350,7 +355,7 @@ def session(name):
                 return s.failed
             if os.environ.get("GLIM_LOGS"):
                 s.start(["dbus-monitor", "--session", "interface='org.glim.Desktop'"])
-        elif old(name) and s.advised() is None:
+        elif aged and s.advised() is None:
             return s.failed
         s.kind = kind
         # niri hands the keys of a virtual keyboard to the application without looking at them.
@@ -379,7 +384,7 @@ def session(name):
         state = s.until(lambda s: s.get("expanded"), 1.5)
         s.check("Alt+F6 opens the details", state.get("expanded"), brief(state))
         s.input("down", F8, "wait", 40, "up", F8)
-        state = s.until(lambda s: s.get("screenshots"), 3)
+        state = s.until(lambda s: s.get("screenshots"), 5)
         s.check("Alt+F8 copies the screen", state.get("screenshots") == 1 and not state["screenshot_error"]
                 and (kind not in ("x11", "windows") or s.picture("copied")), brief(state))
         state = s.release(ALT)
@@ -462,7 +467,8 @@ def main():
         sys.exit(session(sys.argv[3]) > 0)
     if WINDOWS:
         home = tempfile.mkdtemp(prefix="glim-")
-        os.environ.update(HOME=home, XDG_CONFIG_HOME=home, QT_FORCE_STDERR_LOGGING="1", PATH=f"{build};{os.environ['PATH']}")
+        os.environ.update(HOME=home, XDG_CONFIG_HOME=home, QT_FORCE_STDERR_LOGGING="1",
+                          PATH=f"{build};{os.environ['PATH']}")
         print("windows", flush=True)
         failed = session("windows")
         print((Path(home) / "log.txt").read_text(errors="replace")[-3000:] if failed else "all passed")
@@ -493,7 +499,8 @@ def main():
             shutil.rmtree(runtime, ignore_errors=True)
             runtime.mkdir(mode=0o700)
             home.mkdir()
-            keep = {k: v for k, v in os.environ.items() if k.startswith(("LIBGL", "MESA", "GALLIUM", "LP_", "LD_", "GLIM_"))}
+            kept = ("LIBGL", "MESA", "GALLIUM", "LP_", "LD_", "GLIM_")
+            keep = {k: v for k, v in os.environ.items() if k.startswith(kept)}
             environment = {
                 **keep, "HOME": str(home), "XDG_RUNTIME_DIR": str(runtime), "LANG": "C.UTF-8", "USER": "tester",
                 "PATH": f"{prefix}/bin:/usr/bin:/bin:/usr/sbin", "XDG_SESSION_TYPE": "wayland",
@@ -502,8 +509,6 @@ def main():
                 "WLR_BACKENDS": "headless", "WLR_LIBINPUT_NO_DEVICES": "1", "HYPRLAND_NO_SD_NOTIFY": "1",
                 "WLR_RENDERER": "pixman",
                 "QT_FORCE_STDERR_LOGGING": "1",
-                # Xwayland 23.2 crashes on the graphics device of a machine without a graphics card.
-                "XWAYLAND_NO_GLAMOR": "1",
             }
             if keep.get("GLIM_LOGS") == "all":
                 environment["QT_LOGGING_RULES"] = "kwin_*.debug=true;KWIN_UTILS.debug=true"

@@ -129,7 +129,7 @@ jobs:
           key: ${{ matrix.system }}-${{ github.run_id }}
           restore-keys: ${{ matrix.system }}-
       - name: Graphics device
-        run: sudo bash tests/desktops/graphics.sh
+        run: sudo bash tests/desktops/graphics.sh ${{ matrix.system }}
       - name: Packages
         run: |
           echo '/tmp/%e.%p.core' | sudo tee /proc/sys/kernel/core_pattern
@@ -231,7 +231,7 @@ jobs:
         with:
           path: parts
       - name: Graphics device
-        run: sudo bash tests/desktops/graphics.sh
+        run: sudo bash tests/desktops/graphics.sh ${{ matrix.system }}
       - name: Packages
         run: |
           docker run -d --name system --shm-size=1g --device /dev/dri -v "$PWD:/glim" -w /glim \
