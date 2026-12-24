@@ -468,7 +468,8 @@ def main():
         sys.exit(session(sys.argv[3]) > 0)
     if WINDOWS:
         home = tempfile.mkdtemp(prefix="glim-")
-        os.environ.update(HOME=home, XDG_CONFIG_HOME=home, QT_FORCE_STDERR_LOGGING="1", PATH=f"{build};{os.environ['PATH']}")
+        os.environ.update(HOME=home, XDG_CONFIG_HOME=home, QT_FORCE_STDERR_LOGGING="1",
+                          PATH=f"{build};{os.environ['PATH']}")
         print("windows", flush=True)
         failed = session("windows")
         print((Path(home) / "log.txt").read_text(errors="replace")[-3000:] if failed else "all passed")
@@ -499,7 +500,8 @@ def main():
             shutil.rmtree(runtime, ignore_errors=True)
             runtime.mkdir(mode=0o700)
             home.mkdir()
-            keep = {k: v for k, v in os.environ.items() if k.startswith(("LIBGL", "MESA", "GALLIUM", "LP_", "LD_", "GLIM_"))}
+            kept = ("LIBGL", "MESA", "GALLIUM", "LP_", "LD_", "GLIM_")
+            keep = {k: v for k, v in os.environ.items() if k.startswith(kept)}
             environment = {
                 **keep, "HOME": str(home), "XDG_RUNTIME_DIR": str(runtime), "LANG": "C.UTF-8", "USER": "tester",
                 "PATH": f"{prefix}/bin:/usr/bin:/bin:/usr/sbin", "XDG_SESSION_TYPE": "wayland",
