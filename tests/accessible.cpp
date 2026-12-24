@@ -169,7 +169,7 @@ int main(int argc, char** argv) {
               bus.registerService("org.a11y.Bus") && bus.registerService("org.a11y.atspi.Registry"),
           "private bus");
 
-    Accessible accessible;
+    Accessible accessible(20000);
     // KWin measures the window without its shadow, 16 and 10 units inside the surface.
     const Surface surface{
         int(getpid()), {116, 110, 1168, 658}, {116, 110, 1168, 658}, {100, 100, 1200, 700}, 1.25};

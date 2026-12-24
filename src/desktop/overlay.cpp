@@ -4,7 +4,6 @@
 #include <QKeyEvent>
 #include <QPainter>
 #include <QScreen>
-#include <QTimer>
 #include <QWindow>
 namespace glim {
 class Overlay::Sheet final : public QWidget {
@@ -12,13 +11,14 @@ class Overlay::Sheet final : public QWidget {
     bool event(QEvent* event) override {
         if (event->type() == QEvent::Enter || event->type() == QEvent::MouseMove)
             desktop.enter(this, static_cast<QSinglePointEvent*>(event)->position().toPoint());
-        else if (event->type() == QEvent::KeyPress) {
+        else if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
             static constexpr int modifiers[] = {Qt::Key_Alt,    Qt::Key_AltGr, Qt::Key_Control,
                                                 Qt::Key_Shift,  Qt::Key_Meta,  Qt::Key_Super_L,
                                                 Qt::Key_Super_R};
-            if (std::ranges::find(modifiers, static_cast<QKeyEvent*>(event)->key()) ==
-                std::end(modifiers))
-                desktop.typed();
+            const auto* key = static_cast<QKeyEvent*>(event);
+            if (!key->isAutoRepeat() &&
+                std::ranges::find(modifiers, key->key()) == std::end(modifiers))
+                desktop.pressed(key->keyCombination(), event->type() == QEvent::KeyPress);
         }
         return QWidget::event(event);
     }
@@ -44,28 +44,50 @@ class Overlay::Sheet final : public QWidget {
         layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
     }
 };
-Overlay::Overlay(std::function<void()> changed) : Desktop(std::move(changed)) {}
+Overlay::Overlay(std::function<void()> changed) : Desktop(std::move(changed)) {
+    patience.setSingleShot(true);
+    connect(&patience, &QTimer::timeout, this, &Overlay::lend);
+    pace.setInterval(8);
+    connect(&pace, &QTimer::timeout, this, &Overlay::check);
+}
 Overlay::~Overlay() = default;
 void Overlay::enter(Sheet* sheet, QPoint position) {
     current = sheet;
     find(sheet->output->geometry().topLeft() + position);
 }
-void Overlay::takeKeyboard() {
+void Overlay::takeKeyboard(int after) {
+    patience.start(after);
+}
+void Overlay::lend() {
+    pace.start();
     if (sheets.empty())
         return;
     auto* sheet = current ? current : sheets.front().get();
     sheet->layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
     sheet->update();
 }
+bool Overlay::wantsKeyboard() const {
+    return pace.isActive();
+}
 bool Overlay::hasKeyboard() const {
     return std::ranges::any_of(sheets, [window = QGuiApplication::focusWindow()](const auto& sheet) {
         return sheet->windowHandle() == window;
     });
 }
+void Overlay::check() {
+    if (!hasKeyboard())
+        return;
+    const auto now = QGuiApplication::queryKeyboardModifiers() &
+                     (Qt::AltModifier | Qt::ControlModifier | Qt::ShiftModifier | Qt::MetaModifier);
+    if (std::exchange(modifiers, now) != now)
+        changed();
+}
 bool Overlay::knowsPointer() const {
     return current;
 }
 void Overlay::watch(bool on) {
+    patience.stop();
+    pace.stop();
     current = nullptr;
     sheets.clear();
     if (!on)
@@ -79,11 +101,11 @@ void Overlay::watch(bool on) {
     for (const auto& sheet : sheets)
         sheet->show();
 }
-void Overlay::place(QVector<Window> windows) {
+void Overlay::place(QVector<Window> windows, bool ordered) {
     area = {};
     for (const auto* screen : QGuiApplication::screens())
         area |= screen->geometry();
-    arrange(std::move(windows), true);
+    arrange(std::move(windows), ordered);
 }
 std::function<QImage(QRect, QString&)> Overlay::picture() const {
     struct Output {

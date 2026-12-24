@@ -25,8 +25,9 @@ else()
     find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
     set(PLATFORM_SOURCES src/accessible.cpp src/desktop/choose.cpp src/desktop/x11.cpp
         src/desktop/plasma.cpp src/desktop/hyprland.cpp src/desktop/gnome.cpp src/desktop/overlay.cpp
-        src/desktop/sway.cpp src/desktop/niri.cpp src/desktop/capture.cpp)
-    foreach(protocol keystate screencopy ext-foreign-toplevel-list-v1 ext-image-capture-source-v1 ext-image-copy-capture-v1)
+        src/desktop/sway.cpp src/desktop/niri.cpp src/desktop/shared.cpp src/desktop/capture.cpp)
+    foreach(protocol keystate screencopy ext-foreign-toplevel-list-v1 ext-image-capture-source-v1 ext-image-copy-capture-v1
+            ext-workspace-v1 toplevels)
         set(source "${CMAKE_CURRENT_SOURCE_DIR}/assets/protocols/${protocol}.xml")
         add_custom_command(OUTPUT ${protocol}.h ${protocol}.c
             COMMAND "${WAYLAND_SCANNER}" client-header "${source}" ${protocol}.h

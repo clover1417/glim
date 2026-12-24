@@ -1,11 +1,11 @@
 #!/bin/bash
 # Gives a machine without a graphics card a device to draw on. KWin does not start without one.
-# The vgem module is part of Linux, but not of the kernel of GitHub's machines.
 set -euo pipefail
-if ! modprobe vgem 2> /dev/null; then
+if [ "$1" = debian ] || ! modprobe vgem 2> /dev/null; then
+    # Linux moved the device of its vgem module to another bus in 6.15, which the libraries of Debian 13 do
+    # not know. This is the module from before.
     release=$(uname -r)
     folder=$(mktemp -d)
-    # Linux 6.15 moved the device to a bus that the libraries of Debian 13 do not know.
     for file in vgem_drv.c@v6.14 vgem_drv.h@v6.14 "vgem_fence.c@v${release%.*}"; do
         curl -fsSL --retry 3 -o "$folder/${file%@*}" \
             "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/drivers/gpu/drm/vgem/${file%@*}?h=${file#*@}"

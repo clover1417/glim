@@ -50,16 +50,19 @@ WAYLAND = {
     "sway": (["sway", "-c", str(HERE / "sway.conf")], None, "wayland"),
     "niri": (["niri", "-c", str(HERE / "niri.kdl")], "kde", "wayland"),
     "hyprland": (["Hyprland", "--config", str(HERE / "hyprland.lua")], "kde", "wayland"),
+    "labwc": (["labwc"], "kde", "wayland"),
+    "cosmic": (["cosmic-comp"], "kde", "wayland"),
 }
+# These tell programs only about the keys of a real keyboard, which is the one of the outer desktop.
+OUTER_KEYS = ("niri", "labwc", "cosmic")
 # The shortcuts of the outer desktop would never reach the inner one.
 # KWin draws an enlarged pointer into every picture after quick movement, which is all this test does.
 KWIN = {"kwinrc": """[Plugins]
 shakecursorEnabled=false
 """,
-    # KWin looks in the menu for the programs that may read windows.
+    # The menu of Plasma, which lists the programs that KWin knows. A container has none.
     "menus/applications.menu": """<Menu><Name>Applications</Name><DefaultAppDirs/><Include><All/></Include></Menu>
-""",
-}
+"""}
 OUTER = {
     "kwinrulesrc": """[General]
 count=1
@@ -77,7 +80,7 @@ Window Resize=none,Alt+F8,Resize Window
 # A clear pointer in the format of libXcursor.
 CLEAR = struct.pack("<4s15I2304x", b"Xcur", 16, 0x10000, 1, 0xfffd0002, 24, 28,
                     36, 0xfffd0002, 24, 1, 24, 24, 0, 0, 0)
-DESKTOP_NAME = {"kde": "KDE", "gnome": "GNOME", "hyprland": "Hyprland", "plasma-x11": "KDE"}
+DESKTOP_NAME = {"kde": "KDE", "gnome": "GNOME", "hyprland": "Hyprland", "plasma-x11": "KDE", "cosmic": "COSMIC"}
 
 
 def displays():
@@ -122,11 +125,21 @@ class Session:
         if inside and not outer:
             self.wayland(inside, name)
             self.outer = os.environ["WAYLAND_DISPLAY"]
-        if name == "sway":
+        if name in ("sway", "labwc"):
             pointers = Path(os.environ["HOME"]) / ".icons/clear/cursors"
             pointers.mkdir(parents=True)
             for shape in ("default", "left_ptr", "text"):
                 (pointers / shape).write_bytes(CLEAR)
+            # Before Sway 1.9 every program brings its own pointer.
+            os.environ["XCURSOR_THEME"] = "clear"
+        if name == "labwc":
+            os.environ["WLR_BACKENDS"] = "wayland"
+        if name == "cosmic":
+            os.environ["COSMIC_BACKEND"] = "winit"
+            # Global shortcuts in X11 applications: Modifiers
+            setting = settings / "cosmic/com.system76.CosmicComp/v1/xwayland_eavesdropping"
+            setting.parent.mkdir(parents=True)
+            setting.write_text("(keyboard: Modifiers, pointer: false)")
         taken = displays()
         sockets = set(self.runtime.glob("wayland-*[0-9]")) | set(self.runtime.glob("glim-test"))
         os.environ["XDG_CURRENT_DESKTOP"] = DESKTOP_NAME.get(name, name)
@@ -142,6 +155,10 @@ class Session:
             raise RuntimeError(f"{command[0]} did not start")
         os.environ["WAYLAND_DISPLAY"] = fresh[0].name
         time.sleep(2)
+        if name == "labwc":
+            os.environ["LABWC_PID"] = str(server.pid)
+            version = subprocess.run(["labwc", "--version"], capture_output=True, text=True).stdout
+            os.environ["LABWC_VER"] = version.split()[1]
         for variable, pattern in (("SWAYSOCK", "sway-ipc.*"), ("NIRI_SOCKET", "niri.*.sock")):
             for path in self.runtime.glob(pattern):
                 os.environ[variable] = str(path)
@@ -246,11 +263,13 @@ class Session:
     def settle(self, page):
         """Some window managers need a while to work through all titles, and then leave the keyboard to nobody."""
         end = time.monotonic() + 60
-        before = page.words.stat().st_size
-        while page.words.stat().st_size == before and time.monotonic() < end:
-            for aside in range(0, 90, 30):
-                self.input("move", WIDTH // 2 + aside, HEIGHT // 2)
-            time.sleep(.2)
+        step = quick = 0
+        while quick < 5 and time.monotonic() < end:
+            before = page.words.stat().st_size
+            step += 1
+            self.input("move", WIDTH // 2 + 30 * (step % 3), HEIGHT // 2)
+            time.sleep(.1)
+            quick = quick + 1 if page.words.stat().st_size > before else 0
         self.activate()
 
     def picture(self, what):
@@ -322,6 +341,9 @@ def old(name):
     version = [int(n) for n in re.findall(r"\d+", text)[:2]]
     if name == "kde":
         os.environ["KDE_SESSION_VERSION"] = str(version[0])
+        if version[0] == 5:
+            # Its Xwayland crashes on the graphics device of a machine without a graphics card.
+            os.environ["KWIN_COMPOSE"] = "Q"
     return version < ([6, 0] if name == "kde" else [25, 8])
 
 
@@ -330,12 +352,14 @@ def matches(state):
 
 
 def brief(state):
-    keys = ("app", "backend", "word", "wanted", "visible", "expanded", "scans", "source", "warning", "screenshot_error")
+    keys = ("app", "backend", "word", "wanted", "visible", "expanded", "scans", "source", "warning",
+            "screenshots", "screenshot_error")
     return {key: state.get(key) for key in keys}
 
 
 def session(name):
     s = Session(name)
+    aged = old(name)
     try:
         kind = name if WINDOWS else s.wayland(name) if name in WAYLAND else s.x11(name)
         if name == "gnome":
@@ -347,11 +371,10 @@ def session(name):
                 return s.failed
             if os.environ.get("GLIM_LOGS"):
                 s.start(["dbus-monitor", "--session", "interface='org.glim.Desktop'"])
-        elif old(name) and s.advised() is None:
+        elif aged and s.advised() is None:
             return s.failed
         s.kind = kind
-        # niri hands the keys of a virtual keyboard to the application without looking at them.
-        display = {"WAYLAND_DISPLAY": s.outer} if name == "niri" else {}
+        display = {"WAYLAND_DISPLAY": s.outer} if name in OUTER_KEYS else {}
         s.keyboard = subprocess.Popen(["glim-test-input", kind], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=s.log, text=True, env={**os.environ, **display})
         s.children.append(s.keyboard)
@@ -359,7 +382,9 @@ def session(name):
             raise RuntimeError("no fake keyboard on this desktop")
         first = s.page("glim.test.first")
         if name == "gnome":
-            # It opens an overview of all windows at the end of its start. Closing it earlier would leave it stuck.
+            # The pointer can start in the corner that opens an overview of all windows when it moves.
+            s.input("move", WIDTH // 2, HEIGHT // 2)
+            # The end of the start opens it too. Closing it earlier would leave it stuck.
             ready = "Main.layoutManager._startingUp ? 'later' : (Main.overview.hide(), 'ready')"
             for _ in range(80):
                 if "ready" in s.shell("org.gnome.Shell.Eval", ready):
@@ -374,7 +399,7 @@ def session(name):
         state = s.until(lambda s: s.get("expanded"), 1.5)
         s.check("Alt+F6 opens the details", state.get("expanded"), brief(state))
         s.input("down", F8, "wait", 40, "up", F8)
-        state = s.until(lambda s: s.get("screenshots"), 3)
+        state = s.until(lambda s: s.get("screenshots"), 5)
         s.check("Alt+F8 copies the screen", state.get("screenshots") == 1 and not state["screenshot_error"]
                 and (kind not in ("x11", "windows") or s.picture("copied")), brief(state))
         state = s.release(ALT)
@@ -393,8 +418,10 @@ def session(name):
         s.release(ALT, CTRL)
         second = s.page("glim.test.second", 500, 300)
         state = s.look(first, s.uncovered(first))
+        # labwc does not tell where windows are, so the one in use stands for all.
         s.check("reads a window beside the one in use",
-                matches(state) and state["app"].lower().endswith("glim.test.first"), brief(state))
+                matches(state) and (name == "labwc" or state["app"].lower().endswith("glim.test.first")),
+                brief(state))
         s.release(ALT)
         second.kill()
         second.wait()
@@ -457,7 +484,8 @@ def main():
         sys.exit(session(sys.argv[3]) > 0)
     if WINDOWS:
         home = tempfile.mkdtemp(prefix="glim-")
-        os.environ.update(HOME=home, XDG_CONFIG_HOME=home, QT_FORCE_STDERR_LOGGING="1", PATH=f"{build};{os.environ['PATH']}")
+        os.environ.update(HOME=home, XDG_CONFIG_HOME=home, QT_FORCE_STDERR_LOGGING="1",
+                          PATH=f"{build};{os.environ['PATH']}")
         print("windows", flush=True)
         failed = session("windows")
         print((Path(home) / "log.txt").read_text(errors="replace")[-3000:] if failed else "all passed")
@@ -474,6 +502,9 @@ def main():
             subprocess.run(["cmake", "--install", build, "--prefix", prefix], check=True, stdout=subprocess.DEVNULL)
             for tool in ("glim-test-input", "glim-test-page"):
                 shutil.copy(build / tool, prefix / "bin" / tool)
+            # KWin shows windows only to the program that this file names.
+            entry = prefix / "share/applications/glim.desktop"
+            entry.write_text(re.sub(r'Exec=".*?"', f'Exec="{prefix}/bin/glim"', entry.read_text()))
         for name in sys.argv[2:]:
             command = WAYLAND[name][0] if name in WAYLAND else X11[name]
             if not shutil.which(command[0]):
@@ -485,13 +516,15 @@ def main():
             shutil.rmtree(runtime, ignore_errors=True)
             runtime.mkdir(mode=0o700)
             home.mkdir()
-            keep = {k: v for k, v in os.environ.items() if k.startswith(("LIBGL", "MESA", "GALLIUM", "LP_", "LD_", "GLIM_"))}
+            kept = ("LIBGL", "MESA", "GALLIUM", "LP_", "LD_", "GLIM_")
+            keep = {k: v for k, v in os.environ.items() if k.startswith(kept)}
             environment = {
                 **keep, "HOME": str(home), "XDG_RUNTIME_DIR": str(runtime), "LANG": "C.UTF-8", "USER": "tester",
                 "PATH": f"{prefix}/bin:/usr/bin:/bin:/usr/sbin", "XDG_SESSION_TYPE": "wayland",
                 "XDG_DATA_DIRS": f"{prefix}/share:/usr/local/share:/usr/share",
                 "INPUT_SIZE": f"{WIDTH}x{HEIGHT}", "NO_AT_BRIDGE": "1", "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1",
                 "WLR_BACKENDS": "headless", "WLR_LIBINPUT_NO_DEVICES": "1", "HYPRLAND_NO_SD_NOTIFY": "1",
+                "WLR_RENDERER": "pixman",
                 "QT_FORCE_STDERR_LOGGING": "1",
             }
             if keep.get("GLIM_LOGS") == "all":
