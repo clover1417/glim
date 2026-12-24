@@ -102,12 +102,12 @@ Without a network, or when the service does not answer, the translation from you
 
 ## Supported desktops
 
-* **KDE Plasma on Wayland**: native and XWayland windows. Glim reads the window under the pointer, whichever window has the focus. KWin reports the modifier keys, the focused window and, during a lookup, the pointer with the window below it. Glim sleeps in between.
+* **KDE Plasma 6 on Wayland**: native and XWayland windows. Glim reads the window under the pointer, whichever window has the focus. KWin reports the modifier keys, the focused window and, during a lookup, the pointer with the window below it. Glim sleeps in between. With Plasma 5, choose the X11 session at login.
 * **Hyprland 0.56 or newer** with a Lua configuration: native and XWayland windows under the pointer, without a change to your configuration. Glim adds its shortcuts to the running session and removes them when it closes.
 * **GNOME 46 or newer on Wayland**: native and XWayland windows under the pointer. GNOME only answers its own extensions, so Glim adds one the first time it starts. Log out and in once after that. On older releases, choose the Xorg session at login.
 * **Sway 1.7 or newer**: native and XWayland windows under the pointer. When Sway draws the pointer itself, as with `WLR_NO_HARDWARE_CURSORS=1`, the pointer is part of the picture and can hide a letter.
-* **niri**: native windows, and X11 windows through xwayland-satellite. niri does not tell where tiled windows are, so Glim reads the screen around the pointer.
-* **X11**: Xfce, Cinnamon, MATE, LXQt, i3, awesome, bspwm, IceWM, Fluxbox, herbstluftwm and other window managers that announce the active window. Glim reads the focused window. Right-click can also open the details here and in XWayland windows that have the focus.
+* **niri 25.08 or newer**: native windows, and X11 windows through xwayland-satellite. niri does not tell where tiled windows are, so Glim reads the screen around the pointer.
+* **X11**: Xfce, Cinnamon, MATE, LXQt, Plasma, i3, awesome, bspwm, IceWM, Fluxbox, herbstluftwm and other window managers. Glim reads the window under the pointer. Right-click can also open the details here and in XWayland windows that have the focus.
 * **Windows 10 and 11**: the window under the pointer. Windows keeps programs that run as administrator and exclusive full-screen games closed to Glim. Borderless full screen works.
 
 On other Wayland desktops, such as COSMIC, labwc, Wayfire and river, no interface reports the modifier keys. Glim reads X11 windows only there. Set `wayland = false` under `[general]` to do the same everywhere.

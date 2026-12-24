@@ -1,6 +1,7 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -17,6 +18,8 @@ const PROTOCOL = `<node><interface name="${API}">
     <method name="Screen"><arg type="s" direction="in"/><arg type="ay" direction="out"/></method>
 </interface></node>`;
 const VERSION = 1;
+// GNOME 46 does not tell when a key is let go.
+const RELEASES = GObject.signal_lookup('accelerator-deactivated', Meta.Display) !== 0;
 const RESTING = 25, LOOKING = 8, AWAY = 2000;
 const {MOD1_MASK, CONTROL_MASK, SHIFT_MASK, MOD4_MASK, SUPER_MASK} = Clutter.ModifierType;
 
@@ -72,8 +75,11 @@ export default class Glim extends Extension {
         global.workspace_manager.disconnectObject(this);
         global.display.connectObject(
             'notify::focus-window', () => this._tell(),
-            'accelerator-activated', (_display, action) => this._pressed(action, true),
-            'accelerator-deactivated', (_display, action) => this._pressed(action, false), this);
+            'accelerator-activated', (_display, action) => this._pressed(action, true), this);
+        if (RELEASES) {
+            global.display.connectObject(
+                'accelerator-deactivated', (_display, action) => this._pressed(action, false), this);
+        }
         global.workspace_manager.connectObject('active-workspace-changed', () => this._tell(), this);
         this._tell();
         this._watch();
@@ -90,6 +96,8 @@ export default class Glim extends Extension {
             if (held !== this._held || (held && place !== this._place)) {
                 if (held && !this._held)
                     this._tell();
+                if (!RELEASES && this._down && (this._held & ~held))
+                    this._pressed(this._down, false);
                 this._held = held;
                 this._place = place;
                 this._emit('Keys', '(iii)', [held, x, y]);
@@ -137,6 +145,7 @@ export default class Glim extends Extension {
     }
 
     _pressed(action, down) {
+        this._down = down ? action : 0;
         for (const [name, grab] of this._grabs) {
             if (grab.action === action)
                 this._emit('Pressed', '(sb)', [name, down]);
