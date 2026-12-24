@@ -2,6 +2,7 @@
 #include "desktop.h"
 #include "keysym.h"
 #include <QElapsedTimer>
+#include <QHash>
 #include <xcb/xcb.h>
 #include <xcb/xcb_keysyms.h>
 #include <xcb/xinput.h>
@@ -38,7 +39,7 @@ constexpr int locks[] = {0, XCB_MOD_MASK_LOCK, XCB_MOD_MASK_2, XCB_MOD_MASK_LOCK
 struct X11::Connection {
     xcb_connection_t* c = xcb_connect(nullptr, nullptr);
     xcb_window_t root = 0;
-    xcb_atom_t focus = 0, list = 0, title = 0;
+    xcb_atom_t focus = 0, list = 0, title = 0, state = 0, compositor = 0;
     int xi = -1;
     quint32 armed = 0, lastPress = 0;
     xcb_window_t grabbed = 0; // Where the keys are taken.
@@ -46,8 +47,12 @@ struct X11::Connection {
     int mod = 0;
     xcb_keycode_t key = 0, copy = 0, print = 0;
     bool right = false;
-    QElapsedTimer refreshed;
-    Target cached;
+    struct Known {
+        Target target;
+        QElapsedTimer since;
+    };
+    QHash<quint32, Known> known;
+    quint32 visited = 0, home = 0; // The window under the pointer, and the one with the keyboard then.
     QString chord;
     xcb_keycode_t trigger = 0;
     xcb_atom_t atom(const char* s) {
@@ -65,6 +70,49 @@ struct X11::Connection {
     QString name(quint32 id) const {
         auto pair = prop(id, XCB_ATOM_WM_CLASS).split('\0');
         return QString::fromUtf8(pair.value(1, pair.value(0)));
+    }
+    // Where other windows are in front of this one. Without a compositor a picture of the window
+    // shows them.
+    QVector<QRect> covers(quint32 id) const {
+        const auto owner =
+            take(xcb_get_selection_owner_reply(c, xcb_get_selection_owner(c, compositor), nullptr));
+        if (!qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") || (owner && owner->owner))
+            return {};
+        const auto origin = take(
+            xcb_translate_coordinates_reply(c, xcb_translate_coordinates(c, id, root, 0, 0), nullptr));
+        auto tree = take(xcb_query_tree_reply(c, xcb_query_tree(c, id), nullptr));
+        auto frame = id;
+        while (tree && tree->parent && tree->parent != root) {
+            frame = tree->parent;
+            tree = take(xcb_query_tree_reply(c, xcb_query_tree(c, frame), nullptr));
+        }
+        tree = take(xcb_query_tree_reply(c, xcb_query_tree(c, root), nullptr));
+        if (!origin || !tree)
+            return {};
+        const auto* first = xcb_query_tree_children(tree.get());
+        const auto* last = first + xcb_query_tree_children_length(tree.get());
+        struct Above {
+            xcb_window_t id;
+            xcb_get_window_attributes_cookie_t attributes;
+            xcb_get_geometry_cookie_t geometry;
+        };
+        QVector<Above> above;
+        for (auto window = std::find(first, last, frame); window != last && ++window != last;)
+            above.append(
+                {*window, xcb_get_window_attributes(c, *window), xcb_get_geometry(c, *window)});
+        QVector<QRect> result;
+        for (const auto& window : above) {
+            const auto attributes =
+                take(xcb_get_window_attributes_reply(c, window.attributes, nullptr));
+            const auto place = take(xcb_get_geometry_reply(c, window.geometry, nullptr));
+            if (attributes && place && attributes->map_state == XCB_MAP_STATE_VIEWABLE &&
+                attributes->_class == XCB_WINDOW_CLASS_INPUT_OUTPUT &&
+                name(window.id).compare("glim", Qt::CaseInsensitive))
+                result << QRect(place->x - origin->dst_x, place->y - origin->dst_y,
+                                place->width + 2 * place->border_width,
+                                place->height + 2 * place->border_width);
+        }
+        return result;
     }
     // Gives the keyboard back together with a key that was meant for someone else.
     void pass(xcb_keycode_t key) {
@@ -88,6 +136,8 @@ struct X11::Connection {
         if (xcb_connection_has_error(c))
             return;
         root = xcb_setup_roots_iterator(xcb_get_setup(c)).data->root;
+        state = atom("WM_STATE");
+        compositor = atom("_NET_WM_CM_S0");
         focus = atom("_NET_ACTIVE_WINDOW");
         list = atom("_NET_CLIENT_LIST");
         title = atom("_NET_WM_NAME");
@@ -124,12 +174,43 @@ std::optional<Target> X11::focused(const Config& cfg) {
     quint32 id = 0;
     if (data.size() >= 4)
         memcpy(&id, data.data(), 4);
-    if (!id)
-        return {};
-    const bool fresh = x->cached.id == id && x->refreshed.isValid() && x->refreshed.elapsed() < 120;
+    return id ? describe(id, cfg) : std::nullopt;
+}
+std::optional<Target> X11::pointed(const Config& cfg) {
+    constexpr int keys = XCB_MOD_MASK_1 | XCB_MOD_MASK_SHIFT | XCB_MOD_MASK_CONTROL | XCB_MOD_MASK_4;
+    const auto own = focused(cfg);
+    // A game keeps the pointer to itself.
+    if (!x->root || (own && own->game))
+        return own;
+    const quint32 home = own ? own->id : 0;
+    auto at = take(xcb_query_pointer_reply(x->c, xcb_query_pointer(x->c, x->root), nullptr));
+    const bool down = at && at->mask & keys;
+    // The window that was read last stays ready for the next look.
+    if (down || x->home != home)
+        x->visited = 0;
+    x->home = home;
+    // The window manager puts windows into frames of its own and marks the ones of applications.
+    while (down && at && at->child && !x->visited) {
+        if (!x->prop(at->child, x->state).isEmpty())
+            x->visited = at->child;
+        at = take(xcb_query_pointer_reply(x->c, xcb_query_pointer(x->c, at->child), nullptr));
+    }
+    if (!x->visited || x->visited == home)
+        return own;
+    auto other = describe(x->visited, cfg);
+    if (!down && (!other || !own || other->keys.hold != own->keys.hold))
+        return own;
+    if (other)
+        other->surface.focused = false;
+    return other;
+}
+std::optional<Target> X11::describe(quint32 id, const Config& cfg) {
+    if (x->known.size() > 32)
+        x->known.clear();
+    auto& known = x->known[id];
     Target t;
-    if (fresh)
-        t = x->cached;
+    if (known.since.isValid() && known.since.elapsed() < 120)
+        t = known.target;
     else {
         t.id = id;
         t.name = x->name(id);
@@ -144,8 +225,8 @@ std::optional<Target> X11::focused(const Config& cfg) {
         if (!geo)
             return Target{};
         t.size = QSize(geo->width, geo->height);
-        x->cached = t;
-        x->refreshed.start();
+        known.target = t;
+        known.since.start();
     }
     t.keys = cfg.profile(t.name, t.silver);
     if (!t.keys.enabled || !validName(t.name) || t.name.compare("glim", Qt::CaseInsensitive) == 0)
@@ -155,7 +236,7 @@ std::optional<Target> X11::focused(const Config& cfg) {
     return t;
 }
 Camera X11::camera(quint32 id) const {
-    return [c = x->c, id](QRect r) -> QImage {
+    return [c = x->c, id, covers = x->covers(id)](QRect r) -> QImage {
         if (r.isEmpty())
             return {};
         auto raw = take(xcb_get_image_reply(
@@ -164,8 +245,10 @@ Camera X11::camera(quint32 id) const {
             nullptr));
         if (!raw || xcb_get_image_data_length(raw.get()) != r.width() * r.height() * 4)
             return {};
-        return QImage(xcb_get_image_data(raw.get()), r.width(), r.height(), QImage::Format_RGB32)
-            .copy();
+        auto image =
+            QImage(xcb_get_image_data(raw.get()), r.width(), r.height(), QImage::Format_RGB32).copy();
+        hide(covers, r, image);
+        return image;
     };
 }
 Pointer X11::poll(const Target& t, Desktop* desktop) {
