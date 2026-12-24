@@ -16,5 +16,13 @@ enum Evidence { Listed = 1, Defined = 2, Main = 4 }; // By Wikidata, Wiktionary 
 QVector<AcronymSense> acronymSenses(const QString& spelling);
 // The words that are typical for each field of knowledge.
 QHash<QString, QStringList> fieldWords();
+// One word in one role, with a line for each meaning.
+struct Entry {
+    QString head, part, sound;
+    QStringList vietnamese, english;
+    bool paired; // The meanings of both languages are in the same order.
+};
+QVector<Entry> entriesOf(const QString& key, const QString& part = {});
+Definition definitionOf(const Entry& entry, int meaning = 0);
 Definition localEntry(const QString& key, const QString& part = {});
 } // namespace glim

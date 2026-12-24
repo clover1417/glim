@@ -1,5 +1,6 @@
 #include "offline.h"
 #include "acronyms.h"
+#include "explanation.h"
 #include "phrases.h"
 #include <QCoreApplication>
 #include <QFile>
@@ -35,6 +36,14 @@ Acronym sense(const QString& text, const QString& spelling) {
     for (int i = 0; i < block.words.size(); ++i)
         if (found.contains(i) && found[i].spelling == spelling)
             return found[i];
+    return {};
+}
+// The entry for a word, as the card of a sentence that was translated on this computer has it.
+Definition explained(const QString& text, const QString& word) {
+    const auto block = line(text);
+    for (const auto& gloss : interpret(block, Offline::shared().translate(block), {}).glosses)
+        if (wordKey(gloss.word) == word)
+            return explain(gloss);
     return {};
 }
 } // namespace
@@ -121,6 +130,31 @@ int main(int argc, char** argv) {
           "plain words are no acronyms");
     check(sense("The MB of the board has a scratch.", "MB").full != "megabyte",
           "a unit needs a number");
+
+    const struct {
+        const char *text, *word, *meaning;
+    } meanings[] = {
+        {"She works at a bank in the city.", "bank", "financial institution"},
+        {"We sat on the bank of the river.", "bank", "sloping land"},
+        {"The film was released in May, and the prisoner was released from jail.", "released", "free"},
+        {"The coach told the players to run faster.", "coach", "trainer"},
+        {"Turn off the light before you leave.", "light", "source of illumination"},
+        {"The box is light enough to carry.", "light", "not heavy"},
+        {"He is a major in the army.", "major", "military officer"},
+        {"Smoking is a major cause of cancer.", "major", "greater in importance"},
+    };
+    for (const auto& [text, word, meaning] : meanings) {
+        const auto got = explained(text, word).meaning;
+        check(got.contains(meaning),
+              QString("%1 in \"%2\" means %3, got %4").arg(word, text, meaning, got));
+    }
+    const auto charged = explained("The hotel charged me fifty dollars for the room.", "charged");
+    check(charged.head == "charge" && charged.type == "v" && charged.sound.startsWith("tʃ"),
+          "a form shows the word it belongs to and how that sounds");
+    check(explained("He will lead the team to victory.", "lead").sound.isEmpty(),
+          "a word with two pronunciations shows none");
+    check(explained("The house is as old as the church.", "as").meaning.isEmpty(),
+          "a small word is no symbol");
 
     if (!failures)
         QTextStream(stdout) << "PASS" << Qt::endl;

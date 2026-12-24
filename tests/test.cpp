@@ -301,15 +301,15 @@ int main(int argc, char** argv) {
           "local standalone senses include inflections");
     auto b = line("My conclusion should be watertight, unless the evidence changes.");
     auto page = read(b,
-                     "<a i=1>Kết luận</a> của tôi phải <a i=4>chắc chắn</a> , <a i=5>trừ khi</a> <a "
+                     "<a i=1>Kết luận</a> của tôi phải <a i=4>chặt chẽ</a> , <a i=5>trừ khi</a> <a "
                      "i=7>bằng chứng</a> <a i=8>thay đổi</a> .",
                      {{"watertight", "kín nước"}});
-    check(page.translated == "Kết luận của tôi phải chắc chắn, trừ khi bằng chứng thay đổi.",
+    check(page.translated == "Kết luận của tôi phải chặt chẽ, trừ khi bằng chứng thay đổi.",
           "marks leave no stray spaces in the sentence");
     auto g = page.glosses.at(4);
-    check(g.contextual == "chắc chắn" && g.original == "kín nước", "figurative sense");
+    check(g.contextual == "chặt chẽ" && g.original == "kín nước", "figurative sense");
     check(g.before + g.word + g.after == b.text && g.phrase == "should be watertight" &&
-              g.phrase.mid(g.focus, g.length) == "watertight" && g.usage == "phải chắc chắn",
+              g.phrase.mid(g.focus, g.length) == "watertight" && g.usage == "phải chặt chẽ",
           "verbatim predicate, full sentence retained for expansion");
     const auto office = line("Well, my office is, and it's already unpacked and prepared. I should "
                              "head back and start the analysis right away.");
@@ -509,7 +509,8 @@ int main(int argc, char** argv) {
     auto face = Card::render(Style{}, g, false);
     auto big = Card::render(Style{}, g, true);
     check(face.width() <= 360 && big.height() > face.height(), "card sizing");
-    check(face == Card::render(Style{}, sample(), false), "settings preview matches the game card");
+    check(face == Card::render(Style{}, sample().gloss, false),
+          "settings preview matches the game card");
     auto shortForm = g;
     shortForm.before = "should be ";
     shortForm.word = "watertight";
@@ -517,7 +518,7 @@ int main(int argc, char** argv) {
     check(face == Card::render(Style{}, shortForm, false), "hover uses only the short phrase");
     check(big != Card::render(Style{}, shortForm, true), "expanded card keeps the source clause");
     auto repeated = g;
-    repeated.original = "Chắc chắn";
+    repeated.original = "Chặt chẽ";
     auto only = g;
     only.original.clear();
     check(Card::render(Style{}, repeated, false) == Card::render(Style{}, only, false) &&
@@ -555,7 +556,7 @@ int main(int argc, char** argv) {
         };
         const QVector<Lookup> recent{
             lookup("task", "nhiệm vụ", "nhiệm vụ"), lookup("clinic", "phòng khám", "phòng khám"),
-            lookup("watertight", "chắc chắn", "kín nước"),
+            lookup("watertight", "chặt chẽ", "kín nước"),
             lookup("humble", "khiêm tốn", "khiêm tốn", "phòng khám khiêm tốn")};
         const auto picked = varied(recent, 3);
         check(picked.size() == 3 && picked[0].gloss.word == "task" &&

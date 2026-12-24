@@ -65,6 +65,8 @@ int polls = 0;
 // The engine captures on its own threads, so they get a copy taken between two events.
 QMutex lock;
 QImage presented;
+// A desktop with a scale cuts at whole pixels of the screen, so that letters depend on the cut.
+double scale = 1;
 Screen::Screen() {
     screen = this;
 }
@@ -75,13 +77,18 @@ Target Screen::active(const Config& cfg) {
 Pointer Screen::poll(const Target&) {
     ++polls;
     QMutexLocker guard(&lock);
-    presented = frame;
+    static qint64 shown = 0;
+    if (std::exchange(shown, frame.cacheKey()) != frame.cacheKey())
+        presented =
+            scale == 1 ? frame : frame.scaled(frame.size() * scale, {}, Qt::SmoothTransformation);
     return std::exchange(pointer, {pointer.pos, pointer.held, false});
 }
 Camera Screen::camera(const Target&) const {
     return [](QRect area) {
         QMutexLocker guard(&lock);
-        return presented.copy(area);
+        const QRect pixels(area.topLeft() * scale, area.size() * scale);
+        return scale == 1 ? presented.copy(area)
+                          : presented.copy(pixels).scaled(area.size(), {}, Qt::SmoothTransformation);
     };
 }
 bool Screen::eventful() const {
@@ -274,6 +281,22 @@ int main(int argc, char** argv) {
           "F8 does not wait for the delay");
     pointer.held = false;
     check(until([&] { return !patient.status()["visible"].toBool(); }), "release after the report");
+    patient.setEnabled(false);
+    patient.setEnabled(true);
+    scale = 1.25;
+    paragraph(true);
+    pointer = {word, true};
+    check(until([&] { return patient.status()["visible"].toBool(); }), "a word on a scaled screen");
+    pointer.held = false;
+    check(until([&] { return !patient.status()["visible"].toBool(); }), "release on a scaled screen");
+    until([] { return false; }, 1600);
+    const int known = patient.status()["scans"].toInt();
+    pointer = {word, true};
+    check(until([&] { return patient.status()["visible"].toBool(); }) &&
+              patient.status()["scans"].toInt() == known,
+          "the same word later is not read again");
+    pointer.held = false;
+    check(until([&] { return !patient.status()["visible"].toBool(); }), "release the same word");
     announces = true;
     until([] { return false; }, 450);
     polls = 0;
