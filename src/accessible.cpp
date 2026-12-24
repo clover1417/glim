@@ -17,7 +17,7 @@
 namespace glim {
 namespace {
 constexpr uint windowCoordinates = 1, passwordRole = 40, activeState = 1;
-constexpr int callLimit = 80, readLimit = 150, retryAfter = 10000, serviceLimit = 1000;
+constexpr int retryAfter = 10000, serviceLimit = 1000;
 // Editors keep a whole file in one object. Only this much around the pointer is read.
 constexpr int longText = 8000, nearby = 1500, mostPieces = 1200;
 const QString accessibleApi = "org.a11y.atspi.Accessible", componentApi = "org.a11y.atspi.Component",
@@ -89,6 +89,8 @@ struct Scale {
 } // namespace
 
 struct Accessible::Session {
+    const int patience;
+    explicit Session(int patience) : patience(patience) {}
     QDBusConnection bus{QString{}};
     QHash<int, Node> applications;
     QHash<int, qint64> silent;
@@ -104,7 +106,7 @@ struct Accessible::Session {
     }
     QVariantList call(const Node& node, const QString& api, const QString& method,
                       const QVariantList& args = {}) {
-        const int left = std::min<int>(callLimit, readLimit - int(reading.elapsed()));
+        const int left = std::min<int>(patience / 2, patience - int(reading.elapsed()));
         if (left <= 0)
             return {};
         const auto reply = bus.call(message(node, api, method, args), QDBus::Block, left);
@@ -192,7 +194,7 @@ struct Accessible::Session {
         if (asked.contains(pid))
             return;
         asked.insert(pid);
-        bus.asyncCall(message(window, accessibleApi, "GetAttributes", {}), callLimit);
+        bus.asyncCall(message(window, accessibleApi, "GetAttributes", {}), patience / 2);
     }
     Node application(int pid) {
         if (const auto known = applications.value(pid))
@@ -285,7 +287,7 @@ struct Accessible::Session {
     }
 };
 
-Accessible::Accessible() : session(std::make_unique<Session>()) {
+Accessible::Accessible(int patience) : session(std::make_unique<Session>(patience)) {
     session->clock.start();
 }
 Accessible::~Accessible() = default;
@@ -334,7 +336,7 @@ Accessible::Reading Accessible::Session::find(const Frame& f, const Node& window
     for (const auto& piece : pieces)
         requests.append(bus.asyncCall(message(piece.node, textApi, "GetRangeExtents",
                                               {piece.start, piece.end, windowCoordinates}),
-                                      callLimit));
+                                      patience / 2));
     // Buttons and table cells can follow each other without a separator, so distance decides
     // which words belong to one paragraph.
     Reading result;

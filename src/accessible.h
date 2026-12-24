@@ -13,7 +13,8 @@ class Accessible {
         Block block;
         bool secret = false; // A password field: nothing may be read here.
     };
-    Accessible();
+    // An application gets this many milliseconds to hand over its text.
+    explicit Accessible(int patience = 150);
     ~Accessible();
     // Tells whether the picture can show a word where the application places it.
     using Check = std::function<bool(const Token&)>;
