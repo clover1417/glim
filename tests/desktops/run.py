@@ -55,6 +55,9 @@ WAYLAND = {
 # KWin draws an enlarged pointer into every picture after quick movement, which is all this test does.
 KWIN = {"kwinrc": """[Plugins]
 shakecursorEnabled=false
+""",
+    # The menu of Plasma, which lists the programs that KWin knows. A container has none.
+    "menus/applications.menu": """<Menu><Name>Applications</Name><DefaultAppDirs/><Include><All/></Include></Menu>
 """}
 OUTER = {
     "kwinrulesrc": """[General]
@@ -113,6 +116,7 @@ class Session:
             settings = Path(os.environ["HOME"]) / ".config"
             settings.mkdir(exist_ok=True)
             for file, text in (KWIN | (OUTER if inside else {})).items():
+                (settings / file).parent.mkdir(parents=True, exist_ok=True)
                 (settings / file).write_text(text)
         if inside and not outer:
             self.wayland(inside, name)
@@ -329,7 +333,7 @@ def matches(state):
 
 
 def brief(state):
-    keys = ("app", "backend", "word", "wanted", "visible", "expanded", "scans", "source", "warning", "screenshot_error")
+    keys = ("app", "backend", "word", "wanted", "visible", "expanded", "scans", "source", "warning", "screenshots", "screenshot_error")
     return {key: state.get(key) for key in keys}
 
 
@@ -496,6 +500,7 @@ def main():
                 "XDG_DATA_DIRS": f"{prefix}/share:/usr/local/share:/usr/share",
                 "INPUT_SIZE": f"{WIDTH}x{HEIGHT}", "NO_AT_BRIDGE": "1", "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1",
                 "WLR_BACKENDS": "headless", "WLR_LIBINPUT_NO_DEVICES": "1", "HYPRLAND_NO_SD_NOTIFY": "1",
+                "WLR_RENDERER": "pixman",
                 "QT_FORCE_STDERR_LOGGING": "1",
                 # Xwayland 23.2 crashes on the graphics device of a machine without a graphics card.
                 "XWAYLAND_NO_GLAMOR": "1",
