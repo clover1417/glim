@@ -160,7 +160,16 @@ QString Offline::translate(const QString& phrase) const {
     return available() ? translate(phrase.split(' ', Qt::SkipEmptyParts)).words.join(' ') : QString{};
 }
 void Offline::prepare(const Block& block) const {
-    translate(block);
+    // A game keeps the other processor cores for itself.
+    if (block.game)
+        translate(block);
+    else {
+        QStringList parts;
+        for (const auto& sentence : sentences(texts(block)))
+            parts << sentence.join(' ');
+        prepare(parts);
+    }
+    // These look at the translation of the text.
     QStringList explanations;
     for (const auto& acronym : acronyms(block))
         explanations += acronym.untranslated();
