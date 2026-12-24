@@ -87,7 +87,8 @@ Sway::Sway(std::function<void()> changed) : Overlay(std::move(changed)) {
     });
     connect(&events, &QLocalSocket::connected, this, [this] {
         buffer.clear();
-        events.write(packed(Subscribe, R"(["window","workspace","output","binding"])"));
+        // Sway before 1.9 does not know the last one and reads no further.
+        events.write(packed(Subscribe, R"(["window","workspace","binding","output"])"));
         running = true;
         survey();
     });

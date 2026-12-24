@@ -2,3 +2,7 @@ hotkey-overlay { skip-at-startup; }
 animations { off; }
 layout { default-column-width { proportion 1.0; }; }
 debug { dbus-interfaces-in-non-session-instances; }
+window-rule {
+    match app-id="glim.test.second"
+    open-floating true
+}
