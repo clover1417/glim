@@ -1,6 +1,6 @@
 # Publishing a Glim update
 
-People get the exact files that were tested. This repository builds and tests them, then [homegrown](https://github.com/clover1417/homegrown) signs them and puts them in the package managers. People who installed 0.3.0 from [glim-dictionary](https://github.com/clover1417/glim-dictionary) get the update from there as well, so nobody has to install Glim again.
+People get the exact files that were tested. This repository builds and tests them, then [sweethome](https://github.com/clover1417/sweethome) signs them and puts them in the package managers. People who installed 0.3.0 from [glim-dictionary](https://github.com/clover1417/glim-dictionary) get the update from there as well, so nobody has to install Glim again.
 
 ## The steps
 
@@ -14,10 +14,10 @@ git tag v0.4.0
 git push origin v0.4.0
 ```
 
-5. When that run is green it holds one artifact called `verified-assets`. Give its run number to homegrown.
+5. When that run is green it holds one artifact called `verified-assets`. Give its run number to sweethome.
 
 ```sh
-gh workflow run publish.yml -R clover1417/homegrown -f app=glim -f version=0.4.0 -f run=123456789
+gh workflow run publish.yml -R clover1417/sweethome -f app=glim -f version=0.4.0 -f run=123456789
 ```
 
-homegrown checks the files again, waits for approval, signs, publishes, then installs from the live addresses on fresh machines. [Its own notes](https://github.com/clover1417/homegrown/blob/main/RELEASING.md) cover what to do when one of those steps stops.
+sweethome checks the files again, waits for approval, signs, publishes, then installs from the live addresses on fresh machines. [Its own notes](https://github.com/clover1417/sweethome/blob/main/RELEASING.md) cover what to do when one of those steps stops.
