@@ -21,7 +21,7 @@ For the portable version, extract the entire Windows ZIP and open `Glim\bin\glim
 
 ## macOS
 
-This release runs on Apple silicon with macOS 14 or later. With [Homebrew](https://brew.sh/), run:
+You need macOS 14 or later, on Apple silicon or Intel. With [Homebrew](https://brew.sh/), run:
 
 ```sh
 brew tap clover1417/sweethome https://github.com/clover1417/sweethome

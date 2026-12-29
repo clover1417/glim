@@ -7,6 +7,7 @@
 - The sample card in the settings shows a sentence Glim really translated.
 - Settings has the full credits for the dictionary data, and each download lists the libraries inside it.
 - Windows gets a setup program next to the ZIP.
+- There is a build for Intel Macs.
 
 ## 0.3.0 and earlier
 
