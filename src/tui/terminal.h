@@ -76,8 +76,6 @@ class Terminal {
             if (!previous.isEmpty() && previous[i] == rows[i])
                 continue;
             buf += moveTo(i) + "\033[0m";
-            if (colors)
-                buf += color(Night, true);
             buf += rows[i] + "\033[K";
         }
         previous = rows;

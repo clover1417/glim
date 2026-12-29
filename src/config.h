@@ -1,8 +1,11 @@
 #pragma once
 #include <QColor>
 #include <QHash>
+#include <QSet>
+#include <QVariant>
 #include <optional>
 namespace glim {
+inline constexpr double minimumTextContrast = 4.5;
 struct Style {
     QString font = "Noto Sans";
     int size = 16, width = 360, margin = 18;
@@ -14,36 +17,67 @@ struct Style {
 struct Profile {
     QString hold = "Alt";
     QString expand = "F6";
-    bool right = true;
+    bool right = false;
     bool enabled = true;
     QString mode = "auto";
     QString screenshot = "F8";
-    // Milliseconds the keys must stay down before anything is read.
-    int delay = 0;
+    int delay = 150;
+    bool prefetch = false;
+    int interval = 320;
+    bool game() const {
+        return mode == "game";
+    }
+    bool automatic() const {
+        return mode == "auto";
+    }
     bool operator==(const Profile&) const = default;
+};
+struct Setting {
+    QString key, label;
+    QString hint{};
+    QStringList choices{};
+    int minimum = 0, maximum = 0, step = 0;
+    QString unit{};
+    int factor = 1;
+    QVariant value{};
+    bool color() const {
+        return value.metaType().id() == QMetaType::QColor;
+    }
+    QString text() const {
+        return color() ? value.value<QColor>().name() : value.toString();
+    }
 };
 struct Config {
     Style style;
-    Profile silver;
-    Profile standard{.right = false, .delay = 150};
+    Profile standard;
     bool native = true;
+    bool online = true;
     QHash<QString, Profile> apps;
-    bool prefetch = true;
-    int interval = 320;
+    QSet<QString> inheritedApps;
+    std::optional<Profile> unassigned;
     // Window classes differ in case between X11 and Wayland.
-    Profile profile(const QString& app, bool silver = false) const;
+    QString appName(const QString& app) const;
+    Profile profile(const QString& app) const;
+    Profile sectionProfile(const QString& section) const;
+    QList<Setting> settings(const QString& section) const;
     bool operator==(const Config&) const = default;
 };
 bool validName(const QString& name);
+bool eligibleApp(const QString& name);
+QStringList eligibleApps(QStringList names);
+bool excludedByDefault(const QString& name);
 bool validHold(const QString& text);
 QString modifiersOf(const QString& text);
 QString triggerOf(const QString& text);
 QString removeSection(const QString& text, const QString& section);
 QString configPath();
 QString templateText();
-QString configText();
-bool saveText(const QString& text, QString& error);
+std::optional<QString> configText(QString& error);
+bool ensureConfig(QString& error);
+bool commit(const QString& before, const QString& next, QString& error, Config* saved = nullptr);
 std::optional<Config> parseConfig(QString text, QString& error);
+std::optional<Config> readConfig(QString& error, QString* source = nullptr);
 QString replaceFields(QString text, const QHash<QString, QString>& fields);
+QString assignProfile(const QString& text, const QString& name, const Profile& profile);
 double contrast(QColor a, QColor b);
 } // namespace glim

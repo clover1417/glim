@@ -1,5 +1,5 @@
 #include "lookups.h"
-#include <algorithm>
+#include <QHash>
 #include <array>
 #include <utility>
 
@@ -18,19 +18,31 @@ constexpr std::array entryFields{
     std::pair{"type", &Definition::type},       std::pair{"meaning", &Definition::meaning},
     std::pair{"example", &Definition::example}, std::pair{"alternatives", &Definition::alternatives},
     std::pair{"base", &Definition::original}};
-
-// The rows a card shows and how much they wrap decide what it looks like.
-int shape(const Gloss& g) {
-    const bool original =
-        !g.original.isEmpty() && g.original.compare(g.contextual, Qt::CaseInsensitive) != 0;
-    const bool usage = !g.usage.isEmpty() && g.usage.compare(g.contextual, Qt::CaseInsensitive) != 0;
-    const int length = std::max({g.contextual.size(), g.usage.size(), g.phrase.size()}) / 24;
-    return original | usage << 1 | !g.expansion.isEmpty() << 2 | std::min(length, 3) << 3;
-}
 } // namespace
 
+QString partLabel(const Gloss& gloss, const Definition& entry) {
+    if (!gloss.expansion.isEmpty())
+        return {};
+    // Service definitions can use full or localized names. Local entries use short tags.
+    static const QHash<QString, QString> labels{{"noun", "n"},           {"verb", "v"},
+                                                {"adjective", "adj"},    {"adverb", "adv"},
+                                                {"pronoun", "pron"},     {"preposition", "prep"},
+                                                {"conjunction", "conj"}, {"interjection", "interj"},
+                                                {"determiner", "det"}};
+    auto part = entry.type.trimmed();
+    if (part.startsWith('(') && part.endsWith(')'))
+        part = part.mid(1, part.size() - 2).trimmed();
+    const bool serviceLabel = entry.head.isEmpty() && labels.key(part).isEmpty();
+    if (part.isEmpty() || (serviceLabel && !gloss.part.isEmpty()))
+        part = gloss.part;
+    return part.isEmpty() ? QString{} : '(' + labels.value(part.toLower(), part) + ')';
+}
+
 QJsonObject toJson(const Lookup& lookup) {
-    QJsonObject object{{"focus", lookup.gloss.focus}, {"length", lookup.gloss.length}};
+    QJsonObject object{{"focus", lookup.gloss.focus},
+                       {"length", lookup.gloss.length},
+                       {"draft", lookup.gloss.draft},
+                       {"provisional", lookup.gloss.provisional}};
     for (const auto& [name, field] : glossFields)
         object[QLatin1String(name)] = lookup.gloss.*field;
     for (const auto& [name, field] : entryFields)
@@ -40,6 +52,8 @@ QJsonObject toJson(const Lookup& lookup) {
 
 Lookup lookupFrom(const QJsonObject& object) {
     Lookup lookup;
+    lookup.gloss.draft = object["draft"].toBool();
+    lookup.gloss.provisional = object["provisional"].toBool();
     lookup.gloss.focus = object["focus"].toInt();
     lookup.gloss.length = object["length"].toInt();
     for (const auto& [name, field] : glossFields)
@@ -47,23 +61,5 @@ Lookup lookupFrom(const QJsonObject& object) {
     for (const auto& [name, field] : entryFields)
         lookup.entry.*field = object[QLatin1String(name)].toString();
     return lookup;
-}
-
-QVector<Lookup> varied(const QVector<Lookup>& newestFirst, int limit) {
-    QVector<Lookup> chosen, others;
-    QVector<int> shapes;
-    for (const auto& lookup : newestFirst) {
-        const int form = shape(lookup.gloss);
-        if (shapes.contains(form))
-            others.append(lookup);
-        else {
-            shapes.append(form);
-            chosen.append(lookup);
-        }
-    }
-    chosen += others;
-    if (chosen.size() > limit)
-        chosen.resize(limit);
-    return chosen;
 }
 } // namespace glim

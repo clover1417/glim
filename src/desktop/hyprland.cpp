@@ -56,7 +56,6 @@ QVector<Window> Hyprland::visible(const QJsonArray& clients, const QJsonArray& m
             Window window{
                 client["stableId"].toString(),
                 client["class"].toString(),
-                client["title"].toString(),
                 QRect(at.at(0).toInt(), at.at(1).toInt(), size.at(0).toInt(), size.at(1).toInt()),
                 {},
                 {}};
@@ -83,20 +82,14 @@ Hyprland::Hyprland(std::function<void()> changed)
         while (events.canReadLine())
             hear(events.readLine().trimmed());
     });
-    connect(&events, &QLocalSocket::disconnected, this, [this] {
-        running = false;
-        modifiers = {};
-        focus({});
-    });
     connect(&events, &QLocalSocket::connected, this, &Hyprland::install);
-    pace.setInterval(8);
+    pace.setInterval(pointerInterval());
     pace.setTimerType(Qt::PreciseTimer);
     connect(&pace, &QTimer::timeout, this, &Hyprland::ask);
     // Closing or moving a window announces several changes at once.
     settle.setSingleShot(true);
     connect(&settle, &QTimer::timeout, this, &Hyprland::survey);
-    events.call();
-    events.waitForConnected(500);
+    events.start(*this, running);
 }
 Hyprland::~Hyprland() {
     events.disconnect(this);
@@ -189,6 +182,8 @@ void Hyprland::ask() {
     if (words.size() == 3) {
         if (!looking())
             pace.stop();
+        else if (pace.interval() != pointerInterval())
+            pace.setInterval(pointerInterval());
         look(words[0].toInt(), {words[1].toInt(), words[2].toInt()});
     } else if (running)
         pace.start();
@@ -207,8 +202,6 @@ void Hyprland::watch(bool on) {
 }
 bool Hyprland::grab(Chord chord, const QString& keys) {
     // The desktop has no region screenshot of its own that Glim could extend.
-    if (chord == Region)
-        return false;
     const auto lua = QString(R"(repl return glim.grab("%1", "%2") or "ready")")
                          .arg(QLatin1String(names[chord]), spelled(keys));
     return request(lua.toUtf8()).trimmed() == "ready";

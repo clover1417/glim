@@ -247,12 +247,13 @@ Region textLines(const QImage& image, QPoint cursor) {
         else
             match->append(rect);
     }
+    constexpr int leftPad = 2, rightPad = 1;
     for (const auto& run : runs) {
         if (run.count < 2 || run.height < 5 || run.bounds.height() > run.height * 2.5)
             continue;
         auto rect = run.bounds;
         int extra = std::max(2, int(run.height / 5));
-        rect = rect.adjusted(-2, -extra, 2, extra).intersected(image.rect());
+        rect = rect.adjusted(-leftPad, -extra, 0, extra).intersected(image.rect());
         // Keep a terminal period, comma or hyphen even if it was too small
         // to be a letter component. Ignore tall fragments of the next icon.
         const int edge = run.bounds.right();
@@ -268,7 +269,7 @@ Region textLines(const QImage& image, QPoint cursor) {
             if (ink)
                 end = x;
         }
-        rect.setRight(std::min(image.width() - 1, end + 1));
+        rect.setRight(std::min(image.width() - 1, end + rightPad));
         region.lines.append(rect);
     }
     std::sort(region.lines.begin(), region.lines.end(),
@@ -284,7 +285,8 @@ Region textLines(const QImage& image, QPoint cursor) {
             if (a.x() > b.x())
                 std::swap(a, b);
             int gap = b.left() - a.right() - 1, h = std::min(a.height(), b.height());
-            if (gap < 0 || gap > h * 1.3 || h < std::max(a.height(), b.height()) * .7)
+            // Adjacent glyphs can share the padding added for OCR.
+            if (gap < -leftPad - rightPad || gap > h * 1.3 || h < std::max(a.height(), b.height()) * .7)
                 continue;
             int ink = 0, highest = 0;
             for (int x = a.right() + 1; x < b.left(); ++x) {

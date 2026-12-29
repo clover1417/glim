@@ -5,6 +5,7 @@
 #include "desktop/shared.h"
 #include "desktop/sway.h"
 #endif
+#include "explanation.h"
 #include "lexicon.h"
 #include "lookups.h"
 #include "meaning.h"
@@ -51,7 +52,8 @@ void windowsOnHyprland() {
     };
     const auto order = [&](const QStringList& clients, const char* special = "") {
         const auto monitor = QString(R"([{"id":0,"scale":1.25,"activeWorkspace":{"id":1,"address":"1"},
-            "specialWorkspace":{"address":"%1"}}])").arg(special);
+            "specialWorkspace":{"address":"%1"}}])")
+                                 .arg(special);
         QStringList names;
         for (const auto& window : Hyprland::visible(
                  QJsonDocument::fromJson(("[" + clients.join(',') + "]").toUtf8()).array(),
@@ -122,24 +124,37 @@ void windowsOnNiri() {
 }
 void windowsOnSharedDesktops() {
     const QVector<Shared::Monitor> monitors{{"A", {0, 0, 1536, 864}, 1.25}, {"B", {1536, 0, 800, 600}}};
-    auto windows = Shared::visible({{.id = "1", .name = "one", .title = "", .outputs = {"A"}, .focused = true},
-                                    {.id = "2", .name = "two", .title = "", .outputs = {"A"}, .used = 5},
-                                    {.id = "3", .name = "gone", .title = "", .outputs = {"A"}, .shown = false},
-                                    {.id = "4", .name = "far", .title = "", .outputs = {"B"}}},
+    auto windows = Shared::visible({{.id = "1", .name = "one", .outputs = {"A"}, .focused = true},
+                                    {.id = "2", .name = "two", .outputs = {"A"}, .used = 5},
+                                    {.id = "3", .name = "gone", .outputs = {"A"}, .shown = false},
+                                    {.id = "4", .name = "far", .outputs = {"B"}}},
                                    monitors);
     check(windows.size() == 2 && windows[1].name == "one" && windows[1].surface.focused &&
               windows[1].rect == monitors[0].area && windows[0].name == "far",
           "windows without a known place are read as one for each screen");
     check(windows[1].others == QStringList{"two", "one"}, "every application on the screen is known");
     windows = Shared::visible(
-        {{.id = "1", .name = "front", .title = "", .outputs = {"B"}, .place = {10, 20, 300, 200}, .used = 9},
-         {.id = "2", .name = "secret", .title = "", .outputs = {"B"}, .place = {200, 100, 300, 200}},
-         {.id = "3", .name = "alone", .title = "", .outputs = {"B"}, .place = {600, 0, 100, 50}}},
+        {{.id = "1", .name = "front", .outputs = {"B"}, .place = {10, 20, 300, 200}, .used = 9},
+         {.id = "2", .name = "secret", .outputs = {"B"}, .place = {200, 100, 300, 200}},
+         {.id = "3", .name = "alone", .outputs = {"B"}, .place = {600, 0, 100, 50}}},
         monitors);
-    check(windows.size() == 3 && windows[2].name == "front" && windows[2].rect == QRect(1546, 20, 300, 200),
+    check(windows.size() == 3 && windows[2].name == "front" &&
+              windows[2].rect == QRect(1546, 20, 300, 200),
           "a window on COSMIC has its own place, and the one used last is on top");
     check(windows[2].others == QStringList{"secret"} && windows[1].others.isEmpty(),
           "a window that touches another one counts for it");
+    for (bool reversed : {false, true}) {
+        QVector<Shared::Toplevel> mixed{
+            {.id = "1", .name = "private", .outputs = {"A"}},
+            {.id = "2", .name = "public", .outputs = {"A"}, .used = 1},
+            {.id = "3", .name = "editor", .outputs = {"A"}, .place = {50, 50, 200, 80}}};
+        if (reversed)
+            std::reverse(mixed.begin(), mixed.end());
+        windows = Shared::visible(mixed, monitors);
+        check(windows.size() == 2 && windows.last().name == "editor" &&
+                  windows.last().others.contains("private") && windows.last().others.contains("public"),
+              "overlapping grouped windows keep every identity for exclusion");
+    }
     check(Shared::allows("(\n    keyboard: Modifiers,\n    pointer: false,\n)") &&
               !Shared::allows("(keyboard: None, pointer: true)") && !Shared::allows(""),
           "the setting of COSMIC for the modifier keys");
@@ -158,22 +173,51 @@ int main(int argc, char** argv) {
     auto source = templateText();
     check(!source.isEmpty(), "configuration resources");
     auto cfg = parseConfig(source, err);
-    check(cfg && cfg->silver.hold == "Alt" &&
+    check(cfg && cfg->online && !cfg->unassigned && !cfg->standard.prefetch &&
               std::none_of(cfg->apps.begin(), cfg->apps.end(), [](const auto& p) { return p.enabled; }),
           "the shipped settings only add applications to leave them alone");
     check(!cfg->profile("BITWARDEN").enabled && !cfg->profile("org.kde.kwalletmanager").enabled &&
               cfg->profile("firefox").enabled && cfg->profile("firefox").delay == 150 &&
-              cfg->profile("steam_app_1", true).delay == 0,
+              cfg->profile("any-program").automatic(),
           "password managers are off by default and names ignore case");
+    auto legacy = parseConfig("[default]\nhold=Alt+Q\n[app:BITWARDEN]\nmode=game", err);
+    check(legacy && legacy->online && !legacy->profile("bitwarden").enabled &&
+              !legacy->profile("org.keepassxc.KeePassXC").enabled &&
+              legacy->profile("KeePass").hold == "Alt+Q" && legacy->profile("writer").enabled,
+          "older files inherit all password manager exclusions, including partially configured apps");
+    check(!parseConfig("[app:Writer]\nmode=game\n[app:writer]\nenabled=false", err),
+          "app IDs are unambiguous across case variants");
     check(!parseConfig(source + "\n[app:*]\nhold = Ctrl+Alt", err), "no wildcard");
     check(!parseConfig(source + "\n[app:Demo]\nhold = Q", err), "unsupported modifier");
     check(!parseConfig("[widget]\naccent=#182029", err), "contrast");
-    check(!parseConfig("[silver]\ninterval_ms=0", err), "no busy polling");
+    check(!parseConfig("[app:Demo]\ninterval_ms=0", err), "no busy polling");
+    check(!parseConfig("[default]\nprefetch=true", err), "reading ahead needs an explicit app");
+    check(!parseConfig("[app:Glim]\nenabled=true", err) &&
+              eligibleApps({"Glim", "glim", "App", "app", "", "a/b"}).size() == 1,
+          "only eligible app identifiers can have profiles");
+    auto opt = parseConfig("[app:Media]\nmode=game\nprefetch=true\ninterval_ms=500", err);
+    check(opt && opt->profile("media").game() && opt->profile("media").prefetch &&
+              opt->profile("MEDIA").interval == 500 && !opt->profile("other").prefetch,
+          "reading ahead stays confined to the opted-in app");
+    const auto oldSource =
+        QStringLiteral("[general]\nonline=false\n[silver]\nhold=Alt+K\nprefetch=true");
+    const auto legacyProfile = parseConfig(oldSource, err);
+    check(legacyProfile && legacyProfile->unassigned && !legacyProfile->unassigned->prefetch &&
+              legacyProfile->profile("silver") == legacyProfile->standard &&
+              legacyProfile->unassigned->hold == "Alt+K",
+          "legacy preferences have no implicit app binding");
+    if (legacyProfile && legacyProfile->unassigned) {
+        const auto transferred =
+            parseConfig(assignProfile(oldSource, "Studio", *legacyProfile->unassigned), err);
+        check(transferred && !transferred->online && !transferred->unassigned &&
+                  transferred->profile("studio") == *legacyProfile->unassigned,
+              "explicit transfer preserves shortcuts and offline mode without enabling prefetch");
+    }
     auto updated = replaceFields(source + "\n[app:Demo]\nhold = Ctrl+Alt\n",
-                                 {{"widget/scale", "1.25"}, {"silver/hold", "Alt+Shift"}});
+                                 {{"widget/scale", "1.25"}, {"app:Second/hold", "Alt+Shift"}});
     cfg = parseConfig(updated, err);
     check(cfg && cfg->style.scale == 1.25 && !cfg->apps["Demo"].right &&
-              cfg->silver.hold == "Alt+Shift",
+              cfg->profile("Second").hold == "Alt+Shift" && cfg->profile("Demo").hold == "Ctrl+Alt",
           "profile independence");
     check(updated.contains("# All other apps"), "comments preserved");
     auto custom = replaceFields(source, {{"app:firefox/hold", "Ctrl+Shift+K"},
@@ -183,9 +227,8 @@ int main(int argc, char** argv) {
     cfg = parseConfig(custom, err);
     check(cfg && cfg->native && cfg->standard.delay == 150 && cfg->standard.hold == "Alt" &&
               cfg->standard.screenshot == "F8" && cfg->standard.expand == "F6" &&
-              !cfg->standard.right && cfg->standard.enabled && cfg->silver.hold == "Alt" &&
-              cfg->silver.right && cfg->apps["firefox"].mode == "document" &&
-              triggerOf(cfg->apps["firefox"].hold) == "K" &&
+              !cfg->standard.right && cfg->standard.enabled &&
+              cfg->apps["firefox"].mode == "document" && triggerOf(cfg->apps["firefox"].hold) == "K" &&
               modifiersOf(cfg->apps["firefox"].hold) == "Ctrl+Shift" &&
               cfg->apps["firefox"].expand == "P" && !cfg->apps["Editor"].enabled,
           "independent application profiles");
@@ -198,14 +241,20 @@ int main(int argc, char** argv) {
           "inherit missing defaults regardless of section order");
     check(!parseConfig("[default]\nhold=Ctrl+Ctrl", err), "repeated modifier");
     check(!parseConfig("[default]\nhold=Alt+G\nexpand=G", err), "lookup and detail trigger collision");
-    check(!parseConfig("[silver]\nexpand=F8\nscreenshot=F8", err), "screenshot shortcut collision");
+    check(!parseConfig("[app:Demo]\nexpand=F8\nscreenshot=F8", err), "screenshot shortcut collision");
     auto oldKeys = parseConfig(
         "[silver]\nexpand=F8\n[default]\nscreenshot=F10\n[app:Browser]\nmode=document", err);
-    check(oldKeys && oldKeys->silver.expand == "F8" && oldKeys->silver.screenshot != "F8" &&
-              oldKeys->apps["Browser"].screenshot == "F10",
+    check(oldKeys && oldKeys->unassigned && oldKeys->unassigned->expand == "F8" &&
+              oldKeys->unassigned->screenshot != "F8" && oldKeys->apps["Browser"].screenshot == "F10",
           "retain old shortcuts and inherit screenshot keys");
+    auto legacyKeys = parseConfig("[default]\nexpand=F8\n[app:Writer]\nexpand=F7", err);
+    check(legacyKeys && legacyKeys->profile("Writer").screenshot == legacyKeys->standard.screenshot,
+          "an app inherits the resolved screenshot key after a shortcut upgrade");
     check(!parseConfig("[app:bad/key]\nhold=Alt", err), "malformed app ID");
     check(!parseConfig("[general]\nhold=Alt", err), "unknown general key");
+    const auto localOnly = parseConfig("[general]\nonline=false", err);
+    check(localOnly && !localOnly->online && localOnly->native, "disable the translation service");
+    check(!parseConfig("[general]\nonline=maybe", err), "online requires a boolean");
     check(taggerReady(), "local phrase model");
     Block spaced;
     spaced.append("moving", QRect(10, 20, 50, 20));
@@ -287,6 +336,11 @@ int main(int argc, char** argv) {
         check(cue.text == "Detective and Doctor", "coordinated nouns in a short title stay together");
     for (const auto& cue : phrases(line("Rank 2")))
         check(cue.text == "Rank 2", "number belongs to the label");
+    const auto when = phrases(line("She deposited cash at the bank yesterday."));
+    check(when[5].text == "the bank" && when[5].note.isEmpty() && when[6].part == "adv",
+          "a day after a noun is no part of its phrase");
+    check(phrases(line("We read about the bank tomorrow night."))[6].text.endsWith("tomorrow night"),
+          "a day before a noun still belongs to it");
     auto buildPhrase = phrases(line("They build resistance to infection."))[1];
     check(buildPhrase.part == "v" &&
               localEntry("build", buildPhrase.part).original.startsWith("xây dựng"),
@@ -299,18 +353,20 @@ int main(int argc, char** argv) {
               localEntry("unpacked").original.contains("hành lý") &&
               localEntry("watertight").original == "kín nước",
           "local standalone senses include inflections");
-    auto b = line("My conclusion should be watertight, unless the evidence changes.");
-    auto page = read(b,
-                     "<a i=1>Kết luận</a> của tôi phải <a i=4>chặt chẽ</a> , <a i=5>trừ khi</a> <a "
-                     "i=7>bằng chứng</a> <a i=8>thay đổi</a> .",
-                     {{"watertight", "kín nước"}});
-    check(page.translated == "Kết luận của tôi phải chặt chẽ, trừ khi bằng chứng thay đổi.",
+    check(Rendering::read("a <a i=1>b</a> , c .").text == "a b, c.",
           "marks leave no stray spaces in the sentence");
-    auto g = page.glosses.at(4);
-    check(g.contextual == "chặt chẽ" && g.original == "kín nước", "figurative sense");
-    check(g.before + g.word + g.after == b.text && g.phrase == "should be watertight" &&
-              g.phrase.mid(g.focus, g.length) == "watertight" && g.usage == "phải chặt chẽ",
-          "verbatim predicate, full sentence retained for expansion");
+    const auto b = line("We sat on the bank of the river.");
+    Translation offline;
+    offline.setOnline(false);
+    Gloss g;
+    offline.translate(b, [&](const Page& page) { g = page.glosses.value(4); });
+    check(!offline.requests && g.contextual == "bờ" && g.original == "ngân hàng" &&
+              g.usage == "bờ sông" && g.phrase == "the bank of the river" &&
+              g.before + g.word + g.after == b.text && g.phrase.mid(g.focus, g.length) == "bank",
+          "the river card comes from the offline model");
+    check(toJson(sample()) == toJson({g, explain(g)}) &&
+              sample().entry.meaning == "sloping land by water",
+          "the sample includes the selected sense and its explanation");
     const auto office = line("Well, my office is, and it's already unpacked and prepared. I should "
                              "head back and start the analysis right away.");
     const auto unpack =
@@ -393,6 +449,15 @@ int main(int argc, char** argv) {
                              "<a i=6>bị xói lở</a> .");
     check(senses.glosses[1].contextual == "ngân hàng" && senses.glosses[5].contextual == "bờ",
           "repeated surface form");
+    const auto contract = line("The contract is watertight.");
+    QJsonArray marked{"Hợp đồng <a i=3>kín nước</a>."};
+    for (const auto& key : Terminology(contract).keys)
+        marked << localEntry(key).original;
+    check(Translation::parse(contract, marked).glosses.value(3).contextual == "chặt chẽ",
+          "a marked literal service answer can use an explicit dictionary example");
+    marked[0] = "Hợp đồng <a i=3>hoàn hảo</a>.";
+    check(Translation::parse(contract, marked).glosses.value(3).contextual == "hoàn hảo",
+          "preserve a nonliteral service answer");
     auto test = line("I have faith in your judgement.");
     QJsonArray data{"Tôi có <a i=2>niềm tin</a> vào <a i=5>sự phán xét</a> của bạn."};
     for (const auto& key : Terminology(test).keys)
@@ -437,10 +502,11 @@ int main(int argc, char** argv) {
     auto pointerX = 100 + QFontMetrics(font).horizontalAdvance("Reagpstruct the sc");
     auto noisy = reader.read({pic, {}, QPoint(pointerX, 82)});
     check(noisy.indexAt({pointerX, 82}) >= 0 &&
-              (noisy.quality < 78 || !noisy.text.contains("Reagpstruct")),
+              (noisy.quality < reliableTextQuality || !noisy.text.contains("Reagpstruct")),
           "over a moving picture, a suspect leading token needs confirmation");
     auto flat = reader.read({pic, {}, QPoint(pointerX, 82), false, true});
-    check(flat.quality >= 78 && flat.words.value(flat.indexAt({pointerX, 82})).text == "scene",
+    check(flat.quality >= reliableTextQuality &&
+              flat.words.value(flat.indexAt({pointerX, 82})).text == "scene",
           "on a page, an unfamiliar neighbour does not hold up a clear word");
     QImage files(900, 300, QImage::Format_RGB32);
     files.fill(Qt::white);
@@ -508,17 +574,84 @@ int main(int argc, char** argv) {
           "hyphenated line break keeps both pointer targets");
     auto face = Card::render(Style{}, g, false);
     auto big = Card::render(Style{}, g, true);
+    {
+        auto checkLabel = [&](const QString& word, const QString& inferred, const QString& type,
+                              const QString& expected) {
+            Gloss selected;
+            selected.word = word;
+            selected.part = inferred;
+            Definition entry;
+            entry.type = type;
+            const auto actual = Card::render(Style{}, selected, true, entry, 1.25);
+            selected.part.clear();
+            entry.type.clear();
+            entry.head = word + QChar::Nbsp + expected;
+            check(actual == Card::render(Style{}, selected, true, entry, 1.25),
+                  "expanded word has a parenthesized part of speech");
+        };
+        checkLabel("bank", "n", "n", "(n)");
+        checkLabel("they", "pron", {}, "(pron)");
+        checkLabel("light", "adj", "n", "(n)");
+        checkLabel("open", {}, "v", "(v)");
+        checkLabel("them", "pron", "pronoun", "(pron)");
+        checkLabel("we", "pron", "đại từ", "(pron)");
+        checkLabel("bridge", {}, "noun", "(n)");
+        checkLabel("heavy", "adj", "adjective", "(adj)");
+        checkLabel("again", "adv", "(adv)", "(adv)");
+        const auto sentence = interpret(line("They crossed the river."), {}, {});
+        const auto& subject = sentence.glosses.front();
+        check(partLabel(subject, explain(subject)) == "(pron)",
+              "pronouns keep their label when there is no local definition");
+    }
     check(face.width() <= 360 && big.height() > face.height(), "card sizing");
     check(face == Card::render(Style{}, sample().gloss, false),
           "settings preview matches the game card");
+    {
+        Style style;
+        style.background = QColor("#757575");
+        style.foreground = style.muted = Qt::white;
+        style.accent = Qt::black;
+        auto draft = g;
+        draft.draft = true;
+        check(Card::render(style, draft, false) == Card::render(style, g, false) &&
+                  Card::render(Style{}, draft, false) != face,
+              "a low-contrast draft falls back to the validated accent");
+    }
+    Style narrow;
+    narrow.width = 260;
+    auto checkPopup = [&](const Style& style, bool expanded) {
+        Card popup;
+        popup.present(style, g, expanded, {}, QPoint(100, 100));
+        for (qreal ratio : {1.0, 1.25, 1.5, 2.0}) {
+            const auto expected = Card::render(style, g, expanded, {}, ratio, popup.width());
+            QImage actual(popup.size() * ratio, QImage::Format_ARGB32_Premultiplied);
+            actual.setDevicePixelRatio(ratio);
+            actual.fill(Qt::transparent);
+            popup.QWidget::render(&actual);
+            if (actual != expected) {
+                QImage direct(actual.size(), actual.format());
+                direct.setDevicePixelRatio(ratio);
+                direct.fill(Qt::transparent);
+                QPainter painter(&direct);
+                popup.paint(painter);
+                painter.end();
+                qWarning() << "Qt" << qVersion() << (expanded ? "expanded" : "compact") << "DPR"
+                           << ratio << "popup" << actual.size() << "expected" << expected.size()
+                           << "direct paint matches" << (direct == expected);
+            }
+            check(actual == expected, "popup text is rasterized at the destination pixel ratio");
+        }
+    };
+    checkPopup(Style{}, false);
+    checkPopup(Style{}, true);
+    checkPopup(narrow, true);
     auto shortForm = g;
-    shortForm.before = "should be ";
-    shortForm.word = "watertight";
-    shortForm.after.clear();
+    shortForm.before = "the ";
+    shortForm.after = " of the river";
     check(face == Card::render(Style{}, shortForm, false), "hover uses only the short phrase");
     check(big != Card::render(Style{}, shortForm, true), "expanded card keeps the source clause");
     auto repeated = g;
-    repeated.original = "Chặt chẽ";
+    repeated.original = g.contextual.toUpper();
     auto only = g;
     only.original.clear();
     check(Card::render(Style{}, repeated, false) == Card::render(Style{}, only, false) &&
@@ -536,8 +669,6 @@ int main(int argc, char** argv) {
     auto longGloss = longPage.glosses.first();
     longGloss.contextual = "Cô ấy";
     longGloss.original = "cô ấy";
-    Style narrow;
-    narrow.width = 260;
     auto last = longGloss;
     last.after.replace("bridge", "quay");
     check(Card::render(narrow, longGloss, false) == Card::render(narrow, last, false) &&
@@ -554,17 +685,9 @@ int main(int argc, char** argv) {
             item.entry.meaning = "definition of " + word;
             return item;
         };
-        const QVector<Lookup> recent{
-            lookup("task", "nhiệm vụ", "nhiệm vụ"), lookup("clinic", "phòng khám", "phòng khám"),
-            lookup("watertight", "chặt chẽ", "kín nước"),
-            lookup("humble", "khiêm tốn", "khiêm tốn", "phòng khám khiêm tốn")};
-        const auto picked = varied(recent, 3);
-        check(picked.size() == 3 && picked[0].gloss.word == "task" &&
-                  picked[1].gloss.word == "watertight" && picked[2].gloss.word == "humble",
-              "the preview prefers different card layouts over the newest similar word");
-        check(varied(recent, 9).size() == 4 && varied({}, 3).isEmpty(), "preview limits");
-        const auto copy = lookupFrom(toJson(recent[3]));
-        check(copy.gloss.usage == recent[3].gloss.usage && copy.gloss.focus == 3 &&
+        const auto recent = lookup("humble", "khiêm tốn", "khiêm tốn", "phòng khám khiêm tốn");
+        const auto copy = lookupFrom(toJson(recent));
+        check(copy.gloss.usage == recent.gloss.usage && copy.gloss.focus == 3 &&
                   copy.entry.meaning == "definition of humble",
               "a lookup survives the trip to the settings window");
     }
@@ -590,17 +713,17 @@ int main(int argc, char** argv) {
     prior.words[2].confidence = 27;
     check(current.confirmedBy(prior, current.words[2].box.center()).words.empty(),
           "do not confirm low confidence hits");
-    auto video = line("Silver Palace - Multiplayer Mode Trailer \"House of Greed\"");
+    auto video = line("Winter Palace - Multiplayer Mode Trailer \"House of Greed\"");
     const auto titleGloss =
         read(video,
-             "<a i=0>Silver</a> <a i=1>Palace</a> - <a i=5>Trailer</a> <a i=4>chế độ</a> <a i=3>nhiều "
+             "<a i=0>Winter</a> <a i=1>Palace</a> - <a i=5>Trailer</a> <a i=4>chế độ</a> <a i=3>nhiều "
              "người chơi</a> &quot; <a i=6>House</a> of <a i=8>Greed</a> &quot;",
              {{"trailer", "xe kéo"}, {"greed", "lòng tham"}, {"house of greed", "ngôi nhà tham lam"}})
             .glosses;
     for (const auto& item : titleGloss)
         check(!item.phrase.contains("Palace - Multiplayer") &&
                   !item.phrase.contains("Trailer \"House") &&
-                  item.usage.contains("Silver") == (item.phrase == "Silver Palace") &&
+                  item.usage.contains("Winter") == (item.phrase == "Winter Palace") &&
                   !item.contextual.contains("- "),
               "title boundaries prevent a complete headline in a compact gloss");
     const auto trailer = titleGloss[5], greed = titleGloss.last();
@@ -609,7 +732,7 @@ int main(int argc, char** argv) {
               trailer.phrase.mid(trailer.focus, trailer.length) == "Trailer" &&
               trailer.original == "xe kéo" && greed.phrase == "House of Greed" &&
               greed.phrase.mid(greed.focus, greed.length) == "Greed" &&
-              greed.sentence.contains("Silver Palace"),
+              greed.sentence.contains("Winter Palace"),
           "separate title senses; preserve full detail");
     auto quoted = phrases(line("Archive Interview Trailer “Map of Stars”"));
     check(quoted.last().text == "Map of Stars" && quoted[2].text == "Archive Interview Trailer",
@@ -621,9 +744,9 @@ int main(int argc, char** argv) {
     check(chunks[4].text == "The international medical research laboratory safety committee",
           "long noun groups are not cut by a word window");
     auto shifted = g;
-    shifted.before = "My ";
-    shifted.word = "conclusion";
-    shifted.after = " should be watertight,";
+    shifted.before = "We sat on the bank of the ";
+    shifted.word = "river";
+    shifted.after = ".";
     check(big != Card::render(Style{}, shifted, true), "expanded lookup tracks the selected word");
     auto sameWord = g;
     sameWord.before = "I know what you ";
@@ -649,6 +772,9 @@ int main(int argc, char** argv) {
     };
     auto threeRows = g;
     threeRows.usage.clear();
+    threeRows.word = "riverbank";
+    threeRows.phrase = "the riverbank";
+    threeRows.length = threeRows.word.size();
     for (double scale : {0.75, 1.0, 1.5, 2.0}) {
         Style style;
         style.scale = scale;
@@ -673,11 +799,20 @@ int main(int argc, char** argv) {
               "Vietnamese has visual priority across scales");
     }
     if (argc == 2) {
+        const auto report = read(line("They crossed the river."),
+                                 "<a i=0>Họ</a> <a i=1>băng qua</a> <a i=2>con</a> <a i=3>sông</a>.",
+                                 {{"they", "họ"}, {"river", "sông"}});
+        for (const int i : {0, 3}) {
+            const auto& selected = report.glosses.at(i);
+            Card::render(Style{}, selected, true, localEntry(wordKey(selected.word), selected.part),
+                         1.25)
+                .save(QString(argv[1]) + "/" + selected.part + ".png");
+        }
         face.save(QString(argv[1]) + "/small.png");
         Card::render(Style{}, lab, false, {}, 1.25).save(QString(argv[1]) + "/lab.png");
         Card::render(Style{}, moved, false, {}, 1.25).save(QString(argv[1]) + "/office.png");
-        Card::render(Style{}, g, false, {}, 1.25).save(QString(argv[1]) + "/watertight.png");
-        Card::render(Style{}, g, true, {}, 1.25).save(QString(argv[1]) + "/expanded.png");
+        Card::render(Style{}, g, false, {}, 1.25).save(QString(argv[1]) + "/bank.png");
+        Card::render(Style{}, g, true, sample().entry, 1.25).save(QString(argv[1]) + "/expanded.png");
         Card::render(Style{}, faith, false, {}, 1.25).save(QString(argv[1]) + "/faith.png");
         Card::render(narrow, longGloss, false, {}, 1.25).save(QString(argv[1]) + "/wrapped.png");
         Card::render(Style{}, repeated, false, {}, 1.25).save(QString(argv[1]) + "/same.png");

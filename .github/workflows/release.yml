@@ -1,0 +1,71 @@
+name: Verify Glim
+on:
+  pull_request:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GOMAXPROCS: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Format and lint
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lint"
+          source "$RUNNER_TEMP/lint/bin/activate"
+          pip install clang-format==23.1.8 ruff
+          find src tests \( -name '*.cpp' -o -name '*.h' -o -name '*.mm' \) -print0 |
+            xargs -0 clang-format --dry-run --Werror
+          ruff check --isolated --select E9,F tools tests
+          find tools tests -name '*.sh' -print0 | xargs -0 -n1 bash -n
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          "$(go env GOPATH)/bin/actionlint" -shellcheck=""
+      - name: Check release identity
+        if: github.event_name == 'push'
+        run: python3 -B tools/handoff.py --check-tag "$GITHUB_REF_NAME"
+  desktops:
+    uses: ./.github/workflows/desktops.yml
+  packages:
+    needs: [quality, desktops]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed git python binutils rpm-tools libarchive tar xz zstd diffutils
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: '{Glim-Linux,Glim-Linux-arm64,Glim-macOS-ARM64,delivery-windows,delivery-windows-arm}'
+          merge-multiple: true
+          path: downloads
+      - name: Assemble the tested packages without signing
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            python3 -B tools/handoff.py --tag "$GITHUB_REF_NAME" downloads
+          else
+            python3 -B tools/handoff.py --trial downloads
+          fi
+          cd downloads
+          sha256sum -c SHA256SUMS
+          # This isolated runner is testing unsigned packages before the publisher signs them.
+          rpm --nosignature -i ./*.x86_64.rpm
+          glim-dictionary --help
+          rpm -e glim-dictionary
+          pacman -U --noconfirm ./*-x86_64.pkg.tar.zst
+          glim-dictionary --help
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'push'
+        with:
+          name: verified-assets
+          path: downloads/*
+          if-no-files-found: error
+          compression-level: 0

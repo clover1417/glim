@@ -1,11 +1,11 @@
 #include "translation.h"
+#include "explanation.h"
 #include "lexicon.h"
 #include "offline.h"
 #include "phrases.h"
 #include "terminology.h"
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QNetworkReply>
 #include <QRegularExpression>
 #include <QSslConfiguration>
 #include <QUrlQuery>
@@ -50,7 +50,7 @@ QNetworkRequest query(const QString& method, const QList<QPair<QString, QString>
     url.setQuery(args);
     QNetworkRequest req(url);
     req.setTransferTimeout(4500);
-    req.setRawHeader("User-Agent", "Glim/0.1");
+    req.setRawHeader("User-Agent", "Glim");
     return req;
 }
 } // namespace
@@ -62,7 +62,7 @@ Translation::Translation() {
     worker.start(prepareAcronyms);
 }
 void Translation::connect() {
-    if (!connected.hasExpired() || !resting.hasExpired())
+    if (!online || !connected.hasExpired() || !resting.hasExpired())
         return;
     connected.setRemainingTime(connectionLife);
     auto ssl = QSslConfiguration::defaultConfiguration();
@@ -83,7 +83,7 @@ void Translation::receive(QNetworkReply* reply, Reply done) {
             payload = QJsonDocument::fromJson(reply->readAll()).array();
         if (reply->error() != QNetworkReply::NoError)
             connected.setRemainingTime(0);
-        if (payload.isEmpty())
+        if (payload.isEmpty() && reply->error() != QNetworkReply::OperationCanceledError)
             rest(reply->rawHeader("Retry-After").toInt() * 1000);
         else
             failures = 0;
@@ -145,12 +145,13 @@ void Translation::translate(const Block& b, std::function<void(const Page&)> don
         else
             missing << key;
     }
-    if (preview) {
-        auto senses = bases;
-        for (const auto& word : b.words)
-            if (const auto key = word.key(); !senses.contains(key))
-                senses.insert(key, localEntry(key).original);
-        *preview = plan.resolve(b, Offline::shared().translate(b), senses);
+    if (!online || preview) {
+        auto local = plan.offline(b, bases);
+        if (!online) {
+            done(local);
+            return;
+        }
+        *preview = std::move(local);
         for (auto& gloss : preview->glosses)
             (Offline::shared().available() ? gloss.draft : gloss.provisional) =
                 gloss.expansion.isEmpty();
@@ -190,6 +191,10 @@ void Translation::translate(const Block& b, std::function<void(const Page&)> don
     });
 }
 void Translation::define(const QString& key, std::function<void(const Definition&)> done) {
+    if (!online) {
+        done({});
+        return;
+    }
     if (auto found = entries.object(key)) {
         done(*found);
         return;
@@ -204,7 +209,7 @@ void Translation::define(const QString& key, std::function<void(const Definition
         return;
     lookUp(key, [this, key](const QJsonArray& result) {
         const auto entry = definition(result);
-        if (!result.empty()) {
+        if (online && !result.empty()) {
             entries.insert(key, new Definition(entry));
             if (!entry.original.isEmpty())
                 hints.insert(key, new QString(entry.original));

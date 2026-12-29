@@ -1,6 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <rect x="2" y="2" width="60" height="60" rx="16" fill="#103C36"/>
-  <path fill="#FFF9EC" d="M12 19c0-1.2 1-2 2.2-1.8 6.4.9 11.3 3 15.8 7.1v25.2c-4.2-3.8-9.2-6-16.3-7.1-1-.2-1.7-.9-1.7-2z"/>
-  <path fill="#77EDC4" d="M34 24.1c2.8-5.5 7.1-9.5 12.8-12.1 1-.5 2.2.2 2.2 1.4v19.4c0 1-.5 1.8-1.4 2.2A33 33 0 0 0 34 46.4z"/>
-  <path fill="#FFF9EC" d="M35 50c4.3-6.3 9.7-10.1 16.9-12.4V42c0 .9-.6 1.7-1.5 1.9A42 42 0 0 0 35 50z"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="cover" x2="0" y2="1">
+      <stop stop-color="#158fae"/>
+      <stop offset="1" stop-color="#164276"/>
+    </linearGradient>
+    <linearGradient id="leaf" x2="1" y2="0.4">
+      <stop stop-color="#fbfff5"/>
+      <stop offset=".66" stop-color="#dcfff4"/>
+      <stop offset="1" stop-color="#76e1d5"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".15" y1="1" x2=".85" y2="0">
+      <stop stop-color="#008582"/>
+      <stop offset=".52" stop-color="#13c6ae"/>
+      <stop offset="1" stop-color="#83ffe0"/>
+    </linearGradient>
+    <linearGradient id="moon" x2=".25" y2="1">
+      <stop stop-color="#fff0a2"/>
+      <stop offset="1" stop-color="#ff9b32"/>
+    </linearGradient>
+  </defs>
+  <circle cx="47" cy="36" r="23" fill="url(#moon)"/>
+  <path fill="url(#cover)" d="M6 47Q6 42 11 43Q42 46 64 66Q86 46 117 43Q122 42 122 47V96Q122 100 117 100Q91 100 70 113Q64 117 58 113Q37 100 11 100Q6 100 6 96Z"/>
+  <path fill="#52bde1" d="M64 106Q85 78 114 68V89Q114 92 111 92Q86 93 64 106"/>
+  <path fill="url(#leaf)" d="M14 36Q14 32 18 33C39 37 55 49 64 66L64 106Q45 89 18 86Q14 86 14 82Z"/>
+  <path fill="url(#fold)" d="M64 106V66C70 45 86 26 107 17Q111 15 111 20V70Q111 74 108 75C91 80 76 91 64 106Z"/>
+  <path fill="#fff" opacity=".48" d="M64 66C70 45 86 26 107 17Q111 15 111 20Q81 32 64 72Z"/>
 </svg>

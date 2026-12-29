@@ -8,5 +8,6 @@ struct Surface {
     QRect frame, client, buffer;
     double scale = 1;
     bool focused = true;
+    bool operator==(const Surface&) const = default;
 };
 } // namespace glim

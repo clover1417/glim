@@ -39,7 +39,7 @@ constexpr int locks[] = {0, XCB_MOD_MASK_LOCK, XCB_MOD_MASK_2, XCB_MOD_MASK_LOCK
 struct X11::Connection {
     xcb_connection_t* c = xcb_connect(nullptr, nullptr);
     xcb_window_t root = 0;
-    xcb_atom_t focus = 0, list = 0, title = 0, state = 0, compositor = 0;
+    xcb_atom_t focus = 0, list = 0, state = 0, compositor = 0;
     int xi = -1;
     quint32 armed = 0, lastPress = 0;
     xcb_window_t grabbed = 0; // Where the keys are taken.
@@ -70,6 +70,16 @@ struct X11::Connection {
     QString name(quint32 id) const {
         auto pair = prop(id, XCB_ATOM_WM_CLASS).split('\0');
         return QString::fromUtf8(pair.value(1, pair.value(0)));
+    }
+    // The window manager puts windows into frames of its own and marks the ones of applications.
+    xcb_window_t windowAt(xcb_window_t child) const {
+        while (child) {
+            if (!prop(child, state).isEmpty())
+                return child;
+            auto at = take(xcb_query_pointer_reply(c, xcb_query_pointer(c, child), nullptr));
+            child = at ? at->child : 0;
+        }
+        return 0;
     }
     // Where other windows are in front of this one. Without a compositor a picture of the window
     // shows them.
@@ -140,7 +150,6 @@ struct X11::Connection {
         compositor = atom("_NET_WM_CM_S0");
         focus = atom("_NET_ACTIVE_WINDOW");
         list = atom("_NET_CLIENT_LIST");
-        title = atom("_NET_WM_NAME");
         auto ext = xcb_get_extension_data(c, &xcb_input_id);
         if (ext && ext->present) {
             auto v =
@@ -186,15 +195,11 @@ std::optional<Target> X11::pointed(const Config& cfg) {
     auto at = take(xcb_query_pointer_reply(x->c, xcb_query_pointer(x->c, x->root), nullptr));
     const bool down = at && at->mask & keys;
     // The window that was read last stays ready for the next look.
-    if (down || x->home != home)
+    if (down || x->home != home || (own && own->keys.prefetch))
         x->visited = 0;
     x->home = home;
-    // The window manager puts windows into frames of its own and marks the ones of applications.
-    while (down && at && at->child && !x->visited) {
-        if (!x->prop(at->child, x->state).isEmpty())
-            x->visited = at->child;
-        at = take(xcb_query_pointer_reply(x->c, xcb_query_pointer(x->c, at->child), nullptr));
-    }
+    if (down)
+        x->visited = x->windowAt(at->child);
     if (!x->visited || x->visited == home)
         return own;
     auto other = describe(x->visited, cfg);
@@ -216,11 +221,6 @@ std::optional<Target> X11::describe(quint32 id, const Config& cfg) {
         t.name = x->name(id);
         if (t.name.isEmpty())
             return {};
-        auto title = x->prop(id, x->title);
-        if (title.isEmpty())
-            title = x->prop(id, XCB_ATOM_WM_NAME);
-        t.silver = isSilver(t.name, QString::fromUtf8(title));
-        t.game = isGame(t.name, QString::fromUtf8(title));
         auto geo = take(xcb_get_geometry_reply(x->c, xcb_get_geometry(x->c, id), nullptr));
         if (!geo)
             return Target{};
@@ -228,11 +228,10 @@ std::optional<Target> X11::describe(quint32 id, const Config& cfg) {
         known.target = t;
         known.since.start();
     }
-    t.keys = cfg.profile(t.name, t.silver);
-    if (!t.keys.enabled || !validName(t.name) || t.name.compare("glim", Qt::CaseInsensitive) == 0)
+    t.keys = cfg.profile(t.name);
+    if (!t.keys.enabled || !eligibleApp(t.name))
         return Target{};
-    if (t.keys.mode != "auto")
-        t.game = t.keys.mode == "game";
+    t.game = t.keys.game();
     return t;
 }
 Camera X11::camera(quint32 id) const {
@@ -259,6 +258,7 @@ Pointer X11::poll(const Target& t, Desktop* desktop) {
     if (!p)
         return {};
     result.pos = {p->win_x, p->win_y};
+    result.known = p->same_screen && QRect(QPoint(), t.size).contains(result.pos);
     const int down =
         p->mask & (XCB_MOD_MASK_1 | XCB_MOD_MASK_SHIFT | XCB_MOD_MASK_CONTROL | XCB_MOD_MASK_4);
     const int wanted = modifiers(t.keys.hold);
@@ -267,8 +267,7 @@ Pointer X11::poll(const Target& t, Desktop* desktop) {
     // XWayland can report the pre-press pointer mask until the next motion.
     const bool nativeHold =
         !down && desktop && triggerOf(t.keys.hold).isEmpty() && desktop->modifiersDown(t.keys.hold);
-    result.held =
-        (down == wanted || composing || nativeHold) && QRect(QPoint(), t.size).contains(result.pos);
+    result.held = (down == wanted || composing || nativeHold) && result.known;
     if (result.held && !triggerOf(t.keys.hold).isEmpty()) {
         if (x->chord != t.keys.hold) {
             x->chord = t.keys.hold;
@@ -281,6 +280,12 @@ Pointer X11::poll(const Target& t, Desktop* desktop) {
     if (result.held && desktop && desktop->seeking()) {
         result.held = false;
         result.waiting = true;
+    }
+    if (result.known && !result.held && t.keys.prefetch && !t.game) {
+        // A point inside this window's bounds may belong to a window on top of it.
+        const auto root =
+            take(xcb_query_pointer_reply(x->c, xcb_query_pointer(x->c, x->root), nullptr));
+        result.known = root && x->windowAt(root->child) == t.id;
     }
     if (result.held && desktop)
         desktop->reports(&t);

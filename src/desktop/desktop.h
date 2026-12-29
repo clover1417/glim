@@ -18,7 +18,6 @@ constexpr int screenshotLimit = 3000;
 struct Target {
     quint32 id = 0;
     QString name;
-    bool silver = false;
     QSize size;
     Profile keys;
     bool native = false;
@@ -32,22 +31,19 @@ struct Pointer {
     QPoint global;
     Shot shot = Shot::NoneRequested;
     bool waiting = false; // The keys are down but the pointer is not known yet.
+    bool known = false;
 };
 // Copies part of a window. Safe to call from any thread, also after the desktop is gone.
 using Camera = std::function<QImage(QRect)>;
 using Capture = std::function<QImage(QRect, QString& error)>;
 struct Window {
-    QString id, name, title;
+    QString id, name;
     QRect rect;
     Surface surface;
     QVector<QRect> covers; // Where other windows hide this one, measured from its corner.
     QStringList others{};  // Apps that can be here as well, if the desktop does not tell exactly.
-    bool sameAs(const Window& other) const {
-        return id == other.id && name == other.name && rect == other.rect;
-    }
+    bool operator==(const Window&) const = default;
 };
-bool isSilver(const QString& name, const QString& title);
-bool isGame(const QString& name, const QString& title);
 // Text of a window on top does not belong to the one under the pointer. It gives way to the
 // commonest colour around it, so that it reads as empty space.
 void hide(const QVector<QRect>& covers, QRect region, QImage& image);
@@ -65,12 +61,14 @@ class Desktop : public QObject {
     QElapsedTimer positionWait, retryCopy;
     std::shared_ptr<QString> captureError = std::make_shared<QString>();
     QPoint pointer;
-    Window focused, window; // The window with the keyboard, and the one that is looked at.
+    Window focused, pointed, window; // Keyboard, pointer, and active lookup target.
     int patience = 0;
     bool tracking = false, held = false, positioned = false, toggle = false, lost = false;
+    bool idlePointer = false, unsupportedPrefetch = false;
     bool bind(Chord chord, const QString& keys, bool optional = false);
     void unbind(Chord chord);
     void track(bool active);
+    void selectWindow(const Window& next);
     bool pressing(const Config& config) const;
     void follow(const Config& config);
     void release();
@@ -102,6 +100,16 @@ class Desktop : public QObject {
         return focused;
     }
     virtual bool grab(Chord chord, const QString& keys) = 0;
+    virtual bool supportsRegion() const {
+        return false;
+    }
+    // Only backends that can follow the pointer without redirecting input.
+    virtual bool supportsIdlePointer() const {
+        return false;
+    }
+    int pointerInterval() const {
+        return idlePointer ? 50 : 8;
+    }
     virtual void drop(Chord chord) = 0;
     // Tell where the pointer is until this is called again.
     virtual void watch(bool on) = 0;
@@ -136,6 +144,7 @@ class Desktop : public QObject {
     // The keys were last used on a window without the focus.
     bool elsewhere() const;
     void suspend();
+    void disconnected();
     bool modifiersDown(const QString& hold) const;
     Pointer poll(const Target& app);
     void details(const Target* app);

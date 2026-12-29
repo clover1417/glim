@@ -3,10 +3,12 @@
 #include <QJsonObject>
 namespace glim {
 QJsonObject command(const QString& verb);
+QString runtimeDirectory();
+bool readerActive();
+bool initializeConfig(QString& error);
+QString readerWarning(const QJsonObject& state);
 QStringList applications();
 QStringList profiles(const Config& cfg);
-QHash<QString, QString> profileFields(const Profile& p, const QString& section);
-bool commit(const QString& before, const QString& next, QString& error);
 int terminal();
 int cli(const QStringList& args);
 } // namespace glim

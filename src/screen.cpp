@@ -1,17 +1,28 @@
 #include "screen.h"
+#ifdef Q_OS_LINUX
 #include "desktop/x11.h"
+#endif
 #include <QGuiApplication>
 #include <QPixmap>
 #include <QScreen>
+#include <algorithm>
 namespace glim {
-Screen::Screen() : x(std::make_unique<X11>()) {}
+Screen::Screen() {
+#ifdef Q_OS_LINUX
+    x = std::make_unique<X11>();
+#endif
+}
 Screen::~Screen() = default;
 Desktop* Screen::running() const {
     return desktop && desktop->available() ? desktop.get() : nullptr;
 }
 QStringList Screen::apps() const {
-    const bool complete = running() && desktop->complete();
-    return (complete ? QStringList{} : x->apps()) + (desktop ? desktop->apps : QStringList{});
+    auto list = desktop ? desktop->apps : QStringList{};
+#ifdef Q_OS_LINUX
+    if (!running() || !desktop->complete())
+        list += x->apps();
+#endif
+    return eligibleApps(list);
 }
 QString Screen::source(const Target& target) const {
     if (!target.id)
@@ -33,9 +44,13 @@ Target Screen::active(const Config& cfg) {
     return app;
 }
 Target Screen::resolve(const Config& cfg) {
-    if (!cfg.native && desktop)
+    bool useDesktop = true;
+#ifdef Q_OS_LINUX
+    useDesktop = cfg.native;
+    if (!useDesktop && desktop)
         suspend();
-    if (cfg.native && !opened) {
+#endif
+    if (useDesktop && !opened) {
         opened = true;
         desktop = Desktop::open([this] {
             if (changed)
@@ -46,6 +61,7 @@ Target Screen::resolve(const Config& cfg) {
         warning.clear();
         return desktop->target(cfg, false);
     }
+#ifdef Q_OS_LINUX
     const auto own = desktop ? x->focused(cfg) : x->pointed(cfg);
     if (own)
         warning.clear();
@@ -64,10 +80,16 @@ Target Screen::resolve(const Config& cfg) {
     if (!own)
         warning = desktop->trouble();
     return native.id || desktop->elsewhere() ? native : own.value_or(Target{});
+#else
+    warning = desktop ? desktop->trouble() : QString{};
+    return {};
+#endif
 }
 Camera Screen::camera(const Target& t) const {
+#ifdef Q_OS_LINUX
     if (t.id && !t.native)
         return x->camera(t.id);
+#endif
     if (t.id && desktop)
         return desktop->camera();
     return [](QRect) { return QImage{}; };
@@ -83,18 +105,31 @@ void Screen::rebind() {
 }
 QImage Screen::screenshot(QPoint anchor, QString& error) {
     auto output = QGuiApplication::screenAt(anchor);
-    if (!output)
-        output = QGuiApplication::primaryScreen();
-    if (desktop)
-        return desktop->screenshot(output ? output->name() : QString{}, error);
-    return output ? output->grabWindow(0).toImage() : QImage{};
+    if (!output) {
+        error = "The selected screen is no longer available";
+        return {};
+    }
+    if (!desktop)
+        return output->grabWindow(0).toImage();
+    const auto name = output->name();
+    if (std::ranges::count(QGuiApplication::screens(), name, &QScreen::name) != 1) {
+        error = "Multiple screens share the same name: " + name;
+        return {};
+    }
+    return desktop->screenshot(name, error);
 }
 Pointer Screen::poll(const Target& t) {
-    return t.native ? desktop->poll(t) : x->poll(t, running());
+#ifdef Q_OS_LINUX
+    if (!t.native)
+        return x->poll(t, running());
+#endif
+    return desktop->poll(t);
 }
 void Screen::arm(const Target& t) {
+#ifdef Q_OS_LINUX
     if (!t.native)
         return x->arm(t, running());
+#endif
     desktop->details(&t);
     desktop->reports(&t);
 }
@@ -112,6 +147,8 @@ void Screen::release() {
         desktop->reports(nullptr);
         desktop->details(nullptr);
     }
+#ifdef Q_OS_LINUX
     x->release();
+#endif
 }
 } // namespace glim

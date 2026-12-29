@@ -14,17 +14,19 @@ namespace {
 constexpr int longest = 90;
 constexpr int finish = 0;
 
-std::string_view mapped(const QString& name) {
+std::string_view mapped(QFile& file, const QString& name) {
     auto path = QCoreApplication::applicationDirPath() + "/en-vi/" + name;
     if (!QFile::exists(path))
         path = QCoreApplication::applicationDirPath() + "/../share/glim/en-vi/" + name;
-    // The mapping lives as long as the process, like the engine that reads it.
-    auto* file = new QFile(path, QCoreApplication::instance());
-    if (!file->open(QIODevice::ReadOnly))
+    file.setFileName(path);
+    if (!file.open(QIODevice::ReadOnly))
         return {};
-    const auto* data = file->map(0, file->size());
-    return data ? std::string_view(reinterpret_cast<const char*>(data), file->size())
-                : std::string_view{};
+    const auto size = file.size();
+    const auto* data = file.map(0, size);
+    // Closing releases the descriptor. The mapping lasts until Offline destroys the file.
+    file.close();
+    file.moveToThread(nullptr);
+    return data ? std::string_view(reinterpret_cast<const char*>(data), size) : std::string_view{};
 }
 // The source most pieces of a word came from. The first piece decides a draw.
 int elected(const QVector<int>& votes) {
@@ -56,8 +58,9 @@ double likeness(const Direction& a, const Direction& b) {
 }
 
 Offline::Offline() {
-    const auto vocabulary = mapped("vocab.spm"), model = mapped("model.bin"),
-               shortlist = mapped("shortlist.bin");
+    const auto vocabulary = mapped(vocabularyFile, "vocab.spm");
+    const auto model = mapped(modelFile, "model.bin");
+    const auto shortlist = mapped(shortlistFile, "shortlist.bin");
     if (vocabulary.empty() || model.empty() || shortlist.empty())
         return;
     pieces.emplace(vocabulary);

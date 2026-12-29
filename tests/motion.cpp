@@ -16,9 +16,14 @@ QVector<QImage> background;
 bool decode(const QString& path) {
     QProcess video;
     QSize size(480, 200);
-    video.start("ffmpeg", {"-nostdin", "-loglevel", "error", "-threads", "1", "-filter_threads", "1",
-                           "-i", path, "-vf", "fps=6/5,crop=480:200", "-frames:v", "25", "-pix_fmt",
-                           "bgra", "-f", "rawvideo", "pipe:1"});
+    QStringList args{"-nostdin", "-loglevel", "error", "-threads", "1", "-filter_threads", "1"};
+    if (path == "--synthetic")
+        args << "-f" << "lavfi" << "-i" << "testsrc2=size=480x200:rate=6/5";
+    else
+        args << "-i" << path;
+    args << "-vf" << "fps=6/5,crop=480:200" << "-frames:v" << "25" << "-pix_fmt" << "bgra"
+         << "-f" << "rawvideo" << "pipe:1";
+    video.start("ffmpeg", args);
     if (!video.waitForFinished(30000) || video.exitCode() != 0)
         return false;
     auto data = video.readAllStandardOutput();
@@ -90,7 +95,6 @@ QImage render(int mode, int phase, QString title = "All Becomes Clear",
 QImage frame;
 Pointer pointer;
 QString prepared, cue;
-bool game = true;
 int sent = 0;
 class glim::X11 {};
 // The engine captures on its own threads, so they get a copy taken between two events.
@@ -99,7 +103,8 @@ QImage presented;
 Screen::Screen() = default;
 Screen::~Screen() = default;
 Target Screen::active(const Config& cfg) {
-    return {1, "Replay", game, frame.size(), game ? cfg.silver : cfg.standard, false, game};
+    const auto profile = cfg.profile("Replay");
+    return {1, "Replay", frame.size(), profile, false, profile.game()};
 }
 Pointer Screen::poll(const Target&) {
     QMutexLocker guard(&lock);
@@ -189,10 +194,8 @@ int replay(const QStringList& args, Monitor& monitor) {
     if (files.size() < 2 || ms < 1)
         return 2;
     pointer = {{args[3].toInt(), args[4].toInt()}, true};
-    game = args[5] == "game";
     Config cfg;
-    cfg.prefetch = false;
-    cfg.silver.mode = "game";
+    cfg.standard.mode = args[5];
     const QString expected = args[7];
     frame = QImage(1920, 1080, QImage::Format_RGB32);
     frame.fill(Qt::black);
@@ -236,7 +239,7 @@ int main(int argc, char** argv) {
     if (app.arguments().value(1) == "--frames")
         return replay(app.arguments(), monitor);
     Config cfg;
-    cfg.prefetch = false;
+    cfg.standard.mode = "game";
     QList<QPair<int, int>> cases{{2, 0}, {3, 1}, {4, 1}};
     if (argc == 2) {
         if (!decode(app.arguments()[1]))

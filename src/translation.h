@@ -3,12 +3,13 @@
 #include <QCache>
 #include <QDeadlineTimer>
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QThreadPool>
-class QNetworkReply;
 #include <functional>
 namespace glim {
 class Translation {
     QNetworkAccessManager http;
+    bool online = true;
     QCache<QString, Page> pages{48};
     quint64 revision = 0;
     QCache<QString, Definition> entries{128};
@@ -27,6 +28,21 @@ class Translation {
   public:
     Translation();
     int requests = 0;
+    void setOnline(bool enabled) {
+        if (online == enabled)
+            return;
+        online = enabled;
+        invalidatePages();
+        hints.clear();
+        entries.clear();
+        if (!online) {
+            for (auto* reply : http.findChildren<QNetworkReply*>())
+                if (!reply->isFinished())
+                    reply->abort();
+            http.clearConnectionCache();
+            connected.setRemainingTime(0);
+        }
+    }
     void invalidatePages() {
         ++revision;
         pages.clear();

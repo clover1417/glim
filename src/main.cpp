@@ -4,7 +4,9 @@
 #include "tray.h"
 #include "tui/console.h"
 #include <QApplication>
-#include <QFile>
+#include <QDir>
+#include <QFileInfo>
+#include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLocalServer>
@@ -15,19 +17,47 @@
 #include <QThread>
 #include <QTimer>
 namespace glim {
-static QString endpoint() {
-    return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/glim.sock";
+QString runtimeDirectory() {
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    const auto path = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    if (QDir::isAbsolutePath(path))
+        return path;
+#endif
+    return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
 }
-static int serve(Config cfg) {
+static QString endpoint() {
+    return runtimeDirectory() + "/glim.sock";
+}
+bool readerActive() {
     QLockFile lock(endpoint() + ".lock");
-    if (!lock.tryLock())
-        return 1;
+    return !lock.tryLock() && lock.error() == QLockFile::LockFailedError;
+}
+static int serve(Config cfg, bool replace) {
+    QLockFile lock(endpoint() + ".lock");
+    QVector<Lookup> recent;
+    int count = 0;
+    bool enabled = true;
+    if (!lock.tryLock()) {
+        if (!replace)
+            return 1;
+        // Transfer the session directly over the user's local socket, never via a file.
+        const auto previous = command("recent");
+        if (!previous.contains("recent") || previous.value("visible").toBool())
+            return 1;
+        enabled = previous["enabled"].toBool();
+        count = previous["lookups"].toInt();
+        for (const auto& item : previous["recent"].toArray())
+            recent.append(lookupFrom(item.toObject()));
+        if (command("quit").contains("error") || !lock.tryLock(5000))
+            return 1;
+    }
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     QLocalServer::removeServer(endpoint());
     if (!server.listen(endpoint()))
         return 1;
-    Engine engine(std::move(cfg));
+    Engine engine(std::move(cfg), std::move(recent), count);
+    engine.setEnabled(enabled);
     Tray tray(engine);
     engine.shareText([&](const QString& message) { tray.tell(message); });
     QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
@@ -35,20 +65,21 @@ static int serve(Config cfg) {
         if (!socket)
             return;
         socket->setReadBufferSize(64);
-        QTimer::singleShot(1800, socket, &QObject::deleteLater);
+        QTimer::singleShot(1800, Qt::CoarseTimer, socket, &QObject::deleteLater);
         QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
-        auto answer = [socket, &engine, &tray] {
-            if (!socket->canReadLine())
+        auto answer = [socket, &engine, &tray, &server] {
+            if (!server.isListening() || !socket->canReadLine())
                 return;
             auto verb = socket->readLine().trimmed();
             QString error;
             if (verb == "on" || verb == "off") {
-                engine.setEnabled(verb == "on");
-                tray.sync();
+                error = tray.setEnabled(verb == "on");
             } else if (verb == "reload")
                 error = engine.reload();
-            else if (verb == "quit")
-                QTimer::singleShot(60, qApp, &QCoreApplication::quit);
+            else if (verb == "quit") {
+                server.close();
+                QObject::connect(socket, &QLocalSocket::disconnected, qApp, &QCoreApplication::quit);
+            }
             auto response = engine.status();
             if (verb == "apps")
                 response["apps"] = QJsonArray::fromStringList(engine.apps());
@@ -69,6 +100,7 @@ static int serve(Config cfg) {
     return QCoreApplication::exec();
 }
 QJsonObject command(const QString& verb) {
+    bool started = false;
     for (int attempt = 0; attempt < 80; ++attempt) {
         QLocalSocket s;
         s.connectToServer(endpoint());
@@ -85,7 +117,8 @@ QJsonObject command(const QString& verb) {
         }
         if (verb != "on")
             return {{"enabled", false}, {"running", false}};
-        if (!attempt) {
+        // The previous reader may still be releasing desktop shortcuts after closing its socket.
+        if (!started && !readerActive()) {
             QProcess child;
             child.setProgram(QCoreApplication::applicationFilePath());
             child.setArguments({"serve"});
@@ -94,6 +127,7 @@ QJsonObject command(const QString& verb) {
             child.setStandardInputFile(QProcess::nullDevice());
             if (!child.startDetached())
                 break;
+            started = true;
         }
         QThread::msleep(40);
     }
@@ -101,22 +135,23 @@ QJsonObject command(const QString& verb) {
 }
 static const char help[] = R"(Glim   English to Vietnamese screen lookup
 
-  glim on | off           Enable or pause the reader
-  glim [tui]              Live lookups, profiles and settings in a terminal
-  glim gui                Open graphical settings
-  glim profiles           Show default, game and application shortcuts
-  glim set SECTION k=v    Edit default, silver, widget, general or app:ID
-  glim remove ID          Remove a per-application override
-  glim status [--json]    Inspect active profile, cache and timings
-  glim recent [--json]    Words looked up since the reader started
-  glim apps               List active desktop application IDs
-  glim allow CLASS        Create a separate application profile
-  glim config             Show the configuration path
-  glim config init        Create a commented configuration
-  glim config check       Validate settings without starting the reader
-  glim config edit        Open the configuration in your editor
-  glim reload             Reapply glim.conf
-  glim quit               Exit the background reader
+  %1 on | off           Enable or pause the reader
+  %1 [tui]              Live lookups, profiles and settings in a terminal
+  %1 gui                Open graphical settings
+  %1 profiles           Show default and application shortcuts
+  %1 set SECTION k=v    Edit default, widget, general or app:ID
+  %1 remove ID          Remove a per-application override
+  %1 status [--json]    Inspect active profile, cache and timings
+  %1 recent [--json]    Words looked up since the reader started
+  %1 apps               List active desktop application IDs
+  %1 allow CLASS        Create a separate application profile
+  %1 config             Show the configuration path
+  %1 config init        Create a commented configuration
+  %1 config check       Validate settings without starting the reader
+  %1 config edit        Open the configuration in your editor
+  %1 reload             Reapply glim.conf
+  %1 serve --replace    Run an updated reader with the current session
+  %1 quit               Exit the background reader
 
   Space toggles the reader. Tab switches pages. Enter opens a row.
   E edits glim.conf. Press ? for keys or Q to leave the terminal view.
@@ -126,19 +161,30 @@ int main(int argc, char** argv) {
     using namespace glim;
     Q_INIT_RESOURCE(defaults);
     QString verb = argc > 1 ? QString::fromLocal8Bit(argv[1]) : "help";
+#ifdef Q_OS_MACOS
+    if (argc == 1 && !tui::Console::attached())
+        verb = "gui";
+#endif
     bool ui = verb == "serve" || verb == "gui";
+#ifdef Q_OS_LINUX
     if (verb == "serve") {
         if (Desktop::layered())
             qputenv("QT_QPA_PLATFORM", "wayland");
         else if (!qEnvironmentVariableIsEmpty("DISPLAY"))
             qputenv("QT_QPA_PLATFORM", "xcb");
     }
+#elif defined(Q_OS_MACOS)
+    QCoreApplication::setAttribute(Qt::AA_MacDontSwapCtrlAndMeta);
+#endif
     QCoreApplication::setApplicationName("glim");
     QCoreApplication::setOrganizationName("glim");
     std::unique_ptr<QCoreApplication> app;
-    if (ui)
+    if (ui) {
         app = std::make_unique<QApplication>(argc, argv);
-    else
+        QGuiApplication::setApplicationDisplayName("Glim");
+        QGuiApplication::setDesktopFileName("glim");
+        QApplication::setWindowIcon(QIcon(":/assets/glim.svg"));
+    } else
         app = std::make_unique<QCoreApplication>(argc, argv);
     auto args = app->arguments();
     QTextStream out(stdout);
@@ -149,7 +195,7 @@ int main(int argc, char** argv) {
     if (verb == "tui" || (argc == 1 && tui::Console::attached()))
         return terminal();
     if (verb == "help" || verb == "--help" || verb == "-h") {
-        out << help;
+        out << QString::fromUtf8(help).arg(QFileInfo(args.first()).fileName());
         return 0;
     }
     if (QStringList{"set", "remove", "profiles"}.contains(verb))
@@ -161,28 +207,31 @@ int main(int argc, char** argv) {
     QString error;
     if (verb == "allow") {
         const auto name = args.value(2);
-        if (args.size() != 3 || !validName(name))
+        if (args.size() != 3 || !eligibleApp(name))
             return fail("Usage: glim allow CLASS");
-        if (!applications().contains(name))
+        if (!applications().contains(name, Qt::CaseInsensitive))
             return fail("Choose an application ID listed by glim apps");
-        auto source = configText();
-        auto cfg = parseConfig(source, error);
+        if (!initializeConfig(error))
+            return fail(error);
+        QString source;
+        auto cfg = readConfig(error, &source);
         if (!cfg)
             return fail(error);
-        if (cfg->apps.contains(name))
+        if (cfg->inheritedApps.contains(cfg->appName(name)))
+            return fail("This application is excluded by default.");
+        if (!cfg->appName(name).isEmpty())
             return fail("Class already configured in " + configPath());
-        auto profile = cfg->standard;
-        profile.enabled = true;
-        auto text = replaceFields(source, profileFields(profile, "app:" + name));
+        auto text = replaceFields(source, {{"app:" + name + "/enabled", "true"}});
         if (!commit(source, text, error))
             return fail(error);
-        out << name << " enabled with " << profile.hold << ". Settings: " << configPath() << Qt::endl;
+        out << name << " enabled with " << cfg->standard.hold << ". Settings: " << configPath()
+            << Qt::endl;
         return 0;
     }
     if (verb == "config") {
         auto action = args.value(2);
         if (action == "init" || action == "edit") {
-            if (!QFile::exists(configPath()) && !saveText(templateText(), error))
+            if (!initializeConfig(error))
                 return fail(error);
             if (action == "edit") {
 #ifdef Q_OS_WIN
@@ -205,7 +254,7 @@ int main(int argc, char** argv) {
                 return proc.exitCode();
             }
         } else if (action == "check") {
-            if (!parseConfig(configText(), error))
+            if (!readConfig(error))
                 return fail(error);
             out << "Valid: ";
         } else if (!action.isEmpty())
@@ -214,9 +263,9 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (ui || verb == "on" || verb == "reload") {
-        if (!QFile::exists(configPath()) && !saveText(templateText(), error))
+        if (verb != "reload" && !initializeConfig(error))
             return fail(error);
-        auto cfg = parseConfig(configText(), error);
+        auto cfg = readConfig(error);
         if (!cfg && verb != "gui")
             return fail(error);
         if (verb == "serve") {
@@ -225,13 +274,10 @@ int main(int argc, char** argv) {
             FreeConsole();
 #endif
             QApplication::setQuitOnLastWindowClosed(false);
-            return serve(*cfg);
+            return serve(*cfg, args.contains("--replace"));
         }
-        if (verb == "gui") {
-            if (command("status").value("running").toBool(true) == false)
-                command("on");
+        if (verb == "gui")
             return preferences();
-        }
     }
     if (!QStringList{"on", "off", "quit", "reload", "status", "recent"}.contains(verb))
         return fail("Unknown command. See glim --help");
@@ -255,8 +301,8 @@ int main(int argc, char** argv) {
         if (!response["app"].toString().isEmpty())
             out << response["backend"].toString() << "   " << response["hold"].toString() << "   + "
                 << response["expand"].toString() << Qt::endl;
-        if (!response["warning"].toString().isEmpty())
-            out << response["warning"].toString() << Qt::endl;
+        if (const auto warning = readerWarning(response); !warning.isEmpty())
+            out << warning << Qt::endl;
         if (!response["notice"].toString().isEmpty())
             out << response["notice"].toString() << Qt::endl;
     }

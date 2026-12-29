@@ -1,19 +1,23 @@
 name: desktops
-# Started by hand, because the free minutes of a private repository are limited.
 on:
+  workflow_call:
   workflow_dispatch:
     inputs:
       systems:
         description: Systems to test, separated by spaces
-        default: arch debian fedora ubuntu opensuse mint ubuntu-24.04 debian-12 leap windows
+        default: arch debian fedora ubuntu opensuse mint ubuntu-24.04 debian-12 leap windows windows-arm macos mac-intel arm64
       desktops:
-        description: Desktops to start. Those that are not installed are skipped. Hyprland needs a graphics card.
-        default: xfce cinnamon mate lxqt i3 awesome bspwm icewm fluxbox herbstluftwm plasma-x11 kde gnome sway niri labwc cosmic
+        description: Required desktops, separated by spaces. Leave empty for the distribution suite.
+        default: ''
       logs:
         description: How much of the log of a failed desktop to print
         type: choice
         options: [end, all]
         default: end
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 3
+  DESKTOPS: ${{ inputs.desktops }}
+  GLIM_LOGS: ${{ inputs.logs || 'end' }}
 permissions:
   contents: read
 concurrency:
@@ -21,21 +25,139 @@ concurrency:
   cancel-in-progress: true
 jobs:
   choose:
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       systems: ${{ steps.list.outputs.systems }}
       older: ${{ steps.list.outputs.older }}
+      windows: ${{ steps.list.outputs.windows }}
+      macs: ${{ steps.list.outputs.macs }}
     steps:
       - id: list
         env:
-          SYSTEMS: ${{ inputs.systems }}
+          SYSTEMS: ${{ inputs.systems || 'arch debian fedora ubuntu opensuse mint ubuntu-24.04 debian-12 leap windows windows-arm macos arm64' }}
         run: |
+          for system in $SYSTEMS; do
+            case "$system" in
+              arch|debian|fedora|ubuntu|opensuse|mint|ubuntu-24.04|debian-12|leap|windows|windows-arm|macos|mac-intel|arm64) ;;
+              *) echo "Unknown system: $system"; exit 1 ;;
+            esac
+          done
+          [[ "$SYSTEMS" =~ [a-z] ]]
           pick() { jq -cn --arg s "$SYSTEMS" --argjson known "$1" '$s | split(" ") | map(select(IN($known[])))'; }
           echo "systems=$(pick '["arch","debian","fedora","ubuntu","opensuse"]')" >> "$GITHUB_OUTPUT"
           echo "older=$(pick '["mint","ubuntu-24.04","debian-12","leap"]')" >> "$GITHUB_OUTPUT"
+          echo "windows=$(pick '["windows","windows-arm"]')" >> "$GITHUB_OUTPUT"
+          echo "macs=$(pick '["macos","mac-intel"]')" >> "$GITHUB_OUTPUT"
+  macos:
+    needs: choose
+    if: needs.choose.outputs.macs != '[]'
+    strategy:
+      max-parallel: 3
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(needs.choose.outputs.macs) }}
+    runs-on: ${{ matrix.system == 'macos' && 'macos-15' || 'macos-15-intel' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Qt, OCR and test fonts
+        run: |
+          uname -sm
+          brew install extra-cmake-modules
+          brew install --cask font-dejavu font-noto-sans
+          runtime="$RUNNER_TEMP/runtime"
+          bash tools/macos-deps.sh "$runtime"
+          echo "$runtime/bin" >> "$GITHUB_PATH"
+          echo "$runtime/lib/qt6/bin" >> "$GITHUB_PATH"
+          echo "CONDA_PREFIX=$runtime" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$runtime/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=$runtime:$(brew --prefix)" >> "$GITHUB_ENV"
+      - name: Build the Kirigami QML module
+        run: |
+          git clone --depth=1 --branch v6.20.0 https://github.com/KDE/kirigami.git "$RUNNER_TEMP/kirigami"
+          test "$(git -C "$RUNNER_TEMP/kirigami" rev-parse HEAD)" = 430b6089ede0bca421378f91d33a992e116cfe41
+          prefix="$RUNNER_TEMP/kde"
+          cmake -S "$RUNNER_TEMP/kirigami" -B "$RUNNER_TEMP/kbuild" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DKDE_INSTALL_QMLDIR=qml \
+            -DKDE_INSTALL_LIBDIR=lib -DBUILD_TESTING=OFF -DUSE_DBUS=OFF
+          cmake --build "$RUNNER_TEMP/kbuild" --target install
+          echo "CMAKE_PREFIX_PATH=$prefix:$CMAKE_PREFIX_PATH" >> "$GITHUB_ENV"
+          echo "QML_IMPORT_PATH=$prefix/qml" >> "$GITHUB_ENV"
+      - name: Build Glim
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+      - name: Package Glim.app and test the extracted download
+        run: |
+          bash tools/macos.sh build dist "$RUNNER_TEMP/kde"
+          bash tests/mac-bundle.sh dist/Glim-macOS-*.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Glim-macOS-${{ runner.arch }}
+          path: dist/Glim-macOS-*.zip
+          if-no-files-found: error
+          compression-level: 0
+      - name: Capture a live window through ScreenCaptureKit and verify pixels and OCR
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: build/glim-mac-capture "$RUNNER_TEMP/screen-capture.png"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ScreenCaptureKit-${{ runner.arch }}
+          path: |
+            ${{ runner.temp }}/screen-capture.png
+            ${{ runner.temp }}/Glim-settings.png
+          if-no-files-found: error
+      - name: Test suites
+        if: ${{ !cancelled() }}
+        run: ctest --test-dir build --output-on-failure --no-tests=error --timeout 180
+  arm64:
+    if: ${{ !inputs.systems || contains(inputs.systems, 'arm64') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    container: debian:stable
+    env:
+      LANG: C.UTF-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build on native ARM64
+        run: |
+          sh tests/desktops/packages.sh portable
+          apt-get install -y --no-install-recommends dbus python3-dbusmock fonts-dejavu-core fonts-noto-core xvfb openbox
+          uname -sm
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+      - name: ARM64 package and X11 desktop
+        run: |
+          bash tools/linux.sh build dist
+          dpkg -i dist/glim-dictionary_arm64.deb
+          glim-dictionary --help
+          install -m 755 build/glim-test-* /opt/glim/bin
+          timeout -k 5 260 sh tests/desktops/inside.sh /opt/glim lxqt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Glim-Linux-arm64
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
+      - name: Test suites
+        if: ${{ !cancelled() }}
+        run: ctest --test-dir build --output-on-failure --no-tests=error --timeout 180
   windows:
-    if: contains(inputs.systems, 'windows')
-    runs-on: windows-latest
+    needs: choose
+    if: needs.choose.outputs.windows != '[]'
+    strategy:
+      max-parallel: 3
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(needs.choose.outputs.windows) }}
+    runs-on: ${{ matrix.system == 'windows-arm' && 'windows-11-arm' || 'windows-latest' }}
     timeout-minutes: 40
     defaults:
       run:
@@ -45,15 +167,17 @@ jobs:
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
       CMAKE_C_COMPILER_LAUNCHER: ccache
     steps:
-      - uses: msys2/setup-msys2@v2
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
         with:
-          msystem: UCRT64
+          msystem: ${{ matrix.system == 'windows-arm' && 'CLANGARM64' || 'UCRT64' }}
           update: true
           pacboy: >-
-            gcc:p cmake:p ninja:p ccache:p pkgconf:p python:p qt6-base:p qt6-declarative:p qt6-svg:p
-            qqc2-desktop-style:p breeze-icons:p kirigami:p kirigami-addons:p kstatusnotifieritem:p kguiaddons:p tesseract-ocr:p
-      - uses: actions/checkout@v7
-      - uses: actions/cache/restore@v6
+            ${{ matrix.system == 'windows-arm' && 'clang:p gcc-compat:p' || 'gcc:p' }} cmake:p ninja:p ccache:p pkgconf:p python:p qt6-base:p qt6-declarative:p qt6-svg:p
+            qqc2-desktop-style:p breeze-icons:p kirigami:p kstatusnotifieritem:p kguiaddons:p tesseract-ocr:p
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: cache
         with:
           path: |
@@ -62,13 +186,13 @@ jobs:
             build/english-pos.zip
             build/thichhoc.tar.gz
             build/en-vi
-          key: windows-${{ github.run_id }}
-          restore-keys: windows-
+          key: ${{ matrix.system }}-build-${{ github.run_id }}
+          restore-keys: ${{ matrix.system }}-build-
       - name: Build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build
-      - uses: actions/cache/save@v6
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ !cancelled() }}
         with:
           path: |
@@ -81,43 +205,83 @@ jobs:
       - name: Package
         run: |
           sh tools/windows.sh build "$PWD/dist/Glim"
-          cp build/glim-test-*.exe dist/Glim/bin
+      - name: Install and compare both Windows downloads
+        shell: pwsh
+        run: ./tests/windows-package.ps1
       - name: Desktop
         shell: pwsh
         env:
           GLIM_PICTURES: ${{ github.workspace }}/pictures
-        run: python tests/desktops/run.py dist/Glim/bin windows
-      - name: Remove the test programs
-        if: ${{ !cancelled() }}
-        run: rm -f dist/Glim/bin/glim-test-*.exe dist/Glim/bin/glim.test.*.exe dist/Glim/bin/org.keepassxc.*.exe
-      - uses: actions/upload-artifact@v7
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          $os | Format-List Caption, Version, OSArchitecture, ProductType
+          $native = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+          Write-Host "Native architecture: $native"
+          if ('${{ matrix.system }}' -eq 'windows-arm' -and ($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000 -or $native -ne 'Arm64')) {
+            throw 'Expected a Windows 11 ARM64 client'
+          }
+          $expected = if ($native -eq 'Arm64') { 0xaa64 } else { 0x8664 }
+          foreach ($file in 'dist/Glim/bin/glim.exe', 'dist/Glim/bin/glimw.exe') {
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path $file))
+            $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3c) + 4)
+            Write-Host ('{0}: PE machine 0x{1:x}' -f $file, $machine)
+            if ($machine -ne $expected) { throw "Wrong architecture in $file" }
+          }
+          # GitHub's ARM image still shows first sign-in over the test window (runner-images#14069).
+          if ($native -eq 'Arm64' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+            $policy = 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+            New-Item -Path $policy -Force | Out-Null
+            Set-ItemProperty -Path $policy -Name DisablePrivacyExperience -Type DWord -Value 1
+            Get-Process UserOOBEBroker, WWAHost, SystemPropertiesPerformance, wsl -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            (New-Object -ComObject WScript.Shell).SendKeys('{ESC}')
+            (New-Object -ComObject Shell.Application).MinimizeAll()
+          }
+          python tests/desktops/run.py "$env:RUNNER_TEMP\Installed Glim\bin" windows
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: delivery-${{ matrix.system }}
+          path: delivery
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: helpers-${{ matrix.system }}
+          path: build/glim-test-*.exe
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() }}
         with:
-          name: pictures-windows
+          name: pictures-${{ matrix.system }}
           path: pictures
           retention-days: 5
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: Glim-Windows
+          name: Glim-Windows${{ matrix.system == 'windows-arm' && '-arm64' || '' }}
           path: dist
+          if-no-files-found: error
           retention-days: 1
       - name: Test suites
         if: ${{ !cancelled() }}
-        run: ctest --test-dir build --output-on-failure -E 'hover|motion'
+        run: ctest --test-dir build --output-on-failure --no-tests=error --timeout 180
   linux:
     needs: choose
     if: needs.choose.outputs.systems != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
+      max-parallel: 3
       fail-fast: false
       matrix:
         system: ${{ fromJSON(needs.choose.outputs.systems) }}
     env:
       IMAGE: ${{ fromJSON('{"arch":"archlinux:latest","debian":"debian:stable","fedora":"fedora:latest","ubuntu":"ubuntu:rolling","opensuse":"opensuse/tumbleweed"}')[matrix.system] }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache/restore@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: cache
         with:
           path: |
@@ -135,7 +299,7 @@ jobs:
           echo '/tmp/%e.%p.core' | sudo tee /proc/sys/kernel/core_pattern
           docker run -d --name system --shm-size=1g --ulimit core=-1 --device /dev/dri -v "$PWD:/glim" -w /glim \
             -e CCACHE_DIR=/glim/.ccache -e CMAKE_CXX_COMPILER_LAUNCHER=ccache -e CMAKE_C_COMPILER_LAUNCHER=ccache \
-            -e LIBGL_ALWAYS_SOFTWARE=1 -e LANG=C.UTF-8 -e GLIM_LOGS=${{ inputs.logs }} \
+            -e LIBGL_ALWAYS_SOFTWARE=1 -e LANG=C.UTF-8 -e GLIM_LOGS -e CMAKE_BUILD_PARALLEL_LEVEL \
             -e GLIM_PICTURES=/glim/pictures "$IMAGE" sleep infinity
           docker exec system sh tests/desktops/packages.sh build
       - name: Build
@@ -143,7 +307,7 @@ jobs:
           docker exec system cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           docker exec system cmake --build build -- -k 0
           sudo chmod -R a+rX .ccache build
-      - uses: actions/cache/save@v6
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ !cancelled() }}
         with:
           path: |
@@ -154,24 +318,28 @@ jobs:
             build/en-vi
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Desktops
-        run: docker exec system sh tests/desktops/inside.sh build ${{ inputs.desktops }}
+        run: |
+          bash tests/desktops/container.sh "${{ matrix.system }}" build "$DESKTOPS"
+          if [[ "${{ matrix.system }}" == arch ]]; then
+            docker exec -u tester system timeout -k 3 45 bash tests/plasma.sh build
+          fi
       - name: Crashes
         if: failure()
         run: docker exec system sh tests/desktops/crashes.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() }}
         with:
           name: pictures-${{ matrix.system }}
           path: pictures
           retention-days: 5
       - name: Test suites
-        if: ${{ !cancelled() && inputs.logs != 'all' }}
-        run: docker exec system ctest --test-dir build --output-on-failure -E 'hover|motion'
+        if: ${{ !cancelled() }}
+        run: docker exec system ctest --test-dir build --output-on-failure --no-tests=error --timeout 180
   package:
     needs: choose
     if: needs.choose.outputs.older != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     container: archlinux:latest
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -179,8 +347,10 @@ jobs:
       CMAKE_C_COMPILER_LAUNCHER: ccache
     steps:
       - run: pacman -Syu --noconfirm --needed git
-      - uses: actions/checkout@v7
-      - uses: actions/cache/restore@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             .ccache
@@ -192,25 +362,38 @@ jobs:
           restore-keys: arch-
       - name: Build
         run: |
-          sh tests/desktops/packages.sh libraries
-          pacman -S --noconfirm --needed patchelf qqc2-desktop-style breeze-icons noto-fonts
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build
+          sh tests/desktops/packages.sh portable
+          pacman -S --noconfirm --needed qemu-user
       - name: Package
         run: |
-          bash tools/linux.sh build dist
+          bash tools/linux.sh --build build dist
           mkdir tools-for-tests
           for tool in page input; do
             cp build/glim-test-$tool tools-for-tests
-            patchelf --set-interpreter /opt/glim/lib/ld-linux-x86-64.so.2 --force-rpath --set-rpath /opt/glim/lib tools-for-tests/glim-test-$tool
+            loader=$(patchelf --print-interpreter build/glim-test-$tool)
+            patchelf --set-interpreter "/opt/glim/lib/${loader##*/}" --force-rpath --set-rpath /opt/glim/lib tools-for-tests/glim-test-$tool
           done
-          rm -r dist/root
-      - uses: actions/upload-artifact@v7
+      - name: Run the distribution on a baseline x86-64 CPU
+        shell: bash
+        run: |
+          tar -xJf dist/glim-linux-x86_64.tar.xz -C / opt
+          cpu=qemu64,-pni,-cx16,-lahf-lm
+          qemu-x86_64 -cpu "$cpu" /opt/glim/bin/glim --help
+          cp build/glim-replay /opt/glim/bin/
+          loader=$(patchelf --print-interpreter /opt/glim/bin/glim)
+          patchelf --set-interpreter "$loader" --force-rpath --set-rpath /opt/glim/lib /opt/glim/bin/glim-replay
+          qemu-x86_64 -cpu "$cpu" /opt/glim/bin/glim-replay --text "She deposited cash at the bank yesterday." 5 --offline | tee baseline.log
+          grep -F 'Selected 5: bank / ngân hàng' baseline.log
+          qemu-x86_64 -cpu "$cpu" /opt/glim/bin/glim-replay tests/pages/1.png 112 31 --desktop --offline | tee ocr.log
+          grep -F 'conversation / cuộc trò chuyện' ocr.log
+          grep -Fx '0 request(s)' ocr.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Glim-Linux
           path: dist
+          if-no-files-found: error
           retention-days: 1
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: test-tools
           path: tools-for-tests
@@ -218,35 +401,41 @@ jobs:
   older:
     needs: [choose, package]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
+      max-parallel: 3
       fail-fast: false
       matrix:
         system: ${{ fromJSON(needs.choose.outputs.older) }}
     env:
       IMAGE: ${{ fromJSON('{"mint":"linuxmintd/mint22-amd64:latest","ubuntu-24.04":"ubuntu:24.04","debian-12":"debian:12","leap":"opensuse/leap:16"}')[matrix.system] }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: parts
+          pattern: '{Glim-Linux,test-tools}'
       - name: Graphics device
         run: sudo bash tests/desktops/graphics.sh ${{ matrix.system }}
       - name: Packages
         run: |
           docker run -d --name system --shm-size=1g --device /dev/dri -v "$PWD:/glim" -w /glim \
-            -e LIBGL_ALWAYS_SOFTWARE=1 -e LANG=C.UTF-8 -e GLIM_LOGS=${{ inputs.logs }} \
+            -e LIBGL_ALWAYS_SOFTWARE=1 -e LANG=C.UTF-8 -e GLIM_LOGS -e CMAKE_BUILD_PARALLEL_LEVEL \
             -e GLIM_PICTURES=/glim/pictures "$IMAGE" sleep infinity
           docker exec system sh tests/desktops/packages.sh desktops
           if docker exec system sh -c 'command -v dpkg'; then
-            docker exec system dpkg -i parts/Glim-Linux/glim_amd64.deb
+            docker exec system sh -c 'dpkg -i parts/Glim-Linux/glim-dictionary_*.deb'
           else
-            docker exec system tar -C / -xJf parts/Glim-Linux/glim-linux-x86_64.tar.xz
+            docker exec system sh -c 'tar -C / -xJf parts/Glim-Linux/glim-linux-*.tar.xz'
           fi
           docker exec system sh -c 'install -m 755 parts/test-tools/* /opt/glim/bin'
       - name: Desktops
-        run: docker exec system sh tests/desktops/inside.sh /opt/glim ${{ inputs.desktops }}
-      - uses: actions/upload-artifact@v7
+        run: |
+          docker exec system glim-dictionary --help
+          bash tests/desktops/container.sh "${{ matrix.system }}" /opt/glim "$DESKTOPS"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() }}
         with:
           name: pictures-${{ matrix.system }}

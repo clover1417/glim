@@ -32,7 +32,7 @@ const QHash<QString, QStringList>& particles() {
         {"his", {"của anh ấy", "của anh ta", "của ông", "của anh", "của mình"}},
         {"she", {"cô ấy", "bà ấy", "cô ta", "cô"}},
         {"her", {"của cô ấy", "của cô", "cô ấy", "của bà", "cô"}},
-        {"it", {"nó"}},
+        {"it", {"nó", "đó"}},
         {"it's", {"nó"}},
         {"its", {"của nó", "nó"}},
         {"they", {"họ", "chúng"}},
@@ -125,7 +125,7 @@ class Alignment {
     QStringList senses(int i, const QString& part) const {
         const auto key = english[i].key();
         QStringList result{bases.value(key)};
-        if (isParticle(key))
+        if (part == "pron" || isParticle(key))
             return result + particles().value(key);
         static const QRegularExpression separator("[,;\n]"), aside(R"(\([^)]*\))");
         for (auto sense : localEntry(key, part).alternatives.remove(aside).split(separator))
@@ -476,12 +476,13 @@ Rendering Rendering::read(const QString& markup) {
     result.text = result.words.join(' ');
     return result;
 }
-void Rendering::replace(int index, const QString& meaning) {
+void Rendering::replace(int index, const QString& meaning, int count) {
     const int first = source.indexOf(index);
     if (first < 0)
         return;
     int last = first;
-    while (last + 1 < source.size() && source[last + 1] == index)
+    while (last + 1 < source.size() && source[last + 1] == index &&
+           (count < 0 || last + 1 - first < count))
         ++last;
     static const QRegularExpression before(R"(^[^\p{L}\p{N}]*)"), after(R"([^\p{L}\p{N}]*$)");
     const auto lead = before.match(words[first]).captured(), tail = after.match(words[last]).captured();
@@ -493,20 +494,19 @@ void Rendering::replace(int index, const QString& meaning) {
                 sources->mid(0, first) + QVector<int>(fresh.size(), index) + sources->mid(last + 1);
     text = words.join(' ');
 }
-Page interpret(const Block& block, const Rendering& vi, const QHash<QString, QString>& bases) {
+Page interpret(const Block& block, const Rendering& vi, const QHash<QString, QString>& bases,
+               const QVector<Cue>& cues) {
     if (!vi.located.isEmpty() && vi.located.size() == vi.words.size()) {
-        const auto cues = phrases(block);
         auto other = vi;
         other.source = other.located;
         other.located.clear();
         const Alignment marked(block, vi, cues, bases), located(block, other, cues, bases);
         other.source = marked.correctedBy(located);
-        return interpret(block, other, bases);
+        return interpret(block, other, bases, cues);
     }
     Page page;
     page.translated = vi.text;
     const auto& words = block.words;
-    const auto cues = phrases(block);
     const Alignment aligned(block, vi, cues, bases);
     int rows = 0;
     for (int i = 0; i < words.size(); ++i)
@@ -532,6 +532,8 @@ Page interpret(const Block& block, const Rendering& vi, const QHash<QString, QSt
             g.note = cue.note;
             g.part = cue.part;
             g.contextual = aligned.word(i);
+            if (g.part == "pron" && g.original.isEmpty())
+                g.original = particles().value(word.key()).value(0, g.contextual);
             // Only the start of a Vietnamese sentence is capitalised there. "VPN" stays.
             auto matchCase = [](QString& text, const QString& source) {
                 if (!text.isEmpty() && source.front().isLower() &&

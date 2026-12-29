@@ -4,34 +4,22 @@
 #include <QKeySequence>
 #include <QPainter>
 #include <QRegion>
-#include <QRegularExpression>
 #include <QScreen>
 namespace glim {
 namespace {
-bool plays(const Profile& profile, const Window& window) {
-    return profile.mode == "game" || (profile.mode == "auto" && isGame(window.name, window.title));
-}
 Profile profileOf(const Config& config, const Window& window) {
-    auto profile = config.profile(window.name, isSilver(window.name, window.title));
+    auto profile = config.profile(window.name);
+    if (!window.others.isEmpty())
+        profile.prefetch = false;
     for (const auto& name : window.others)
         profile.enabled &= config.profile(name).enabled;
     return profile;
 }
 bool readable(const Window& window, const Profile& profile) {
-    return !window.id.isEmpty() && validName(window.name) && !window.rect.isEmpty() &&
-           profile.enabled && window.name.compare("glim", Qt::CaseInsensitive) != 0;
+    return !window.id.isEmpty() && eligibleApp(window.name) && !window.rect.isEmpty() &&
+           profile.enabled;
 }
 } // namespace
-bool isSilver(const QString& name, const QString& title) {
-    static const QRegularExpression game(R"(^Silver\s*Palace(?:\s*\(.*\))?$)",
-                                         QRegularExpression::CaseInsensitiveOption);
-    return game.match(title.trimmed()).hasMatch() &&
-           (name.startsWith("steam_app_") || name.contains("Silver", Qt::CaseInsensitive));
-}
-bool isGame(const QString& name, const QString& title) {
-    return name.startsWith("steam_app_") || isSilver(name, title) ||
-           QString(title).remove(' ').compare("ZenlessZoneZero", Qt::CaseInsensitive) == 0;
-}
 void hide(const QVector<QRect>& covers, QRect region, QImage& image) {
     QRegion covered;
     for (const auto& cover : covers)
@@ -45,8 +33,10 @@ void hide(const QVector<QRect>& covers, QRect region, QImage& image) {
             for (int x = part.left(); x <= part.right(); x += step)
                 ++colours[image.pixel(x, y)];
     const auto common = std::ranges::max_element(colours);
-    if (common == colours.end())
+    if (common == colours.end()) {
+        image.fill(Qt::black);
         return;
+    }
     QPainter painter(&image);
     for (const auto& part : covered)
         painter.fillRect(part, QColor(common.key()));
@@ -61,7 +51,7 @@ void Desktop::fail(const QString& problem) {
     issue = problem;
 }
 void Desktop::focus(Window next) {
-    if (!next.sameAs(focused)) {
+    if (next != focused) {
         focused = window = std::move(next);
         ++serial;
         held = false;
@@ -78,6 +68,8 @@ void Desktop::arrange(QVector<Window> windows, bool shared) {
     stack = std::move(windows);
     const auto active = std::ranges::find_if(stack, [](const auto& w) { return w.surface.focused; });
     focus(active == stack.end() ? Window{} : *active);
+    if (tracking && positioned)
+        find(pointer);
 }
 void Desktop::look(int keys, QPoint position) {
     Qt::KeyboardModifiers now;
@@ -98,16 +90,23 @@ void Desktop::find(QPoint position) {
 void Desktop::point(QPoint position, std::optional<Window> under) {
     if (!tracking)
         return;
-    pointer = position;
+    bool moved = !positioned || pointer != position;
     if (under) {
         under->surface.focused = under->id == focused.id;
-        if (!under->sameAs(window))
-            ++serial;
-        window = std::move(*under);
+        moved |= *under != pointed;
+        pointed = std::move(*under);
     }
+    pointer = position;
     positioned = true;
     lost = false;
-    changed();
+    if (moved)
+        changed();
+}
+void Desktop::selectWindow(const Window& next) {
+    if (window != next) {
+        window = next;
+        ++serial;
+    }
 }
 void Desktop::fired(Chord chord, bool down) {
     if (chord == Hold)
@@ -157,6 +156,7 @@ void Desktop::track(bool active) {
     positioned = false;
     tracking = active;
     if (active) {
+        pointed = focused;
         positionWait.start();
         captureError->clear();
     } else
@@ -174,6 +174,12 @@ void Desktop::suspend() {
     release();
     window = focused;
 }
+void Desktop::disconnected() {
+    modifiers = {};
+    stack.clear();
+    apps.clear();
+    focus({});
+}
 bool Desktop::pressing(const Config& cfg) const {
     if (held)
         return true;
@@ -190,34 +196,48 @@ bool Desktop::seeking() const {
 }
 void Desktop::follow(const Config& cfg) {
     const bool pressed = pressing(cfg);
+    const auto mine = profileOf(cfg, focused);
+    idlePointer =
+        !pressed && supportsIdlePointer() && mine.prefetch && !mine.game() && readable(focused, mine);
     if (pressed && tracking && !positioned && positionWait.elapsed() > 250) {
         lost = true;
         track(false);
     }
-    track(pressed);
-    if (pressed)
+    track(pressed || idlePointer);
+    if (pressed) {
+        if (positioned)
+            selectWindow(pointed);
         return;
+    }
     lost = false;
-    // The window that was read last stays ready for the next look. A game prepares its text
-    // while it has the focus, and a window with other keys must not take over the keyboard.
-    const auto mine = profileOf(cfg, focused), other = profileOf(cfg, window);
-    if (elsewhere() && (!readable(window, other) || plays(mine, focused) || mine.hold != other.hold)) {
-        window = focused;
-        ++serial;
+    if (mine.prefetch) {
+        // An idle pointer can supply occlusion metadata but never switch application profiles.
+        selectWindow(idlePointer && positioned && pointed.id == focused.id &&
+                             pointed.name == focused.name
+                         ? pointed
+                         : focused);
+    } else if (elsewhere()) {
+        const auto other = profileOf(cfg, window);
+        if (!readable(window, other) || mine.game() || mine.hold != other.hold)
+            selectWindow(focused);
     }
 }
 Target Desktop::target(const Config& cfg, bool foreign) {
-    if (!available() || !cfg.native) {
+    unsupportedPrefetch = false;
+    if (!available()) {
         suspend();
         return {};
     }
     follow(cfg);
-    const auto profile = profileOf(cfg, window);
+    auto profile = profileOf(cfg, window);
     if ((foreign && !elsewhere()) || !readable(window, profile)) {
         release();
         return {};
     }
     patience = profile.delay;
+    unsupportedPrefetch = profile.prefetch && !profile.game() && !supportsIdlePointer();
+    if (unsupportedPrefetch)
+        profile.prefetch = false;
     if (hold != profile.hold) {
         release();
         issue.clear();
@@ -229,11 +249,10 @@ Target Desktop::target(const Config& cfg, bool foreign) {
     }
     return {.id = serial,
             .name = window.name,
-            .silver = isSilver(window.name, window.title),
             .size = window.rect.size(),
             .keys = profile,
             .native = true,
-            .game = plays(profile, window),
+            .game = profile.game(),
             .surface = window.surface};
 }
 bool Desktop::modifiersDown(const QString& chord) const {
@@ -253,7 +272,8 @@ Pointer Desktop::poll(const Target& t) {
     // Bind on the modifier edge, before pointer delivery, OCR or translation.
     if (down)
         reports(&t);
-    const bool ready = positioned && window.rect.contains(pointer);
+    const bool ready = positioned && pointed.id == window.id && pointed.name == window.name &&
+                       window.rect.contains(pointer);
     auto shot = ready || !down ? takeShot() : Shot::NoneRequested;
     if (!down && !reportChord.isEmpty())
         reports(nullptr);
@@ -262,7 +282,8 @@ Pointer Desktop::poll(const Target& t) {
             std::exchange(toggle, false),
             logical(pointer),
             shot,
-            down && !positioned};
+            down && !positioned,
+            ready};
 }
 QPoint Desktop::logical(QPoint position) const {
     const auto* screen = QGuiApplication::primaryScreen();
@@ -324,7 +345,8 @@ void Desktop::reports(const Target* app) {
     // Leave the normal shortcuts of the desktop in place. Only add free chords with the extra Alt.
     if (mods == "Alt") {
         bind(Print, "Alt+Print", true);
-        bind(Region, "Meta+Alt+Shift+S", true);
+        if (supportsRegion())
+            bind(Region, "Meta+Alt+Shift+S", true);
     }
 }
 Shot Desktop::takeShot() {
@@ -346,6 +368,8 @@ Camera Desktop::camera() const {
         };
 }
 QString Desktop::trouble() const {
+    if (unsupportedPrefetch && issue.isEmpty() && captureError->isEmpty())
+        return name() + " cannot track the pointer for advance reading. Hold the lookup shortcut.";
     return issue.isEmpty() ? *captureError : issue;
 }
 } // namespace glim

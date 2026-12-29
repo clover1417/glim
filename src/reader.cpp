@@ -25,8 +25,9 @@ bool Reader::shareText() {
     return applications->enable();
 }
 QRect subtitleArea(QSize size) {
-    int w = size.width(), h = size.height();
-    return {w / 10, h * 74 / 100, w * 8 / 10, h * 16 / 100};
+    // Search the lower third and let the line layout choose the subtitle.
+    const int top = 2 * size.height() / 3;
+    return {0, top, size.width(), size.height() - top};
 }
 QRect searchArea(QSize size, QPoint p) {
     int h = std::clamp(size.height() / 5, 170, 350);
@@ -141,8 +142,22 @@ QImage isolateInk(const QImage& image, QPoint cursor) {
                 return i;
         return 255;
     };
-    const int strongest = quantile(98), baseline = quantile(25),
-              tol = std::clamp((strongest - baseline) / 3, 10, 52);
+    const int strongest = quantile(98), baseline = quantile(25);
+    // On a colourful background, bright scenery in just one channel can join two letters.
+    // Use the weakest channel for neutral ink, keeping its antialiased edges.
+    int light = 0, neutral = 0;
+    for (int y = sample.top(); y <= sample.bottom(); ++y) {
+        auto row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for (int x = sample.left(); x <= sample.right(); ++x) {
+            if (qGray(row[x]) < strongest)
+                continue;
+            ++light;
+            neutral += qGray(row[x]) - std::min({qRed(row[x]), qGreen(row[x]), qBlue(row[x])}) < 8;
+        }
+    }
+    const bool white = light && neutral * 2 > light;
+    const int tol = white ? std::clamp((strongest - baseline) / 2, 15, 78)
+                          : std::clamp((strongest - baseline) / 3, 10, 52);
     if (quantile(55) - quantile(10) < 12 || strongest < 176 || strongest - baseline < 52 ||
         quantile(50) - quantile(2) > strongest - quantile(50))
         return {};
@@ -151,7 +166,9 @@ QImage isolateInk(const QImage& image, QPoint cursor) {
         auto src = (const QRgb*)image.constScanLine(y);
         auto dst = (QRgb*)out.scanLine(y);
         for (int x = 0; x < image.width(); x++) {
-            const int v = std::clamp((qGray(src[x]) - strongest + tol) * 255 / tol, 0, 255);
+            const int level =
+                white ? std::min({qRed(src[x]), qGreen(src[x]), qBlue(src[x])}) : qGray(src[x]);
+            const int v = std::clamp((level - strongest + tol) * 255 / tol, 0, 255);
             dst[x] = qRgb(v, v, v);
         }
     }
@@ -415,8 +432,8 @@ static bool sensible(const Block& block, QPoint point) {
     if (hit < 0)
         return false;
     auto known = [](const Token& word) { return word.key().size() > 2 && knownWord(word.key()); };
-    const auto words = std::ranges::count_if(
-        block.words, [](const Token& word) { return word.key().size() > 2; });
+    const auto words =
+        std::ranges::count_if(block.words, [](const Token& word) { return word.key().size() > 2; });
     const auto real = std::ranges::count_if(block.words, known);
     return real * 2 >= words && (real > 2 || known(block.words[hit]));
 }
@@ -629,7 +646,7 @@ Block Reader::readPicture(const Frame& f, Block flat) {
         if (verifySpelling) {
             if (block.words.size() == 1 && block.quality < 55)
                 return {};
-            block.quality = std::min(block.quality, 77);
+            block.quality = std::min(block.quality, reliableTextQuality - 1);
         }
         return block;
     };
@@ -696,7 +713,7 @@ Block Reader::readPicture(const Frame& f, Block flat) {
     };
     auto recoverBand = [&] {
         QRect known;
-        if (!best.partial && best.quality >= 78) {
+        if (!best.partial && best.quality >= reliableTextQuality) {
             for (const auto& word : best.words)
                 if (word.box.top() <= f.point.y() && word.box.bottom() >= f.point.y())
                     known |= word.box.translated(-f.origin);
@@ -706,11 +723,11 @@ Block Reader::readPicture(const Frame& f, Block flat) {
             return;
         auto option = recognize(band, {}, true);
         extent = band.lines.front().translated(f.origin);
-        if (best.words.empty() || best.quality < 78) {
+        if (best.words.empty() || best.quality < reliableTextQuality) {
             // Vary only the antialiasing threshold. A repeated spelling from
             // one image is insufficient to validate an unfamiliar word.
             for (int delta : {32, -32}) {
-                if (!option.words.isEmpty() && option.quality >= 78 && !option.partial)
+                if (!option.words.isEmpty() && option.quality >= reliableTextQuality && !option.partial)
                     break;
                 auto reading = recognize(band, {}, true, delta);
                 if (reading.words.empty())
@@ -727,7 +744,8 @@ Block Reader::readPicture(const Frame& f, Block flat) {
             return;
         if (clipped(option))
             option.partial = true;
-        if (!best.words.empty() && clipped(best) && (option.partial || option.quality < 78))
+        if (!best.words.empty() && clipped(best) &&
+            (option.partial || option.quality < reliableTextQuality))
             best.partial = true;
         if (best.words.empty()) {
             best = std::move(option);
@@ -735,10 +753,11 @@ Block Reader::readPicture(const Frame& f, Block flat) {
         }
         auto hit = best.indexAt(f.point);
         auto n = option.indexAt(f.point);
-        if (hit < 0 || n < 0 || (option.words[n].key() != best.words[hit].key() && best.quality >= 78))
+        if (hit < 0 || n < 0 ||
+            (option.words[n].key() != best.words[hit].key() && best.quality >= reliableTextQuality))
             return;
-        if (option.quality >= 78 && !option.partial &&
-            (best.partial || best.quality < 78 ||
+        if (option.quality >= reliableTextQuality && !option.partial &&
+            (best.partial || best.quality < reliableTextQuality ||
              (!known.isEmpty() && option.bounds.width() > known.width() + known.height() / 2 &&
               option.quality >= best.quality - 10))) {
             best = std::move(option);
