@@ -6,7 +6,7 @@
 
 <div align="center">
 
-Point at an English word and see what it means in Vietnamese, in the sentence you're reading.
+English words in Vietnamese, without the raincoat.
 
 [Download Glim](https://github.com/clover1417/glim-dictionary/releases/latest) · [Install with updates](INSTALL.md) · [Report a problem](https://github.com/clover1417/glim/issues)
 
