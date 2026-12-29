@@ -297,8 +297,10 @@ class Session:
         step = quick = 0
         while quick < 5 and time.monotonic() < end:
             before = page.words.stat().st_size
+            # A 1000-pixel page covers the middle 80 pixels of our 1920-pixel screen
+            # even when the window manager puts it against either edge.
+            self.input("move", WIDTH // 2 + 30 * (step % 3 - 1), HEIGHT // 2)
             step += 1
-            self.input("move", WIDTH // 2 + 30 * (step % 3), HEIGHT // 2)
             time.sleep(.1)
             quick = quick + 1 if page.words.stat().st_size > before else 0
         if quick < 5:
