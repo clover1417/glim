@@ -232,6 +232,10 @@ class Session:
                 time.sleep(.05)
             else:
                 raise RuntimeError("Xvfb did not start")
+        if name == "plasma-x11":
+            # A KDE login does this too. KWin waits for a shortcut service that the bus starts,
+            # and without a screen that service crashes until KWin goes down with it.
+            subprocess.run(["dbus-update-activation-environment", "DISPLAY"], check=True, timeout=5)
         manager = self.start(X11[name])
         time.sleep(4 if name == "cinnamon" else 1.5)
         if manager.poll() is not None:
