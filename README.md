@@ -8,7 +8,7 @@
 
 English words in Vietnamese, without the raincoat.
 
-[Download Glim](https://github.com/clover1417/glim-dictionary/releases/latest) · [Install with updates](INSTALL.md) · [Report a problem](https://github.com/clover1417/glim/issues)
+[Download Glim](https://github.com/clover1417/glim/releases/latest) · [Install with updates](INSTALL.md) · [Report a problem](https://github.com/clover1417/glim/issues)
 
 ![Glim shows ngân hàng for the bank where she deposited cash, then bờ for the bank of the river, with the definition and the whole sentence in Vietnamese](docs/demo.gif)
 
@@ -28,13 +28,11 @@ That's *bank* in the picture up there, once with money and once with a river, be
 
 | System | Download | Updates |
 | --- | --- | --- |
-| Windows | [x64](https://github.com/clover1417/glim-dictionary/releases/latest/download/Glim-Windows-x64.zip) · [ARM64](https://github.com/clover1417/glim-dictionary/releases/latest/download/Glim-Windows-arm64.zip) | [Scoop](INSTALL.md#windows) |
-| macOS 14+, Apple silicon | [Apple silicon](https://github.com/clover1417/glim-dictionary/releases/latest/download/Glim-macOS-arm64.zip) | [Homebrew](INSTALL.md#macos) |
-| Debian, Ubuntu, Mint | [amd64](https://github.com/clover1417/glim-dictionary/releases/latest/download/glim-dictionary_amd64.deb) · [arm64](https://github.com/clover1417/glim-dictionary/releases/latest/download/glim-dictionary_arm64.deb) | [APT](INSTALL.md#debian-ubuntu-and-linux-mint) |
-| Arch, CachyOS | [Signed repository](INSTALL.md#arch-and-cachyos) | pacman |
-| Fedora, openSUSE | [Signed repository](https://github.com/clover1417/glim-dictionary/blob/main/rpm/glim.repo) | [DNF](INSTALL.md#fedora) · [Zypper](INSTALL.md#opensuse) |
-
-These are version 0.3.0, from the page where the downloads used to live. Glim is moving house, and the next version comes out in this repository.
+| Windows | [x64](https://github.com/clover1417/glim/releases/latest/download/Glim-Windows-x64.zip) · [ARM64](https://github.com/clover1417/glim/releases/latest/download/Glim-Windows-arm64.zip) | [Scoop](INSTALL.md#windows) |
+| macOS 14+, Apple silicon | [Apple silicon](https://github.com/clover1417/glim/releases/latest/download/Glim-macOS-arm64.zip) | [Homebrew](INSTALL.md#macos) |
+| Debian, Ubuntu, Mint | [amd64](https://github.com/clover1417/glim/releases/latest/download/glim-dictionary_amd64.deb) · [arm64](https://github.com/clover1417/glim/releases/latest/download/glim-dictionary_arm64.deb) | [APT](INSTALL.md#linux) |
+| Arch, CachyOS | [Signed repository](INSTALL.md#linux) | [pacman](INSTALL.md#linux) |
+| Fedora, openSUSE | [Signed repository](INSTALL.md#linux) | [DNF or Zypper](INSTALL.md#linux) |
 
 On Windows, extract the ZIP and open `Glim\bin\glimw.exe`. On a Mac, move **Glim.app** to Applications. The Mac builds are experimental and have no Apple notarization, so the first time you open it your Mac will have some questions. The answers are under [first launch and screen permissions](INSTALL.md#macos).
 

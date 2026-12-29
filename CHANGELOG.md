@@ -10,4 +10,4 @@
 
 ## 0.3.0 and earlier
 
-See the [published releases](https://github.com/clover1417/glim-dictionary/releases).
+See the [published releases](https://github.com/clover1417/glim/releases).

@@ -2,17 +2,17 @@
 
 Set this up once and your package manager picks up new releases. Quit Glim before updating, then open it again. Your settings live outside the installation folder.
 
-The addresses below still say `glim-dictionary`. That was a separate page for downloads, and version 0.3.0 lives there. The next version comes out here, and the old addresses get it too.
+Glim's packages come from [sweethome](https://github.com/clover1417/sweethome), the one repository all my apps share. Add it once and the others are an install away too, if you ever get curious. The package is called `glim-dictionary` everywhere, and there's a story behind that [under Linux](#linux).
 
-If you prefer a [direct download](https://github.com/clover1417/glim-dictionary/releases/latest), replace the previous installation when you update. To hear about new builds, choose **Watch > Custom > Releases** at the top of [this repository](https://github.com/clover1417/glim).
+If you prefer a [direct download](https://github.com/clover1417/glim/releases/latest), replace the previous installation when you update. To hear about new builds, choose **Watch > Custom > Releases** at the top of [this repository](https://github.com/clover1417/glim).
 
 ## Windows
 
 With [Scoop](https://scoop.sh/) installed, run this in PowerShell:
 
 ```powershell
-scoop bucket add glim https://github.com/clover1417/glim-dictionary
-scoop install glim/glim-dictionary
+scoop bucket add sweethome https://github.com/clover1417/sweethome
+scoop install sweethome/glim-dictionary
 ```
 
 Open **Glim** from Start. To get the latest release, run `scoop update` to refresh the bucket, then `scoop update glim-dictionary`.
@@ -24,8 +24,8 @@ For the portable version, extract the entire Windows ZIP and open `Glim\bin\glim
 This release runs on Apple silicon with macOS 14 or later. With [Homebrew](https://brew.sh/), run:
 
 ```sh
-brew tap clover1417/glim-dictionary https://github.com/clover1417/glim-dictionary
-brew install --cask clover1417/glim-dictionary/glim-dictionary
+brew tap clover1417/sweethome https://github.com/clover1417/sweethome
+brew install --cask glim-dictionary
 ```
 
 Run `brew update` and then `brew upgrade --cask glim-dictionary`. For a direct install, unzip the Mac download and drag **Glim.app** into Applications.
@@ -36,51 +36,38 @@ Glim needs permission to read the window under your pointer. In **System Setting
 
 ## Linux
 
-The package and terminal command are `glim-dictionary`. Arch already uses `glim` for [a different application](https://archlinux.org/packages/extra/x86_64/glim/). Look for **Glim** in your application menu.
-
-The Linux signing key fingerprint is `7D2E A9B1 09AA 2F88 BCB8 A5CC 8DA9 979C 3F77 576C`. All three feeds carry separate x86-64 and ARM64 packages.
-
-### Debian, Ubuntu and Linux Mint
+The package and terminal command are `glim-dictionary`. I wanted `glim`, but Arch already has [a different application](https://archlinux.org/packages/extra/x86_64/glim/) under that name, and it was there first. In your application menu it's still plain **Glim**.
 
 ```sh
-sudo curl -fsSL https://raw.githubusercontent.com/clover1417/glim-dictionary/main/glim.sources -o /etc/apt/sources.list.d/glim.sources
-sudo apt update
-sudo apt install glim-dictionary
+curl -fsSL https://raw.githubusercontent.com/clover1417/sweethome/main/setup.sh | sudo bash
 ```
 
-The source file includes the key for this feed. Use APT 2.4 or newer. Glim updates with `sudo apt update && sudo apt upgrade`.
+That adds the repository and its signing key for apt, dnf, zypper or pacman, on x86-64 and ARM64. It installs nothing by itself. The only key it accepts is `7D2E A9B1 09AA 2F88 BCB8 A5CC 8DA9 979C 3F77 576C`, and [sweethome's page](https://github.com/clover1417/sweethome#moving-in-on-linux) explains what the script does before you hand it your root password.
 
-### Arch and CachyOS
+| System | Install | Update |
+| --- | --- | --- |
+| Debian, Ubuntu, Mint | `sudo apt install glim-dictionary` | `sudo apt update && sudo apt upgrade` |
+| Fedora | `sudo dnf install glim-dictionary` | `sudo dnf upgrade` |
+| openSUSE | `sudo zypper install glim-dictionary` | `sudo zypper update` |
+| Arch, CachyOS | `sudo pacman -Syu glim-dictionary` | `sudo pacman -Syu` |
+
+APT has to be 2.4 or newer.
+
+### If you installed 0.3.0
+
+Version 0.3.0 came from a repository of its own, and that one is gone. Run the setup line above once. It finds the old entry, puts sweethome in its place, and your next update brings the new Glim. On a Mac or with Scoop, remove the old tap or bucket and add the new one:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/clover1417/glim-dictionary/main/glim.asc -o glim.asc
-sudo pacman-key --add glim.asc
-sudo pacman-key --lsign-key 7D2EA9B109AA2F88BCB8A5CC8DA9979C3F77576C
-printf '[glim-%s]\nSigLevel = Required\nServer = https://github.com/clover1417/glim-dictionary/releases/latest/download\n' "$(uname -m)" | sudo tee /etc/pacman.d/glim.conf
-grep -qxF 'Include = /etc/pacman.d/glim.conf' /etc/pacman.conf || echo 'Include = /etc/pacman.d/glim.conf' | sudo tee -a /etc/pacman.conf
-sudo pacman -Syu glim-dictionary
+brew uninstall --cask glim-dictionary
+brew untap clover1417/glim-dictionary
 ```
 
-Future updates arrive with `sudo pacman -Syu`. This is a signed binary repository. You can use it without an AUR helper.
-
-### Fedora
-
-```sh
-sudo curl -fsSL https://raw.githubusercontent.com/clover1417/glim-dictionary/main/rpm/glim.repo -o /etc/yum.repos.d/glim.repo
-sudo dnf install glim-dictionary
+```powershell
+scoop uninstall glim-dictionary
+scoop bucket rm glim
 ```
 
-Check the fingerprint above when DNF asks about the key. Update Glim with `sudo dnf upgrade --refresh glim-dictionary`.
-
-### openSUSE
-
-```sh
-sudo curl -fsSL https://raw.githubusercontent.com/clover1417/glim-dictionary/main/rpm/glim.repo -o /etc/zypp/repos.d/glim.repo
-sudo zypper refresh
-sudo zypper install glim-dictionary
-```
-
-Check the same fingerprint. Update Glim with `sudo zypper refresh glim-dictionary && sudo zypper update glim-dictionary`.
+Your settings live somewhere else, so they'll still be there afterwards.
 
 ## Desktop notes
 
