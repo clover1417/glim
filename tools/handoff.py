@@ -1,4 +1,4 @@
-"""Assemble the flat, unsigned Glim artifact consumed by the package publisher."""
+"""Prepare the tested downloads for the release draft."""
 import argparse
 import json
 from pathlib import Path
@@ -7,8 +7,8 @@ import tarfile
 import tempfile
 import zipfile
 
-from release import (ARCHES, LICENSE, NAME, VERSION, audit, check_deb, mac, pacman_package,
-                     rpm_package, run, sha, windows)
+from release import (ARCHES, MACOS, NAME, VERSION, WINDOWS, audit, check_deb, check_mac,
+                     check_windows, pacman_package, rpm_package, run, sha)
 from sources import inventory
 
 
@@ -16,10 +16,11 @@ def inputs():
     for arch, deb in ARCHES.items():
         yield f"{NAME}_{deb}.deb"
         yield f"glim-linux-{arch}.tar.xz"
-    for arch in ("x64", "arm64"):
+    for arch in WINDOWS:
         yield f"Glim-Windows-{arch}.zip"
         yield f"glim-{VERSION}-windows-{arch}-setup.exe"
-    yield "Glim-macOS-arm64.zip"
+    for arch in MACOS:
+        yield f"Glim-macOS-{arch}.zip"
 
 
 def files():
@@ -42,13 +43,12 @@ def require_files(folder, names):
 
 
 def native(folder, arch):
-    deb = ARCHES[arch]
-    check_deb(folder, folder / f"{NAME}_{deb}.deb", arch, deb)
+    check_deb(folder, arch)
     portable = folder / f"glim-linux-{arch}.tar.xz"
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        pkg = pacman_package(folder, work, arch, portable, LICENSE)
-        rpm = rpm_package(folder, work, arch, portable, LICENSE)
+        pkg = pacman_package(folder, work, arch, portable)
+        rpm = rpm_package(folder, work, arch, portable)
         # Check both repacks against every file in the desktop-tested tree.
         original = work / "portable"
         original.mkdir()
@@ -99,9 +99,8 @@ def check_tag(tag):
 def assemble(folder):
     require_files(folder, inputs())
     audit(folder)
-    with tempfile.TemporaryDirectory() as tmp:
-        windows(folder, Path(tmp))
-        mac(folder, Path(tmp))
+    check_windows(folder)
+    check_mac(folder)
     for setup in folder.glob("*.exe"):
         with setup.open("rb") as binary:
             if binary.read(2) != b"MZ":

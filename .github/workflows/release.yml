@@ -43,7 +43,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: '{Glim-Linux,Glim-Linux-arm64,Glim-macOS-ARM64,delivery-windows,delivery-windows-arm}'
+          pattern: '{Glim-Linux,Glim-Linux-arm64,Glim-macOS-ARM64,Glim-macOS-X64,delivery-windows,delivery-windows-arm}'
           merge-multiple: true
           path: downloads
       - name: Assemble the tested packages without signing
@@ -69,3 +69,14 @@ jobs:
           path: downloads/*
           if-no-files-found: error
           compression-level: 0
+
+  draft:
+    if: github.event_name == 'push'
+    needs: packages
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: clover1417/sweethome/.github/workflows/draft.yml@main
+    with:
+      title: Glim

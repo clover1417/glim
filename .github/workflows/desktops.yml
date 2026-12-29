@@ -35,7 +35,7 @@ jobs:
     steps:
       - id: list
         env:
-          SYSTEMS: ${{ inputs.systems || 'arch debian fedora ubuntu opensuse mint ubuntu-24.04 debian-12 leap windows windows-arm macos arm64' }}
+          SYSTEMS: ${{ inputs.systems || 'arch debian fedora ubuntu opensuse mint ubuntu-24.04 debian-12 leap windows windows-arm macos mac-intel arm64' }}
         run: |
           for system in $SYSTEMS; do
             case "$system" in
