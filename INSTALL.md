@@ -53,22 +53,6 @@ That adds the repository and its signing key for apt, dnf, zypper or pacman, on 
 
 APT has to be 2.4 or newer.
 
-### If you installed 0.3.0
-
-Version 0.3.0 came from a repository of its own, and that one is gone. Run the setup line above once. It finds the old entry, puts sweethome in its place, and your next update brings the new Glim. On a Mac or with Scoop, remove the old tap or bucket and add the new one:
-
-```sh
-brew uninstall --cask glim-dictionary
-brew untap clover1417/glim-dictionary
-```
-
-```powershell
-scoop uninstall glim-dictionary
-scoop bucket rm glim
-```
-
-Your settings live somewhere else, so they'll still be there afterwards.
-
 ## Desktop notes
 
 * **Linux:** Glim reads X11 windows and supports native Wayland on Plasma 6, GNOME 46+, Hyprland 0.56+ with Lua, Sway 1.7+, niri 25.08+, COSMIC 1.0+ and labwc 0.8.2+. On other Wayland desktops it can usually read only XWayland windows.
