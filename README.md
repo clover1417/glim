@@ -29,7 +29,7 @@ That's *bank* in the picture up there, once with money and once with a river, be
 | System | Download | Updates |
 | --- | --- | --- |
 | Windows | [x64](https://github.com/clover1417/glim/releases/latest/download/Glim-Windows-x64.zip) · [ARM64](https://github.com/clover1417/glim/releases/latest/download/Glim-Windows-arm64.zip) | [Scoop](INSTALL.md#windows) |
-| macOS 14+, Apple silicon | [Apple silicon](https://github.com/clover1417/glim/releases/latest/download/Glim-macOS-arm64.zip) | [Homebrew](INSTALL.md#macos) |
+| macOS 14+ | [Apple silicon](https://github.com/clover1417/glim/releases/latest/download/Glim-macOS-arm64.zip) · [Intel](https://github.com/clover1417/glim/releases/latest/download/Glim-macOS-x86_64.zip) | [Homebrew](INSTALL.md#macos) |
 | Debian, Ubuntu, Mint | [amd64](https://github.com/clover1417/glim/releases/latest/download/glim-dictionary_amd64.deb) · [arm64](https://github.com/clover1417/glim/releases/latest/download/glim-dictionary_arm64.deb) | [APT](INSTALL.md#linux) |
 | Arch, CachyOS | [Signed repository](INSTALL.md#linux) | [pacman](INSTALL.md#linux) |
 | Fedora, openSUSE | [Signed repository](INSTALL.md#linux) | [DNF or Zypper](INSTALL.md#linux) |
