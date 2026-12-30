@@ -1,5 +1,4 @@
 #include "win32.h"
-#include "x11.h"
 #include <QCursor>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -62,14 +61,7 @@ BOOL CALLBACK collect(HWND handle, LPARAM result) {
     auto name = programOf(process);
     if (name.compare("ApplicationFrameHost", Qt::CaseInsensitive) == 0)
         name = programOf(process = guestOf(handle, process));
-    wchar_t title[512];
-    const int length = GetWindowTextW(handle, title, std::size(title));
-    Window window{QString::number(quintptr(handle)),
-                  name,
-                  QString::fromWCharArray(title, length),
-                  rectOf(frame),
-                  {},
-                  {}};
+    Window window{QString::number(quintptr(handle)), name, rectOf(frame), {}, {}};
     window.surface = {int(process),
                       window.rect,
                       rectOf(client).translated(corner.x, corner.y),
@@ -149,7 +141,7 @@ LRESULT CALLBACK Win32::hear(HWND window, UINT message, WPARAM word, LPARAM valu
 }
 Win32::Win32(std::function<void()> changed) : Desktop(std::move(changed)) {
     desktop = this;
-    pace.setInterval(8);
+    pace.setInterval(pointerInterval());
     pace.setTimerType(Qt::PreciseTimer);
     connect(&pace, &QTimer::timeout, this, &Win32::check);
     WNDCLASSW type{};
@@ -221,6 +213,8 @@ void Win32::check() {
         find({position.x, position.y});
     if (!looking() && !trigger)
         pace.stop();
+    else if (pace.interval() != pointerInterval())
+        pace.setInterval(pointerInterval());
 }
 void Win32::watch(bool on) {
     if (!on)
@@ -232,8 +226,6 @@ void Win32::watch(bool on) {
     QMetaObject::invokeMethod(this, &Win32::check, Qt::QueuedConnection);
 }
 bool Win32::grab(Chord chord, const QString& keys) {
-    if (chord == Region)
-        return false;
     UINT flags = MOD_NOREPEAT;
     auto parts = keys.split('+');
     const auto last = parts.takeLast();
@@ -285,25 +277,4 @@ QImage Win32::screenshot(const QString& output, QString& error) const {
     hideCard(true);
     return image;
 }
-// There are no X11 windows here.
-struct X11::Connection {};
-X11::X11() = default;
-X11::~X11() = default;
-QStringList X11::apps() const {
-    return {};
-}
-std::optional<Target> X11::focused(const Config&) {
-    return {};
-}
-std::optional<Target> X11::pointed(const Config&) {
-    return {};
-}
-Pointer X11::poll(const Target&, Desktop*) {
-    return {};
-}
-Camera X11::camera(quint32) const {
-    return {};
-}
-void X11::arm(const Target&, Desktop*) {}
-void X11::release() {}
 } // namespace glim

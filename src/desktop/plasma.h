@@ -10,8 +10,14 @@ class Plasma final : public Desktop, protected QDBusContext {
     bool trusted() const;
     bool script(QString name, bool start);
     bool grab(Chord chord, const QString& keys) override;
+    bool supportsRegion() const override {
+        return true;
+    }
     void drop(Chord chord) override;
     void watch(bool on) override;
+    bool supportsIdlePointer() const override {
+        return true;
+    }
     Capture capture(const Window& window) const override;
 
   public:

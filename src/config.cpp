@@ -1,15 +1,30 @@
 #include "config.h"
 #include <QDir>
 #include <QFile>
+#include <QLockFile>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <algorithm>
 #include <cmath>
+#include <type_traits>
 namespace glim {
 bool validName(const QString& name) {
     static const QRegularExpression unsafe(R"([\x00-\x1f\x7F\[\]/*])");
     return !name.isEmpty() && name.size() <= 200 && name == name.trimmed() &&
            !unsafe.match(name).hasMatch();
+}
+bool eligibleApp(const QString& name) {
+    return validName(name) && name.compare("glim", Qt::CaseInsensitive) != 0;
+}
+QStringList eligibleApps(QStringList names) {
+    names.removeIf([](const auto& name) { return !eligibleApp(name); });
+    names.sort(Qt::CaseInsensitive);
+    const auto equal = [](const auto& a, const auto& b) {
+        return a.compare(b, Qt::CaseInsensitive) == 0;
+    };
+    names.erase(std::unique(names.begin(), names.end(), equal), names.end());
+    return names;
 }
 static bool validTrigger(const QString& key) {
     static const QRegularExpression expr("^(F([1-9]|1[0-2])|[A-Z0-9]|Space)$");
@@ -37,15 +52,20 @@ bool validHold(const QString& text) {
 }
 QString removeSection(const QString& text, const QString& section) {
     QStringList out;
-    bool skip = false;
+    bool skip = false, retained = false;
     for (auto line : text.split('\n')) {
         auto trimmed = line.trimmed();
         if (trimmed.startsWith('[') && trimmed.endsWith(']'))
             skip = trimmed.mid(1, trimmed.size() - 2).trimmed() == section;
-        if (!skip || trimmed.startsWith('#'))
+        if (!skip || trimmed.isEmpty() || trimmed.startsWith('#'))
             out << line;
+        if (!skip && !trimmed.startsWith('#') && !trimmed.startsWith('[') && trimmed.contains('='))
+            retained = true;
     }
-    return out.join('\n').trimmed() + "\n";
+    auto result = out.join('\n');
+    if (!retained && section.startsWith("app:"))
+        return replaceFields(result, {{"default/enabled", QVariant(Profile{}.enabled).toString()}});
+    return result;
 }
 QString configPath() {
     // Qt looks at this variable on Linux only.
@@ -59,26 +79,67 @@ QString templateText() {
     QFile f(":/assets/glim.conf");
     if (!f.open(QFile::ReadOnly))
         return {};
-    return QString::fromUtf8(f.readAll());
+    auto text = QString::fromUtf8(f.readAll());
+    Config defaults;
+    for (const auto& section : QStringList{"widget", "default", "general"}) {
+        const auto header = "[" + section + "]";
+        QStringList rows{header};
+        for (const auto& setting : defaults.settings(section))
+            rows << setting.key + " = " + setting.text();
+        text.replace(header, rows.join('\n'));
+    }
+    return text;
 }
-QString configText() {
-    QFile f(configPath());
-    if (!f.exists())
-        return templateText();
-    if (!f.open(QFile::ReadOnly))
-        return "! unreadable file";
-    return QString::fromUtf8(f.readAll());
+std::optional<QString> configText(QString& error) {
+    QFile file(configPath());
+    if (!file.open(QFile::ReadOnly)) {
+        error = file.fileName() + ": " + file.errorString();
+        return {};
+    }
+    const auto text = QString::fromUtf8(file.readAll());
+    if (file.error() != QFile::NoError) {
+        error = file.fileName() + ": " + file.errorString();
+        return {};
+    }
+    return text;
 }
-bool saveText(const QString& text, QString& error) {
-    if (!parseConfig(text, error))
+std::optional<Config> readConfig(QString& error, QString* source) {
+    auto text = configText(error);
+    if (!text)
+        return {};
+    if (source)
+        *source = *text;
+    return parseConfig(*text, error);
+}
+bool ensureConfig(QString& error) {
+    if (QFile::exists(configPath()))
+        return true;
+    return commit({}, templateText(), error);
+}
+bool commit(const QString& before, const QString& next, QString& error, Config* saved) {
+    auto parsed = parseConfig(next, error);
+    if (!parsed)
         return false;
-    QDir().mkpath(QFileInfo(configPath()).absolutePath());
-    QSaveFile file(configPath());
-    auto raw = text.toUtf8();
+    const auto path = configPath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QLockFile lock(path + ".lock");
+    if (!lock.tryLock(250)) {
+        error = lock.error() == QLockFile::LockFailedError ? "Another process is saving glim.conf."
+                                                           : "Cannot lock " + path;
+        return false;
+    }
+    if (before.isNull() ? QFile::exists(path) : configText(error) != before) {
+        error = "Configuration changed on disk. Reload before saving.";
+        return false;
+    }
+    QSaveFile file(path);
+    auto raw = next.toUtf8();
     if (!file.open(QFile::WriteOnly) || file.write(raw) != raw.size() || !file.commit()) {
         error = file.errorString();
         return false;
     }
+    if (saved)
+        *saved = std::move(*parsed);
     return true;
 }
 double contrast(QColor a, QColor b) {
@@ -90,15 +151,70 @@ double contrast(QColor a, QColor b) {
     double x = lum(a), y = lum(b);
     return std::max(x, y) / std::min(x, y);
 }
-std::optional<Config> parseConfig(QString text, QString& error) {
+namespace {
+template <typename T, typename F> void widgetFields(T& style, F field) {
+    field(style.font, {"font", "Font", "Font family for the lookup card"});
+    field(style.size, {"size", "Text size", {}, {}, 12, 26, 1, "px"});
+    field(style.scale, {"scale", "Scale", {}, {}, 75, 200, 5, "%", 100});
+    field(style.width, {"width", "Maximum width", {}, {}, 260, 640, 20, "px"});
+    field(style.margin, {"margin", "Pointer distance", {}, {}, 8, 80, 2, "px"});
+    field(style.position,
+          {"position", "Position", "Relative to the pointer", {"auto", "above", "below"}});
+    field(style.accent, {"accent", "Meaning"});
+    field(style.foreground, {"foreground", "Text"});
+    field(style.background, {"background", "Background"});
+    field(style.muted, {"muted", "Source text"});
+}
+template <typename T, typename F> void generalFields(T& config, F field) {
+    field(config.native, {"wayland", "Native Wayland", "Read windows that do not use X11"});
+    field(config.online, {"online", "Google Translate", "Off: local translation only"});
+}
+template <typename T, typename F> void profileFields(T& profile, bool perApp, F field) {
+    field(profile.enabled, {"enabled", "Lookup", "Allow lookups in this profile"});
+    field(profile.hold, {"hold", "Hold", "Alt or a chord like Ctrl+Shift+K"});
+    field(profile.expand, {"expand", "Details", "F1 to F12, A to Z, 0 to 9 or Space"});
+    field(profile.screenshot, {"screenshot", "Screenshot", "Copy screen with the card"});
+    field(profile.delay, {"delay_ms", "Hold delay", {}, {}, 0, 1000, 50, "ms"});
+    field(profile.mode, {"mode", "Reading mode", "Text recognition", {"auto", "document", "game"}});
+    field(profile.right, {"right_click", "Right-click", "Show details on right-click"});
+    if (perApp)
+        field(profile.prefetch, {"prefetch", "Read in advance", "Read before holding the shortcut"});
+    field(profile.interval, {"interval_ms", "Scan interval", {}, {}, 200, 3000, 20, "ms"});
+}
+constexpr auto legacy = "silver";
+struct Input {
+    QString value;
+    int line = 0;
+};
+using Section = QMap<QString, Input>;
+bool verify(Profile& p, bool explicitScreenshot) {
+    const auto trigger = triggerOf(p.hold);
+    if (trigger == p.expand)
+        return false;
+    auto free = [&](const QString& key) { return key != trigger && key != p.expand; };
+    if (free(p.screenshot))
+        return true;
+    if (explicitScreenshot)
+        return false;
+    // Preserve existing bindings when upgrading profiles without a screenshot key.
+    for (auto key : {"P", "K", "B"})
+        if (free(key)) {
+            p.screenshot = key;
+            return true;
+        }
+    return false;
+}
+std::optional<Config> parse(QString text, QString& error, const QStringList& exclusions) {
+    error.clear();
     Config c;
     QString section;
     int row = 0;
-    QSet<QString> seen;
+    QMap<QString, Section> groups;
     auto fail = [&](QString msg) -> std::optional<Config> {
         error = QString("glim.conf:%1: %2").arg(row).arg(msg);
         return {};
     };
+    bool any = false;
     for (auto line : text.split('\n')) {
         ++row;
         line = line.trimmed();
@@ -106,182 +222,214 @@ std::optional<Config> parseConfig(QString text, QString& error) {
             continue;
         if (line.startsWith('[') && line.endsWith(']')) {
             section = line.mid(1, line.size() - 2).trimmed();
-            if (section.startsWith("app:") && validName(section.mid(4))) {
-                auto name = section.mid(4);
-                if (!c.apps.contains(name))
-                    c.apps.insert(name, Profile{});
-            } else if (section != "silver" && section != "widget" && section != "default" &&
+            if (section.startsWith("app:") && eligibleApp(section.mid(4))) {
+                const auto name = section.mid(4);
+                if (const auto other = c.appName(name); !other.isEmpty() && name != other)
+                    return fail("duplicate application ID: " + name + " matches " + other);
+                c.apps.insert(name, Profile{});
+            } else if (section != legacy && section != "widget" && section != "default" &&
                        section != "general")
                 return fail("unknown section");
+            groups[section];
             continue;
         }
-        auto equals = line.indexOf('=');
+        const auto equals = line.indexOf('=');
         if (section.isEmpty() || equals < 1)
             return fail("expected section and key = value");
-        QString k = line.left(equals).trimmed(), v = line.mid(equals + 1).trimmed(),
-                path = section + "/" + k;
-        if (seen.contains(path) || v.isEmpty())
-            return fail("duplicate or empty " + k);
-        seen.insert(path);
-        bool valid = true;
-        auto boolean = [&] {
-            valid = v == "true" || v == "false";
-            return v == "true";
-        };
-        auto integer = [&](int lo, int hi) {
-            int n = v.toInt(&valid);
-            valid = valid && n >= lo && n <= hi;
-            return n;
-        };
-        auto color = [&] {
-            QColor result(v);
-            valid = result.isValid() && result.alpha() == 255;
-            return result;
-        };
-        auto& s = c.style;
-        if (section == "widget") {
-            if (k == "font")
-                s.font = v;
-            else if (k == "size")
-                s.size = integer(12, 26);
-            else if (k == "width")
-                s.width = integer(260, 640);
-            else if (k == "scale") {
-                s.scale = v.toDouble(&valid);
-                valid = valid && s.scale >= .75 && s.scale <= 2;
-            } else if (k == "margin")
-                s.margin = integer(8, 80);
-            else if (k == "background")
-                s.background = color();
-            else if (k == "foreground")
-                s.foreground = color();
-            else if (k == "accent")
-                s.accent = color();
-            else if (k == "muted")
-                s.muted = color();
-            else if (k == "position") {
-                s.position = v;
-                valid = v == "above" || v == "below" || v == "auto";
-            } else
-                valid = false;
-        } else if (path == "general/motion")
-            boolean(); // Written by versions before 0.3.
-        else if (path == "general/wayland")
-            c.native = boolean();
-        else if (section == "general")
-            return fail("unknown general setting " + k);
-        else if (path == "silver/prefetch")
-            c.prefetch = boolean();
-        else if (path == "silver/interval_ms")
-            c.interval = integer(200, 3000);
-        else {
-            Profile& p = section == "silver"    ? c.silver
-                         : section == "default" ? c.standard
-                                                : c.apps[section.mid(4)];
-            if (k == "right_click")
-                p.right = boolean();
-            else if (k == "enabled")
-                p.enabled = boolean();
-            else if (k == "mode") {
-                valid = QStringList{"auto", "game", "document"}.contains(v);
-                p.mode = v;
-            } else if (k == "expand") {
-                valid = validTrigger(v);
-                p.expand = v;
-            } else if (k == "screenshot") {
-                valid = validTrigger(v);
-                p.screenshot = v;
-            } else if (k == "hold") {
-                valid = validHold(v);
-                p.hold = v;
-            } else if (k == "delay_ms")
-                p.delay = integer(0, 1000);
-            else
-                valid = false;
-        }
-        if (!valid)
-            return fail("invalid setting " + path + " = " + v);
+        const auto key = line.left(equals).trimmed(), value = line.mid(equals + 1).trimmed();
+        if (groups[section].contains(key) || value.isEmpty())
+            return fail("duplicate or empty " + key);
+        groups[section][key] = {value, row};
+        any = true;
     }
-    for (auto it = c.apps.begin(); it != c.apps.end(); ++it) {
-        const auto prefix = "app:" + it.key() + "/";
-        auto& profile = it.value();
-        if (!seen.contains(prefix + "hold"))
-            profile.hold = c.standard.hold;
-        if (!seen.contains(prefix + "expand"))
-            profile.expand = c.standard.expand;
-        if (!seen.contains(prefix + "screenshot"))
-            profile.screenshot = c.standard.screenshot;
-        if (!seen.contains(prefix + "enabled"))
-            profile.enabled = c.standard.enabled;
-        if (!seen.contains(prefix + "mode"))
-            profile.mode = c.standard.mode;
-        if (!seen.contains(prefix + "right_click"))
-            profile.right = c.standard.right;
-        if (!seen.contains(prefix + "delay_ms"))
-            profile.delay = c.standard.delay;
-    }
-    auto verify = [&](Profile& p, const QString& section) {
-        auto trigger = triggerOf(p.hold);
-        if (trigger == p.expand)
-            return false;
-        auto free = [&](const QString& key) { return key != trigger && key != p.expand; };
-        if (free(p.screenshot))
-            return true;
-        if (seen.contains(section + "/screenshot"))
-            return false;
-        // Preserve existing bindings when upgrading profiles without a screenshot key.
-        for (auto key : {"P", "K", "B"})
-            if (free(key)) {
-                p.screenshot = key;
-                return true;
+    if (!any)
+        return fail("No settings found.");
+    auto assign = [&](const QString& section, Profile* p = nullptr) {
+        auto entries = groups.value(section);
+        const bool explicitScreenshot = entries.contains("screenshot");
+        auto field = [&](auto& dest, const Setting& spec) {
+            if (!error.isEmpty() || !entries.contains(spec.key))
+                return;
+            const auto input = entries.take(spec.key);
+            row = input.line;
+            const auto& value = input.value;
+            bool valid = true;
+            using T = std::remove_reference_t<decltype(dest)>;
+            if constexpr (std::is_same_v<T, bool>) {
+                valid = value == "true" || value == "false";
+                dest = value == "true";
+            } else if constexpr (std::is_same_v<T, QColor>) {
+                dest = QColor(value);
+                valid = dest.isValid() && dest.alpha() == 255;
+            } else if constexpr (std::is_arithmetic_v<T>) {
+                if constexpr (std::is_integral_v<T>)
+                    dest = value.toInt(&valid);
+                else
+                    dest = value.toDouble(&valid);
+                valid = valid && dest >= double(spec.minimum) / spec.factor &&
+                        dest <= double(spec.maximum) / spec.factor;
+            } else {
+                dest = value;
+                if (!spec.choices.isEmpty())
+                    valid = spec.choices.contains(value);
+                else if (spec.key == "hold")
+                    valid = validHold(value);
+                else if (spec.key == "expand" || spec.key == "screenshot")
+                    valid = validTrigger(value);
             }
-        return false;
+            if (!valid)
+                fail("invalid setting " + section + "/" + spec.key + " = " + value);
+        };
+        if (p)
+            profileFields(*p, section != "default", field);
+        else if (section == "widget")
+            widgetFields(c.style, field);
+        else {
+            generalFields(c, field);
+            bool retired = false;
+            field(retired, {"motion", "Motion"}); // Written by versions before 0.3.
+        }
+        if (!error.isEmpty())
+            return false;
+        if (!entries.isEmpty()) {
+            row = entries.first().line;
+            fail("unknown setting " + section + "/" + entries.firstKey());
+            return false;
+        }
+        if (p && !verify(*p, explicitScreenshot)) {
+            fail(section + ": Lookup, details and screenshot need different keys.");
+            return false;
+        }
+        return true;
     };
-    if (!verify(c.standard, "default") || !verify(c.silver, "silver"))
-        return fail("Lookup, details and screenshot need different keys.");
-    for (auto it = c.apps.begin(); it != c.apps.end(); ++it)
-        if (!verify(it.value(), "app:" + it.key()))
-            return fail("duplicate shortcut for " + it.key());
+    if (!assign("general") || !assign("widget") || !assign("default", &c.standard))
+        return {};
+    if (groups.contains(legacy)) {
+        auto& unassigned = c.unassigned.emplace();
+        unassigned.right = true;
+        unassigned.delay = 0;
+        if (!assign(legacy, &unassigned))
+            return {};
+        unassigned.prefetch = false;
+    }
+    for (const auto& name : exclusions)
+        if (c.appName(name).isEmpty()) {
+            c.inheritedApps.insert(name);
+            c.apps.insert(name, Profile{});
+        }
+    for (auto it = c.apps.begin(); it != c.apps.end(); ++it) {
+        auto& profile = it.value();
+        profile = c.standard;
+        if (exclusions.contains(it.key(), Qt::CaseInsensitive))
+            profile.enabled = false;
+        if (!assign("app:" + it.key(), &profile))
+            return {};
+    }
     for (auto color : {c.style.foreground, c.style.muted, c.style.accent})
-        if (contrast(color, c.style.background) < 4.5)
+        if (contrast(color, c.style.background) < minimumTextContrast)
             return fail(
-                "Text is too hard to read on this background. Contrast must be at least 4.5:1.");
+                QString("Text is too hard to read on this background. Contrast must be at least %1:1.")
+                    .arg(minimumTextContrast));
     return c;
 }
-Profile Config::profile(const QString& app, bool isSilver) const {
+} // namespace
+Profile Config::sectionProfile(const QString& section) const {
+    return section.startsWith("app:") ? apps.value(section.mid(4), standard) : standard;
+}
+QList<Setting> Config::settings(const QString& section) const {
+    QList<Setting> result;
+    const auto collect = [&](const auto& value, Setting spec) {
+        spec.value = QVariant::fromValue(value);
+        if (spec.value.metaType().id() == QMetaType::Bool)
+            spec.choices = {"true", "false"};
+        result.append(std::move(spec));
+    };
+    if (section == "general") {
+        generalFields(*this, collect);
+#ifndef Q_OS_LINUX
+        result.removeIf([](const auto& item) { return item.key == "wayland"; });
+#endif
+    } else if (section == "widget")
+        widgetFields(style, collect);
+    else {
+        const auto current = sectionProfile(section);
+        profileFields(current, section.startsWith("app:"), collect);
+    }
+    return result;
+}
+QString assignProfile(const QString& text, const QString& name, const Profile& profile) {
+    QHash<QString, QString> fields;
+    profileFields(profile, true, [&](const auto& value, Setting spec) {
+        spec.value = QVariant::fromValue(value);
+        fields["app:" + name + "/" + spec.key] = spec.text();
+    });
+    return replaceFields(removeSection(text, legacy), fields);
+}
+static const QStringList& defaultExclusions() {
+    // Upgrade old files in memory; the shipped profiles are the only list of exclusions.
+    static const QStringList names = [] {
+        QStringList result;
+        QString error;
+        if (const auto defaults = parse(templateText(), error, {}))
+            for (auto it = defaults->apps.cbegin(); it != defaults->apps.cend(); ++it)
+                if (!it->enabled)
+                    result.append(it.key());
+        return result;
+    }();
+    return names;
+}
+bool excludedByDefault(const QString& name) {
+    return defaultExclusions().contains(name, Qt::CaseInsensitive);
+}
+std::optional<Config> parseConfig(QString text, QString& error) {
+    return parse(std::move(text), error, defaultExclusions());
+}
+QString Config::appName(const QString& app) const {
     for (auto it = apps.cbegin(); it != apps.cend(); ++it)
         if (it.key().compare(app, Qt::CaseInsensitive) == 0)
-            return it.value();
-    return isSilver ? silver : standard;
+            return it.key();
+    return {};
+}
+Profile Config::profile(const QString& app) const {
+    const auto name = appName(app);
+    return name.isEmpty() ? standard : apps.value(name);
 }
 QString replaceFields(QString text, const QHash<QString, QString>& fields) {
+    auto lines = text.split('\n');
+    const QString ending = lines.first().endsWith('\r') ? "\r" : "";
+    if (lines.last().isEmpty())
+        lines.removeLast();
     QString section;
     auto remain = fields;
-    QStringList out;
-    auto finish = [&] {
-        for (auto key : remain.keys())
-            if (key.startsWith(section + "/"))
-                out.append(key.section('/', 1) + " = " + remain.take(key));
-    };
-    for (auto line : text.split('\n')) {
-        auto l = line.trimmed();
-        if (l.startsWith('[')) {
-            finish();
+    QHash<QString, qsizetype> last;
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        auto& line = lines[i];
+        const auto l = line.trimmed();
+        if (l.isEmpty() || l.startsWith('#'))
+            continue;
+        if (l.startsWith('[') && l.endsWith(']')) {
             section = l.mid(1, l.size() - 2).trimmed();
-        } else if (!l.startsWith('#') && l.contains('=')) {
+        } else if (l.contains('=')) {
             auto key = l.section('=', 0, 0).trimmed();
             auto name = section + "/" + key;
-            if (remain.contains(name))
-                line = key + " = " + remain.take(name);
+            if (remain.contains(name)) {
+                const auto start = line.indexOf('=') + 1;
+                const auto old = line.mid(start).trimmed();
+                line.replace(line.indexOf(old, start), old.size(), remain.take(name));
+            }
         }
-        out << line;
+        last[section] = i;
     }
-    finish();
-    while (!remain.isEmpty()) {
-        section = remain.constBegin().key().section('/', 0, 0);
-        out << "[" + section + "]";
-        finish();
+    auto keys = remain.keys();
+    keys.sort();
+    for (const auto& key : keys) {
+        section = key.section('/', 0, 0);
+        if (!last.contains(section)) {
+            last[section] = lines.size();
+            lines << "[" + section + "]" + ending;
+        }
+        lines[last.value(section)] += "\n" + key.section('/', 1) + " = " + remain.value(key) + ending;
     }
-    return out.join('\n').trimmed() + "\n";
+    return lines.join('\n') + '\n';
 }
 } // namespace glim

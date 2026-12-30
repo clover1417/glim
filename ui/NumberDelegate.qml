@@ -1,33 +1,25 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
-import org.kde.kirigamiaddons.formcard as FormCard
+import org.kde.kirigami as Kirigami
 
-FormCard.AbstractFormDelegate {
-    id: root
-
+Controls.SpinBox {
     required property string setting
-    property string unit
-    property alias from: box.from
-    property alias to: box.to
-    property alias stepSize: box.stepSize
+    readonly property var spec: editor.specs[setting.split("/").pop()]
+    readonly property string label: spec.label
+    readonly property string unit: spec.unit
+    readonly property int factor: spec.factor
 
-    background: null
-    focusPolicy: Qt.NoFocus
-    contentItem: RowLayout {
-        Controls.Label {
-            text: root.text
-            elide: Text.ElideRight
-            Layout.fillWidth: true
-        }
-        Controls.SpinBox {
-            id: box
-            editable: true
-            value: editor.values[root.setting] ?? from
-            textFromValue: value => value + " " + root.unit
-            valueFromText: text => parseInt(text) || from
-            onValueModified: editor.set(root.setting, String(value))
-            Accessible.name: root.text
-        }
-    }
+    from: spec.minimum
+    to: spec.maximum
+    stepSize: spec.step
+
+    Kirigami.FormData.label: label + ":"
+    Accessible.name: label
+    editable: true
+    value: Math.round((editor.values[setting] ?? from / factor) * factor)
+    textFromValue: amount => amount + " " + unit
+    valueFromText: input => isNaN(parseInt(input)) ? value : parseInt(input)
+    onValueModified: editor.set(setting, String(value / factor))
+    Layout.minimumWidth: Kirigami.Units.gridUnit * 6
 }

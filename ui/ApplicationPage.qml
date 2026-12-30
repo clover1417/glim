@@ -1,99 +1,97 @@
-pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
-import org.kde.kirigamiaddons.formcard as FormCard
 
-FormCard.FormCardPage {
+ColumnLayout {
     id: root
-
     required property string profile
+    readonly property bool protectedApp: editor.excluded(profile)
     readonly property bool on: !!editor.values[profile + "/enabled"]
+    signal back()
 
-    title: editor.label(profile)
-
-    FormCard.FormCard {
-        Layout.topMargin: Kirigami.Units.gridUnit
-
-        FormCard.FormSwitchDelegate {
-            text: "Read this application"
-            checked: root.on
-            onToggled: editor.set(root.profile + "/enabled", String(checked))
+    function focusBack() {
+        backButton.forceActiveFocus(Qt.TabFocusReason);
+    }
+    onProfileChanged: confirm.close()
+    Shortcut {
+        enabled: root.visible && !confirm.visible
+        sequences: ["Alt+Left", "Escape"]
+        onActivated: root.back()
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        Controls.ToolButton {
+            id: backButton
+            icon.name: "go-previous"
+            text: "Applications"
+            onClicked: root.back()
+        }
+        Controls.Label {
+            Layout.fillWidth: true
+            text: editor.label(root.profile)
+            font.weight: Font.DemiBold
+            textFormat: Text.PlainText
+            elide: Text.ElideMiddle
         }
     }
-
-    FormCard.FormHeader {
-        title: "Shortcuts"
+    Controls.CheckBox {
+        visible: !root.protectedApp || root.on
+        text: "Read this application"
+        checked: root.on
+        onToggled: editor.set(root.profile + "/enabled", String(checked))
     }
-    FormCard.FormCard {
-        enabled: root.on
-
-        KeyDelegate {
-            text: "Hold to look up"
-            setting: root.profile + "/hold"
-            chord: true
-        }
-        FormCard.FormDelegateSeparator {}
-        KeyDelegate {
-            text: "Show details"
-            setting: root.profile + "/expand"
-        }
-        FormCard.FormDelegateSeparator {}
-        KeyDelegate {
-            text: "Copy screenshot"
-            setting: root.profile + "/screenshot"
-        }
-        FormCard.FormDelegateSeparator {}
-        NumberDelegate {
-            text: "Hold before showing"
-            setting: root.profile + "/delay_ms"
-            unit: "ms"
-            from: 0
-            to: 1000
-            stepSize: 50
-        }
-        FormCard.FormDelegateSeparator {}
-        FormCard.FormSwitchDelegate {
-            text: "Right-click shows details"
-            description: "X11 applications and games. The application also receives the click."
-            checked: !!editor.values[root.profile + "/right_click"]
-            onToggled: editor.set(root.profile + "/right_click", String(checked))
-        }
+    Controls.Label {
+        Layout.fillWidth: true
+        visible: root.protectedApp
+        text: "This application is excluded by default to protect sensitive text."
+        wrapMode: Text.Wrap
     }
-
-    FormCard.FormHeader {
-        title: "Reading"
+    Controls.Button {
+        visible: root.protectedApp && !root.on
+        text: "Enable lookups…"
+        objectName: "enableProtected"
+        onClicked: confirm.ask(true)
     }
-    FormCard.FormCard {
-        enabled: root.on
-
-        ChoiceDelegate {
-            text: "Kind of text"
-            setting: root.profile + "/mode"
-            choices: [["auto", "Automatic"], ["game", "Game"], ["document", "Document"]]
-        }
-        FormCard.FormSwitchDelegate {
-            visible: root.profile === "silver"
-            text: "Prepare dialogue in advance"
-            description: "Reads subtitles before you hold the key and sends them to Google Translate"
-            checked: !!editor.values["silver/prefetch"]
-            onToggled: editor.set("silver/prefetch", String(checked))
-        }
+    SettingsPage {
+        Layout.fillWidth: true
+        visible: root.on
+        profile: root.profile
     }
-
-    FormCard.FormCard {
-        visible: root.profile.startsWith("app:")
-        Layout.topMargin: Kirigami.Units.gridUnit
-        Layout.bottomMargin: Kirigami.Units.gridUnit
-
-        FormCard.FormButtonDelegate {
-            text: "Remove custom settings"
-            icon.name: "edit-delete-remove"
-            onClicked: {
-                const id = root.profile;
-                root.Kirigami.PageStack.pop();
-                editor.remove(id);
-            }
+    Controls.Button {
+        visible: editor.overrides.includes(root.profile)
+        Layout.topMargin: Kirigami.Units.largeSpacing
+        text: root.protectedApp ? "Restore default exclusion" : "Remove profile"
+        onClicked: confirm.ask(false)
+    }
+    Controls.Dialog {
+        id: confirm
+        objectName: "confirmProfileChange"
+        property bool enabling
+        function ask(enable) {
+            enabling = enable;
+            open();
+        }
+        parent: Controls.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(parent.width - Kirigami.Units.gridUnit * 2, Kirigami.Units.gridUnit * 22)
+        modal: true
+        title: enabling ? "Enable lookups?" : root.protectedApp ? "Restore default exclusion?" : "Remove profile?"
+        standardButtons: Controls.Dialog.Cancel | Controls.Dialog.Ok
+        onAccepted: {
+            if (enabling)
+                editor.set(root.profile + "/enabled", "true");
+            else if (editor.remove(root.profile))
+                root.back();
+        }
+        contentItem: Controls.Label {
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            text: !confirm.visible ? "" : confirm.enabling
+                ? "Glim will be able to read sensitive text in " + editor.label(root.profile) + "."
+                  + (editor.values["general/online"] ? " English text will be sent to Google Translate." : "")
+                : "Custom settings for " + editor.label(root.profile) + " will be removed. "
+                  + (root.protectedApp || !editor.values["default/enabled"] ? "Lookup will be off." : "Lookup will use the shared settings.")
         }
     }
 }

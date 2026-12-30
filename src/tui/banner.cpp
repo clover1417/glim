@@ -6,6 +6,7 @@
 
 namespace glim::tui {
 namespace {
+constexpr QRgb Night = 0x0e1b24, Ink = 0xfff5de, Gold = 0xffcc87;
 bool supportsImages() {
     const auto term = qgetenv("TERM"), app = qgetenv("TERM_PROGRAM");
     if (qEnvironmentVariableIsSet("GLIM_NO_IMAGES") || qEnvironmentVariableIsSet("TMUX") ||
@@ -112,7 +113,9 @@ QByteArray Banner::draw(int cols, bool on, int frame) {
         QPainter p(&image);
         QLinearGradient fade(0, 0, 116, 0);
         fade.setColorAt(0, QColor(Night));
-        fade.setColorAt(1, QColor(14, 27, 36, on ? 0 : 105));
+        auto veil = QColor(Night);
+        veil.setAlpha(on ? 0 : 105);
+        fade.setColorAt(1, veil);
         p.fillRect(image.rect(), fade);
         p.end();
         if (images)

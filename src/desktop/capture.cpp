@@ -4,24 +4,18 @@
 #include "ext-image-capture-source-v1.h"
 #include "ext-image-copy-capture-v1.h"
 #include "screencopy.h"
+#include "wayland.h"
 #include <QDeadlineTimer>
 #include <QList>
 #include <QMutexLocker>
 #include <poll.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#include <wayland-client.h>
 namespace glim {
 namespace {
 struct Toplevel {
     ext_foreign_toplevel_handle_v1* handle;
     QString identifier;
-};
-struct Output {
-    wl_output* handle;
-    uint32_t global;
-    QString name;
-    uint32_t transform = WL_OUTPUT_TRANSFORM_NORMAL;
 };
 QImage::Format formatOf(uint32_t shm) {
     switch (shm) {
@@ -134,42 +128,41 @@ QTransform upright(uint32_t transform) {
         turn.scale(-1, 1);
     return turn;
 }
-struct WaylandCapture::Connection {
-    wl_display* display = wl_display_connect(nullptr);
-    wl_registry* registry = nullptr;
+void WaylandConnection::addOutput(uint32_t id) {
+    auto& output = outputs.emplace_back(std::make_unique<Output>(id));
+    take(output->handle, id, wl_output_interface, 4);
+    static constexpr wl_output_listener listener{
+        [](void* d, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*, const char*,
+           int32_t transform) { static_cast<Output*>(d)->transform = uint32_t(transform); },
+        [](void* d, wl_output*, uint32_t flags, int32_t w, int32_t h, int32_t) {
+            if (flags & WL_OUTPUT_MODE_CURRENT)
+                static_cast<Output*>(d)->size = QSize(w, h);
+        },
+        [](void*, wl_output*) {},
+        [](void*, wl_output*, int32_t) {},
+        [](void* d, wl_output*, const char* text) {
+            static_cast<Output*>(d)->name = QString::fromUtf8(text);
+        },
+        [](void*, wl_output*, const char*) {}};
+    wl_output_add_listener(output->handle, &listener, output.get());
+}
+struct WaylandCapture::Connection : WaylandConnection {
     wl_shm* shm = nullptr;
     uint32_t list = 0;
     ext_image_copy_capture_manager_v1* copier = nullptr;
     ext_foreign_toplevel_image_capture_source_manager_v1* windowSource = nullptr;
     ext_output_image_capture_source_manager_v1* outputSource = nullptr;
     zwlr_screencopy_manager_v1* screens = nullptr;
-    std::vector<std::unique_ptr<Output>> outputs;
     Buffer buffer;
 
-    template <typename T> void take(T*& slot, uint32_t id, const wl_interface& type, uint32_t version) {
-        slot = static_cast<T*>(wl_registry_bind(registry, id, &type, version));
-    }
     static void add(void* data, wl_registry*, uint32_t id, const char* type, uint32_t version) {
         auto& self = *static_cast<Connection*>(data);
         const QByteArrayView name(type);
         if (name == wl_shm_interface.name)
             self.take(self.shm, id, wl_shm_interface, 1);
-        else if (name == wl_output_interface.name && version >= 4) {
-            auto& output = self.outputs.emplace_back(std::make_unique<Output>(nullptr, id));
-            self.take(output->handle, id, wl_output_interface, 4);
-            static constexpr wl_output_listener listener{
-                [](void* d, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*,
-                   const char*,
-                   int32_t transform) { static_cast<Output*>(d)->transform = uint32_t(transform); },
-                [](void*, wl_output*, uint32_t, int32_t, int32_t, int32_t) {},
-                [](void*, wl_output*) {},
-                [](void*, wl_output*, int32_t) {},
-                [](void* d, wl_output*, const char* text) {
-                    static_cast<Output*>(d)->name = QString::fromUtf8(text);
-                },
-                [](void*, wl_output*, const char*) {}};
-            wl_output_add_listener(output->handle, &listener, output.get());
-        } else if (name == ext_foreign_toplevel_list_v1_interface.name)
+        else if (name == wl_output_interface.name && version >= 4)
+            self.addOutput(id);
+        else if (name == ext_foreign_toplevel_list_v1_interface.name)
             self.list = id;
         else if (name == ext_image_copy_capture_manager_v1_interface.name)
             self.take(self.copier, id, ext_image_copy_capture_manager_v1_interface, 1);
@@ -193,7 +186,6 @@ struct WaylandCapture::Connection {
     Connection() {
         if (!display)
             return;
-        registry = wl_display_get_registry(display);
         static constexpr wl_registry_listener listener{add, remove};
         wl_registry_add_listener(registry, &listener, this);
         refresh();
@@ -201,8 +193,6 @@ struct WaylandCapture::Connection {
     }
     ~Connection() {
         buffer.clear();
-        if (display)
-            wl_display_disconnect(display);
     }
     bool wait(const bool& done, const bool& failed, bool whole = false) {
         const QDeadlineTimer deadline(whole ? screenshotLimit : 500);
@@ -320,6 +310,8 @@ struct WaylandCapture::Connection {
     }
     QImage copy(const Output& output, QRect part, QString& error) {
         Copy state;
+        // Dispatching the capture can remove this output from the registry.
+        const auto transform = output.transform;
         const bool pointer = part.isEmpty();
         auto* frame = pointer ? zwlr_screencopy_manager_v1_capture_output(screens, true, output.handle)
                               : zwlr_screencopy_manager_v1_capture_output_region(
@@ -331,7 +323,7 @@ struct WaylandCapture::Connection {
             buffer.fit(shm, state.size, *state.format, state.stride)) {
             zwlr_screencopy_frame_v1_copy(frame, buffer.handle);
             if (wait(state.ready, state.failed, pointer)) {
-                image = picture(output.transform);
+                image = picture(transform);
                 if (state.flipped)
                     image = image.transformed(upright(WL_OUTPUT_TRANSFORM_FLIPPED_180));
             }

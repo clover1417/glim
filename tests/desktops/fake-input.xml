@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- The requests of KWin's org_kde_kwin_fake_input up to version 4. -->
 <protocol name="fake_input">
+  <copyright><![CDATA[
+    SPDX-FileCopyrightText: 2015 Martin Gräßlin
+
+    SPDX-License-Identifier: LGPL-2.1-or-later
+  ]]></copyright>
   <interface name="org_kde_kwin_fake_input" version="4">
     <request name="authenticate">
       <arg name="application" type="string"/><arg name="reason" type="string"/>

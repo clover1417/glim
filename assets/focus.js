@@ -30,9 +30,13 @@ function publish() {
     callDBus("org.glim.Reader","/Glim","org.glim.Reader","Focus",JSON.stringify(state));
 }
 function observe(w) {
-    w.frameGeometryChanged.connect(function() {
+    function moved() {
         if (workspace.activeWindow === w) sync.start();
-    });
+    }
+    w.frameGeometryChanged.connect(moved);
+    w.outputChanged.connect(moved);
+    w.clientGeometryChanged.connect(moved);
+    w.bufferGeometryChanged.connect(moved);
     w.windowClassChanged.connect(function() { sync.start(); });
     sync.start();
 }

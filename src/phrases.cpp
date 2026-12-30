@@ -90,6 +90,19 @@ struct Tagger {
         QString prev = context[0], older = context[1];
         for (int i = 0; i < tokens.size(); ++i) {
             auto tag = predict(tokens[i], context, i + 2, prev, older);
+            // A modifier can bias a clause-final verb towards a plural compound.
+            // Ask the same model about the subject without its adjective.
+            const auto n = tags.size();
+            if (tag == "NNS" && prev == "NN" && older.startsWith("JJ") && n >= 3 &&
+                tags[n - 3] == "DT" && (n == 3 || tags[n - 4] == "IN" || tags[n - 4] == "WRB") &&
+                (i + 1 == tokens.size() ||
+                 (tokens[i + 1].size() == 1 && tokens[i + 1].front().isPunct())) &&
+                localEntry(context[i + 2], "v").type == "v") {
+                auto plain = context;
+                plain.removeAt(i);
+                if (predict(tokens[i], plain, i + 1, prev, "DT") == "VBZ")
+                    tag = "VBZ";
+            }
             if (tags.size() < indices.size() && indices[tags.size()] == i)
                 tags << tag;
             older = prev;
@@ -110,6 +123,8 @@ struct Chunk {
 bool demonstrative(const QString& word) {
     return word == "this" || word == "that" || word == "these" || word == "those";
 }
+const QSet<QString> possessives{"mine", "yours", "his", "hers", "ours", "theirs"};
+const QSet<QString> days{"yesterday", "today", "tonight", "tomorrow"};
 class Groups {
     const Block& block;
     QStringList tags, keys;
@@ -161,7 +176,6 @@ class Groups {
             if (keys[i] != "of" || !adjacent(i - 1) || !adjacent(i))
                 continue;
             int l = i - 1, r = i + 1;
-            static const QSet<QString> possessives{"mine", "yours", "his", "hers", "ours", "theirs"};
             if (possessives.contains(keys[r]))
                 continue;
             if (!noun(l) && !adj(l) && !adv(l) && tags[l] != "CD")
@@ -263,6 +277,22 @@ class Groups {
     explicit Groups(const Block& b) : block(b), tags(english().tags(b)) {
         for (const auto& w : b.words)
             keys << w.key();
+        // Independent possessives often look like adjectives to the tagger.
+        // Keep noun and verb readings supported by the dictionary.
+        for (int i = 0; i < keys.size(); ++i) {
+            if (!possessives.contains(keys[i]) || det(i))
+                continue;
+            const bool bareSubject = !adjacent(i - 1) && adjacent(i) && aux(i + 1);
+            if (!bareSubject && ((noun(i) && localEntry(keys[i], "n").type == "n") ||
+                                 (verb(i) && localEntry(keys[i], "v").type == "v")))
+                continue;
+            tags[i] = "PRP";
+        }
+        // "At the bank yesterday" says when. The day is no part of the noun before it.
+        for (int i = 1; i < keys.size(); ++i)
+            if (tags[i] == "NN" && days.contains(keys[i]) && adjacent(i - 1) && noun(i - 1) &&
+                !(adjacent(i) && noun(i + 1)))
+                tags[i] = "RB";
         groupComplements();
         // Short instructions often start with an imperative that the POS tagger
         // treats as a proper name. Require a determiner and a complete object.

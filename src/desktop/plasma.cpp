@@ -8,10 +8,13 @@
 #include <QDBusReply>
 #include <QDBusUnixFileDescriptor>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPainter>
 #include <QSocketNotifier>
+#include <QTemporaryDir>
 #include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
@@ -26,9 +29,6 @@ QDBusMessage scriptCall(const QString& method, const QVariantList& args) {
     auto msg = QDBusMessage::createMethodCall(compositor, "/Scripting", scripting, method);
     msg.setArguments(args);
     return QDBusConnection::sessionBus().call(msg, QDBus::Block, 500);
-}
-QString scriptPath(const QString& name) {
-    return QCoreApplication::applicationDirPath() + "/../share/glim/" + name + ".js";
 }
 bool runScript(int number) {
     return QDBusConnection::sessionBus().send(QDBusMessage::createMethodCall(
@@ -94,15 +94,14 @@ Window windowFrom(const QJsonObject& object) {
         return QRect(qRound(sides.at(0).toDouble()), qRound(sides.at(1).toDouble()),
                      qRound(sides.at(2).toDouble()), qRound(sides.at(3).toDouble()));
     };
-    Window w{object["id"].toString(), object["app"].toString(), {}, area(object["rect"]), {}, {}};
+    Window w{object["id"].toString(), object["app"].toString(), area(object["rect"]), {}, {}};
     w.surface = {object["pid"].toInt(), w.rect, area(object["client"]), area(object["buffer"]),
                  object["scale"].toDouble(1)};
-    for (const auto& cover : object["covers"].toArray())
-        w.covers << area(cover).translated(-w.rect.topLeft());
     return w;
 }
 } // namespace
 struct Plasma::State {
+    QTemporaryDir scripts;
     KeyState keys;
     std::array<QAction, Chords> actions;
     QString owner;
@@ -128,6 +127,12 @@ Plasma::Plasma(std::function<void()> changed)
     d->registered = true;
     if (!bus.registerObject("/Glim", this, QDBusConnection::ExportAllSlots))
         return;
+    for (const QString& name : {QStringLiteral("focus.js"), QStringLiteral("pointer.js")}) {
+        if (!d->scripts.isValid() || !QFile::copy(":/assets/" + name, d->scripts.filePath(name))) {
+            fail("Could not prepare the KWin scripts");
+            return;
+        }
+    }
     d->keys.init();
     static constexpr std::pair<const char*, const char*> names[Chords] = {
         {"glim_lookup", "Look up text under pointer"},
@@ -183,7 +188,7 @@ bool Plasma::script(QString name, bool start) {
     const auto id = "glim-" + name;
     if (!start)
         return QDBusReply<bool>(scriptCall("unloadScript", {id})).value();
-    QDBusReply<int> rc = scriptCall("loadScript", {scriptPath(name), id});
+    QDBusReply<int> rc = scriptCall("loadScript", {d->scripts.filePath(name + ".js"), id});
     return rc.isValid() && rc.value() >= 0 && runScript(rc.value());
 }
 void Plasma::Focus(const QString& payload) {
@@ -229,7 +234,7 @@ void Plasma::watch(bool) {
     const QString id = "glim-pointer";
     auto msg = QDBusMessage::createMethodCall(compositor, "/Scripting", scripting,
                                               start ? "loadScript" : "unloadScript");
-    msg.setArguments(start ? QVariantList{scriptPath("pointer"), id} : QVariantList{id});
+    msg.setArguments(start ? QVariantList{d->scripts.filePath("pointer.js"), id} : QVariantList{id});
     d->switching = true;
     auto* reply = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 2000), this);
     connect(reply, &QDBusPendingCallWatcher::finished, this, [this, start, reply] {
@@ -245,8 +250,10 @@ void Plasma::watch(bool) {
     });
 }
 namespace {
-QImage capturePixels(QRect region, QString& issue) {
-    bool whole = region.isEmpty();
+QImage capturePixels(QString& issue, const Window* window = nullptr, QRect region = {}) {
+    const bool whole = !window;
+    if (window && (window->id.isEmpty() || !QRect({}, window->rect.size()).contains(region)))
+        return {};
     int fds[2];
     if (pipe2(fds, O_CLOEXEC) < 0)
         return {};
@@ -255,12 +262,16 @@ QImage capturePixels(QRect region, QString& issue) {
     writeEnd.giveFileDescriptor(fds[1]);
     const QString api = "org.kde.KWin.ScreenShot2";
     auto msg = QDBusMessage::createMethodCall(api, "/org/kde/KWin/ScreenShot2", api,
-                                              whole ? "CaptureActiveScreen" : "CaptureArea");
-    const QVariantMap options{
-        {"include-cursor", whole}, {"native-resolution", true}, {"hide-caller-windows", !whole}};
+                                              whole ? "CaptureActiveScreen" : "CaptureWindow");
+    QVariantMap options{{"include-cursor", whole}, {"native-resolution", true}};
     QVariantList args;
-    if (!whole)
-        args = {region.x(), region.y(), uint(region.width()), uint(region.height())};
+    if (window) {
+        // Match frameGeometry and keep occluding applications out of OCR, even during a focus change.
+        args << window->id;
+        options.insert("include-decoration", true);
+        options.insert("include-shadow", false);
+    } else
+        options.insert("hide-caller-windows", false);
     args << options << QVariant::fromValue(writeEnd);
     msg.setArguments(args);
     QDBusReply<QVariantMap> r =
@@ -291,18 +302,26 @@ QImage capturePixels(QRect region, QString& issue) {
     }
     auto image =
         QImage(reinterpret_cast<const uchar*>(bytes.constData()), w, h, stride, QImage::Format(fmt));
-    auto copy = image.convertToFormat(QImage::Format_RGB32);
-    if (copy.constBits() == image.constBits())
-        copy = copy.copy();
-    return whole ? copy : copy.scaled(region.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    if (image.isNull())
+        return {};
+    if (whole)
+        return image.format() == QImage::Format_RGB32 ? image.copy()
+                                                      : image.convertToFormat(QImage::Format_RGB32);
+    const auto sx = double(w) / window->rect.width(), sy = double(h) / window->rect.height();
+    QImage crop(region.size(), QImage::Format_RGB32);
+    QPainter painter(&crop);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.drawImage(
+        QRectF(crop.rect()), image,
+        QRectF(region.x() * sx, region.y() * sy, region.width() * sx, region.height() * sy));
+    return crop;
 }
 } // namespace
 Capture Plasma::capture(const Window& window) const {
-    return [origin = window.rect.topLeft()](QRect region, QString& error) {
-        return capturePixels(region.translated(origin), error);
-    };
+    return [window](QRect region, QString& error) { return capturePixels(error, &window, region); };
 }
 QImage Plasma::screenshot(const QString&, QString& error) const {
-    return capturePixels({}, error);
+    return capturePixels(error);
 }
 } // namespace glim

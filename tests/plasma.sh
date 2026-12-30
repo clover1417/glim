@@ -10,7 +10,6 @@ temp=$(mktemp -d /tmp/glim-shortcuts.XXXXXXXX)
 trap 'rm -rf -- "$temp"' EXIT
 mkdir -p "$temp"/{bin,run,.config,share/glim,.local/share/applications}
 cp "$binary" "$temp/bin/glim"
-cp "$project"/assets/{focus,pointer}.js "$temp/share/glim/"
 for asset in eng.traineddata english-vi.sqlite averaged_perceptron_tagger_eng; do
     ln -s "$build/$asset" "$temp/share/glim/$asset"
 done

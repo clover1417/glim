@@ -1,164 +1,117 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
-import org.kde.kirigamiaddons.formcard as FormCard
 
-FormCard.FormCardPage {
+Kirigami.FormLayout {
     id: root
 
-    readonly property var values: editor.values
+    property string profile: "default"
+    readonly property string hold: editor.values[profile + "/hold"] ?? ""
 
-    title: "Settings"
-
-    Kirigami.InlineMessage {
+    component Note: Controls.Label {
         Layout.fillWidth: true
-        Layout.margins: Kirigami.Units.largeSpacing
-        type: Kirigami.MessageType.Error
-        text: editor.error || editor.runtime.warning || editor.runtime.screenshot_error || ""
-        visible: text.length > 0
+        Layout.preferredWidth: recognition.implicitWidth
+        wrapMode: Text.Wrap
     }
 
-    Kirigami.InlineMessage {
-        Layout.fillWidth: true
-        Layout.margins: Kirigami.Units.largeSpacing
-        text: editor.runtime.notice || ""
-        visible: text.length > 0
-    }
-
-    PreviewStrip {
-        Layout.fillWidth: true
-        Layout.topMargin: Kirigami.Units.largeSpacing
-    }
-
-    FormCard.FormCard {
-        Layout.topMargin: Kirigami.Units.largeSpacing
-
-        FormCard.FormSwitchDelegate {
-            text: "Look up words"
-            checked: !!editor.runtime.enabled
-            onToggled: editor.toggle()
+    component Option: RowLayout {
+        id: option
+        required property string setting
+        required property string text
+        property string help
+        property string description: help
+        spacing: Kirigami.Units.smallSpacing
+        Controls.CheckBox {
+            text: option.text
+            checked: !!editor.values[option.setting]
+            onToggled: editor.set(option.setting, String(checked))
+            Accessible.description: option.description
         }
-    }
-
-    FormCard.FormHeader {
-        title: "Shortcuts"
-    }
-    FormCard.FormCard {
-        KeyDelegate {
-            text: "Hold to look up"
-            setting: "default/hold"
-            chord: true
-        }
-        FormCard.FormDelegateSeparator {}
-        KeyDelegate {
-            text: "Show details"
-            setting: "default/expand"
-        }
-        FormCard.FormDelegateSeparator {}
-        KeyDelegate {
-            text: "Copy screenshot"
-            setting: "default/screenshot"
-        }
-        FormCard.FormDelegateSeparator {}
-        NumberDelegate {
-            text: "Hold before showing"
-            setting: "default/delay_ms"
-            unit: "ms"
-            from: 0
-            to: 1000
-            stepSize: 50
-        }
-        FormCard.FormDelegateSeparator {}
-        FormCard.FormButtonDelegate {
-            text: "Applications"
-            description: {
-                const off = editor.profiles.filter(id => !root.values[id + "/enabled"]).length;
-                return off ? off + (off === 1 ? " application excluded" : " applications excluded") : "";
-            }
-            onClicked: root.Kirigami.PageStack.push(Qt.resolvedUrl("ApplicationsPage.qml"))
-        }
-    }
-
-    FormCard.FormHeader {
-        title: "Card"
-    }
-    FormCard.FormCard {
-        ChoiceDelegate {
-            text: "Font"
-            setting: "widget/font"
-            choices: editor.fonts.map(name => [name, name])
-        }
-        FormCard.FormDelegateSeparator {}
-        NumberDelegate {
-            text: "Text size"
-            setting: "widget/size"
-            unit: "px"
-            from: 12
-            to: 26
-        }
-        FormCard.FormDelegateSeparator {}
-        NumberDelegate {
-            text: "Maximum width"
-            setting: "widget/width"
-            unit: "px"
-            from: 260
-            to: 640
-            stepSize: 20
-        }
-        FormCard.FormDelegateSeparator {}
-        ChoiceDelegate {
-            text: "Position"
-            setting: "widget/position"
-            choices: [["auto", "Automatic"], ["above", "Above the pointer"], ["below", "Below the pointer"]]
-        }
-        FormCard.FormDelegateSeparator {}
-        NumberDelegate {
-            text: "Distance from pointer"
-            setting: "widget/margin"
-            unit: "px"
-            from: 8
-            to: 80
-            stepSize: 2
-        }
-    }
-
-    FormCard.FormHeader {
-        title: "Colors"
-    }
-    FormCard.FormCard {
-        Repeater {
-            model: [["widget/accent", "Meaning"], ["widget/foreground", "Text"], ["widget/muted", "English phrase"], ["widget/background", "Background"]]
-            delegate: FormCard.FormColorDelegate {
-                required property var modelData
-
-                text: modelData[1]
-                color: root.values[modelData[0]]
-                onColorChanged: {
-                    if (Qt.colorEqual(color, root.values[modelData[0]]))
-                        return;
-                    editor.set(modelData[0], color.toString());
-                    // Shows the previous color again when the new one is too hard to read.
-                    color = Qt.binding(() => root.values[modelData[0]]);
-                }
-            }
-        }
-    }
-
-    FormCard.FormCard {
-        Layout.topMargin: Kirigami.Units.gridUnit
-        Layout.bottomMargin: Kirigami.Units.gridUnit
-
-        FormCard.FormButtonDelegate {
-            text: "Open configuration file"
-            icon.name: "document-edit"
-            onClicked: editor.openConfig()
-        }
-        FormCard.FormDelegateSeparator {}
-        FormCard.FormButtonDelegate {
-            text: "Privacy and credits"
+        Kirigami.ContextualHelpButton {
             icon.name: "help-about"
-            onClicked: root.Kirigami.PageStack.push(Qt.resolvedUrl("AboutPage.qml"))
+            visible: option.help.length > 0
+            toolTipText: option.help
         }
+    }
+
+    Item {
+        visible: root.profile === "default"
+        Kirigami.FormData.isSection: true
+        Kirigami.FormData.label: "Shortcuts"
+    }
+    KeyDelegate {
+        id: lookup
+        label: "Hold to look up"
+        setting: root.profile + "/hold"
+        chord: true
+    }
+    KeyDelegate {
+        id: details
+        label: "Show details"
+        setting: root.profile + "/expand"
+        heldKey: root.hold
+    }
+    KeyDelegate {
+        id: screenshot
+        label: "Copy screenshot"
+        setting: root.profile + "/screenshot"
+        heldKey: root.hold
+    }
+    Note {
+        visible: text.length > 0
+        text: lookup.hint || details.hint || screenshot.hint
+    }
+    NumberDelegate {
+        setting: root.profile + "/delay_ms"
+    }
+
+    Item {
+        visible: root.profile === "default"
+        Kirigami.FormData.isSection: true
+        Kirigami.FormData.label: "Reading"
+    }
+    ChoiceDelegate {
+        id: recognition
+        label: "Text recognition"
+        setting: root.profile + "/mode"
+        choices: editor.specs.mode.choices.map(id =>
+            [id, ({auto: "Automatic", document: "Document", game: "Game"})[id]])
+    }
+    Option {
+        visible: Qt.platform.os === "linux"
+        text: "Right-click for details"
+        help: "While holding the lookup shortcut in X11 windows and games, right-click to show details. The application also receives the click."
+        setting: root.profile + "/right_click"
+    }
+    Option {
+        visible: editor.wayland && root.profile === "default"
+        text: "Read native Wayland windows"
+        setting: "general/wayland"
+    }
+    Option {
+        visible: root.profile === "default"
+        text: "Use Google Translate"
+        help: "Send English text to Google Translate after the local translation. Turn this off to keep all translation on this computer."
+        setting: "general/online"
+    }
+    Option {
+        visible: root.profile.startsWith("app:")
+        text: "Read in advance"
+        setting: root.profile + "/prefetch"
+        description: advanceNote.text
+    }
+    Note {
+        id: advanceNote
+        visible: root.profile.startsWith("app:")
+        text: (editor.values[root.profile + "/mode"] === "game"
+            ? "When enabled, Glim reads the subtitle area before you hold the shortcut."
+            : "When enabled, Glim reads text under a stationary pointer before you hold the shortcut, where supported.")
+            + (editor.values["general/online"] ? " Glim sends that text to Google Translate." : " Translation stays on this computer.")
+    }
+    NumberDelegate {
+        visible: root.profile.startsWith("app:") && !!editor.values[root.profile + "/prefetch"]
+        setting: root.profile + "/interval_ms"
     }
 }

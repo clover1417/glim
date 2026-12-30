@@ -3,6 +3,8 @@
 #include <QStringList>
 #include <QVector>
 namespace glim {
+// Lower scores need confirmation from another reading.
+inline constexpr int reliableTextQuality = 78;
 QString wordKey(QString text);
 struct Token {
     QString text;

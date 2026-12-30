@@ -1,0 +1,14 @@
+# What changed
+
+## Not released yet
+
+- An adjective can now follow the noun it describes. A *watertight* argument is **chặt chẽ**, and a watertight hull is still **kín nước**.
+- *Yesterday*, *today*, *tonight* and *tomorrow* no longer stick to the noun before them. In *at the bank yesterday*, the card underlines **bank** and leaves the day alone.
+- The sample card in the settings shows a sentence Glim really translated.
+- Settings has the full credits for the dictionary data, and each download lists the libraries inside it.
+- Windows gets a setup program next to the ZIP.
+- There is a build for Intel Macs.
+
+## 0.3.0 and earlier
+
+See the [published releases](https://github.com/clover1417/glim/releases).

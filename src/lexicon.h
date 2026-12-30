@@ -20,9 +20,11 @@ QHash<QString, QStringList> fieldWords();
 struct Entry {
     QString head, part, sound;
     QStringList vietnamese, english;
-    bool paired; // The meanings of both languages are in the same order.
+    bool paired;      // The meanings of both languages are in the same order.
+    QStringList cues; // Words specific to each sense in bilingual compounds.
 };
 QVector<Entry> entriesOf(const QString& key, const QString& part = {});
 Definition definitionOf(const Entry& entry, int meaning = 0);
+QString pairedDefinition(const QString& vietnamese, const QString& part);
 Definition localEntry(const QString& key, const QString& part = {});
 } // namespace glim

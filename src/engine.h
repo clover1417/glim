@@ -1,9 +1,8 @@
 #pragma once
 #include "card.h"
+#include "inspection.h"
 #include "lookups.h"
-#include "reader.h"
 #include "screen.h"
-#include "texttrack.h"
 #include "translation.h"
 #include <QElapsedTimer>
 #include <QFileSystemWatcher>
@@ -28,27 +27,6 @@ class Engine : public QObject {
         qint64 used = 0, uncertainSince = 0, reviewed = 0, settleUntil = 0, confirmed = -1;
         Block pending;
         int checkedWord = -1;
-    };
-    // One look at the screen. The reader thread captures, compares and reads.
-    struct Look {
-        enum class Outcome { Nothing, Kept, Blank, Read };
-        bool band = false, automatic = false, game = false;
-        bool tracking = false, settling = false, recent = false;
-        Frame frame;
-        QRect area;
-        TextTrack known;
-        std::optional<quint64> seen;
-        QRect covered;
-        QImage cover;
-        quint64 generation = 0;
-
-        Outcome outcome = Outcome::Nothing;
-        bool uncovered = false;
-        Change change = Change::Gone, state = Change::Stable;
-        quint64 hash = 0;
-        QImage image;
-        Block block;
-        TextTrack track;
     };
     struct WordReview {
         QPoint point;
@@ -114,14 +92,10 @@ class Engine : public QObject {
     void expand();
     void showAtPointer(Slot* fresh = nullptr);
     void prepare(bool band, bool automatic = false);
-    void prefetch();
-    void prepareGameText();
-    bool logOpen = false;
-    quint64 headerStamp = 0;
+    bool canPrefetch() const;
     qint64 lastMove = 0, pressedAt = -1;
     Slot* at(QPoint position);
     Slot& nextSlot();
-    Look inspect(Look look, const Camera& camera);
     void finish(Slot& slot, const Look& look);
     void accept(Slot& slot, const Look& look);
     bool outdated(const Slot& slot) const;
@@ -131,7 +105,7 @@ class Engine : public QObject {
     void translate(Slot& slot);
 
   public:
-    explicit Engine(Config cfg);
+    explicit Engine(Config cfg, QVector<Lookup> recent = {}, int count = 0);
     QVector<Lookup> recent() const {
         return history;
     }

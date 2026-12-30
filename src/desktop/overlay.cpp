@@ -16,8 +16,7 @@ class Overlay::Sheet final : public QWidget {
                                                 Qt::Key_Shift,  Qt::Key_Meta,  Qt::Key_Super_L,
                                                 Qt::Key_Super_R};
             const auto* key = static_cast<QKeyEvent*>(event);
-            if (!key->isAutoRepeat() &&
-                std::ranges::find(modifiers, key->key()) == std::end(modifiers))
+            if (!key->isAutoRepeat() && std::ranges::find(modifiers, key->key()) == std::end(modifiers))
                 desktop.pressed(key->keyCombination(), event->type() == QEvent::KeyPress);
         }
         return QWidget::event(event);

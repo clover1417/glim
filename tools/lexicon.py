@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import unicodedata
+from urllib.parse import quote
 
 
 def entries(archive):
@@ -47,6 +48,64 @@ def explanations(entry):
     if len(short) == len(entry["senses_vi"]) and not any(map(vietnamese.search, short)):
         return short, True
     return full, len(full) == len(entry["senses_vi"]) == 1
+
+
+def context_index(db):
+    """Keep words distinctive of one noun sense in the bilingual compound entries."""
+    def options(line):
+        clean = re.sub(r"\([^)]*\)", "", line.casefold())
+        return {s.strip() for s in re.split("[,;]", clean) if s.strip()}
+
+    ambiguous = {}
+    for row, head, vi in db.execute("SELECT id,head,vi FROM senses WHERE pos='n'"):
+        labels = [options(line) for line in vi.splitlines()]
+        if head.isalpha() and len(labels) > 1:
+            ambiguous[head] = row, labels, [collections.Counter() for _ in labels]
+    forms = collections.defaultdict(set)
+    for name, inflected in db.execute("SELECT head,word FROM forms JOIN senses ON id=sense "
+                                      "WHERE NOT exact"):
+        forms[name].add(inflected)
+    roots = {form: head for head, words in sorted(forms.items()) for form in words}
+    uses = collections.Counter()
+    total = 0
+    for name, vi, en in db.execute("SELECT head,vi,en FROM senses WHERE pos='n' AND paired"):
+        for label, gloss in zip(vi.splitlines(), en.splitlines()):
+            words = set(re.findall("[a-z]+", (name + " " + gloss).casefold()))
+            words.update({roots[w] for w in words if w in roots})
+            uses.update(words)
+            total += 1
+            # A compound or its gloss must name the noun and translate it with exactly one sense.
+            for part in words:
+                if part not in ambiguous:
+                    continue
+                _, labels, clues = ambiguous[part]
+                translation = " " + re.sub(r"[^\w]+", " ", label.casefold()) + " "
+                matches = [i for i, terms in enumerate(labels)
+                           if any(f" {term} " in translation for term in terms)]
+                if len(matches) == 1:
+                    clues[matches[0]].update(words - {part} - forms[part])
+    db.execute("ALTER TABLE senses ADD COLUMN cues TEXT")
+    for row, _, clues in ambiguous.values():
+        if not any(clues):
+            continue
+        shared = collections.Counter(w for sense in clues for w in sense)
+        lines = []
+        for sense in clues:
+            words = {w for w in sense if shared[w] == 1 and len(w) > 2 and
+                     (uses[w] < total / 50 or sense[w] > 1)}
+            lines.append(" ".join(sorted(words.union(*(forms[w] for w in words)))))
+        db.execute("UPDATE senses SET cues=? WHERE id=?", ("\n".join(lines), row))
+    # A precise phrase with a unique paired definition can fill gaps in a different headword.
+    db.execute("CREATE TABLE definitions(vi TEXT, pos TEXT, en TEXT, PRIMARY KEY(vi,pos)) WITHOUT ROWID")
+    definitions = {}
+    for pos, vi, en in db.execute("SELECT pos,vi,en FROM senses WHERE paired"):
+        for term, meaning in zip(vi.splitlines(), en.splitlines()):
+            if " " in term and not re.search("[,;()]", term):
+                key = term, pos
+                if definitions.setdefault(key, meaning) != meaning:
+                    definitions[key] = None
+    db.executemany("INSERT INTO definitions VALUES(?,?,?)",
+                   ((vi, pos, en) for (vi, pos), en in definitions.items() if en))
 
 
 def vocabulary(rows):
@@ -98,11 +157,30 @@ def build(source, acronyms, heteronyms, target):
                 db.executemany("INSERT INTO forms VALUES (?,?,?)",
                                ((f, i, f == head) for f in sorted(forms)))
             db.execute("CREATE INDEX lookup ON forms(word)")
+            context_index(db)
             with gzip.open(acronyms, "rt", encoding="utf-8") as lines:
                 rows = [line.rstrip("\n").split("\t") for line in lines]
             db.executemany("INSERT INTO acronyms VALUES (?,?,?,?,?,?,?,?,?)", rows)
             db.executemany("INSERT INTO fields VALUES (?,?)", vocabulary(rows))
             db.execute("CREATE INDEX letters ON acronyms(spelling)")
+            credits = (Path(__file__).resolve().parents[1] / "assets/credits.txt").read_text(encoding="utf-8")
+            db.execute("CREATE TABLE wiki_sources (title TEXT, url TEXT PRIMARY KEY) WITHOUT ROWID")
+            sources = {(title, "wiktionary") for title in unclear if title}
+            for spelling, *_, evidence, unit in rows:
+                for flag, site in ((2, "wiktionary"), (4, "wikipedia")):
+                    if int(evidence) & flag:
+                        sources.add((spelling, site))
+            db.executemany("INSERT INTO wiki_sources VALUES (?,?)",
+                           ((title, f"https://en.{site}.org/wiki/{quote(title, safe='')}")
+                            for title, site in sorted(sources)))
+            db.execute("CREATE TABLE credits (notice TEXT NOT NULL)")
+            db.execute("INSERT INTO credits VALUES (?)", (credits,))
+            # Upstream synthesizes this entry during export, after the JSONL stage.
+            notice = credits.split("\n\n", 1)[0].replace("\n", " ")
+            db.execute("INSERT INTO senses (id,head,pos,sound,vi,en,paired,frequency) "
+                       "VALUES (-1,'thichhoc','','',?,'',0,0)", (notice,))
+            db.executemany("INSERT INTO forms VALUES (?,-1,?)",
+                           [("thichhoc", 1), ("thichhoc-dict", 0), ("thichhoc.com", 0)])
             license_file = next(m for m in archive if m.name.endswith("/dict-en-vi/LICENSE-DATA"))
             (target.parent / "dict-LICENSE").write_bytes(archive.extractfile(license_file).read())
         db.close()

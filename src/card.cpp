@@ -1,7 +1,8 @@
 #include "card.h"
 #include "acronyms.h"
 #include "desktop/desktop.h"
-#include "meaning.h"
+#include "explanation.h"
+#include "terminology.h"
 #include <QApplication>
 #include <QPainter>
 #include <QRegularExpression>
@@ -9,18 +10,14 @@
 #include <QTextLayout>
 namespace glim {
 Lookup sample() {
-    Block b;
-    for (const auto& word : QStringLiteral("My conclusion should be watertight.").split(' '))
-        b.append(word, {});
-    const auto vi = Rendering::read("<a i=1>Kết luận</a> của tôi phải <a i=4>chặt chẽ</a> .");
-    return {interpret(b, vi, {{"watertight", "kín nước"}}).glosses.last(),
-            {"watertight",
-             "ˈwɔtɚˌtaɪt",
-             "adj",
-             "without flaws or loopholes",
-             {},
-             "kín nước; chống thấm; chặt chẽ; hoàn hảo (lý lẽ, hợp đồng)",
-             "kín nước"}};
+    static const Lookup example = [] {
+        Block block;
+        for (const auto& word : QStringLiteral("We sat on the bank of the river.").split(' '))
+            block.append(word, {});
+        const auto gloss = Terminology(block).offline(block).glosses.value(4);
+        return Lookup{gloss, explain(gloss)};
+    }();
+    return example;
 }
 namespace {
 struct Row {
@@ -48,17 +45,37 @@ QTextLayout::FormatRange underline(const Gloss& gloss, bool compact, const QColo
     return {int(gloss.before.size()) + first, end - first, focus};
 }
 } // namespace
-QImage Card::render(const Style& s, const Gloss& g, bool expanded, const Definition& entry,
-                    qreal ratio) {
+struct Card::Face {
+    QSize size;
+    QColor background, separator;
+    QRect divider;
+    int radius, padding;
+    QList<QPair<int, QSharedPointer<QTextLayout>>> layouts;
+
+    Face(const Style& style, const Gloss& gloss, bool expanded, const Definition& entry,
+         int availableWidth);
+    void paint(QPainter& painter) const;
+};
+
+Card::Face::Face(const Style& s, const Gloss& g, bool expanded, const Definition& entry,
+                 int availableWidth)
+    : background(s.background), separator(s.muted) {
     auto px = [&](double n) { return qRound(s.scale * n); };
     auto font = [&](int size, QFont::Weight weight) {
         QFont f(s.font);
         f.setPixelSize(px(size));
         f.setWeight(weight);
-        f.setHintingPreference(QFont::PreferNoHinting);
+        f.setHintingPreference(QFont::PreferVerticalHinting);
+        // An alpha surface can be copied to a display with a different subpixel order.
+        f.setStyleStrategy(QFont::NoSubpixelAntialias);
         return f;
     };
-    const int em = s.size, pad = px(em * .88), inner = px(s.width + (expanded ? 90 : 0)) - 2 * pad;
+    const int em = s.size;
+    padding = px(em);
+    int limit = px(s.width + (expanded ? 90 : 0));
+    if (availableWidth > 0)
+        limit = std::min(limit, std::max(availableWidth, 4 * padding));
+    const int inner = limit - 2 * padding;
     QList<Row> rows;
     auto add = [&](const QString& text, int size, QFont::Weight weight, QColor color, int gap) {
         if (!text.isEmpty())
@@ -67,16 +84,16 @@ QImage Card::render(const Style& s, const Gloss& g, bool expanded, const Definit
     const auto original = g.original.isEmpty() ? entry.original : g.original;
     const auto headline = g.contextual.isEmpty() ? original : g.contextual;
     const auto title = g.provisional && !original.isEmpty() ? "Gốc: " + original : headline;
-    // The meaning takes its full colour once the service has confirmed it.
-    add(title.isEmpty() ? QStringLiteral("…") : title, qRound(em * 1.3125), QFont::DemiBold,
-        g.draft ? mixed(s.accent, s.muted) : s.accent, 0);
+    const auto draft = mixed(s.accent, s.muted);
+    add(title.isEmpty() ? QStringLiteral("…") : title, qRound(em * 1.4), QFont::Bold,
+        g.draft && contrast(draft, s.background) >= minimumTextContrast ? draft : s.accent, 0);
     auto same = [](QString a, QString b) {
         static const QRegularExpression terminal(R"([.,;:!?]+$)");
         return a.simplified().remove(terminal).compare(b.simplified().remove(terminal),
                                                        Qt::CaseInsensitive) == 0;
     };
     if (!same(g.usage, headline))
-        add(g.usage, em, QFont::Medium, s.foreground, 1);
+        add(g.usage, em, QFont::Medium, s.foreground, 2);
     if (!sameLetters(g.expansion, headline))
         add(g.expansion, em - 2, QFont::Normal, s.foreground, 2);
     // A name that is the same in both languages needs a word of explanation.
@@ -88,7 +105,7 @@ QImage Card::render(const Style& s, const Gloss& g, bool expanded, const Definit
         add("Gốc: " + (original.isEmpty() ? QStringLiteral("…") : original), em - 2, QFont::Normal,
             s.foreground, 2);
     const int sourceRow = rows.size();
-    add(g.phrase.isEmpty() ? g.word : g.phrase, em - 2, QFont::Normal, s.muted, 4);
+    add(g.phrase.isEmpty() ? g.word : g.phrase, em - 2, QFont::Normal, s.muted, em / 2);
     int sentenceRow = -1;
     int rule = -1;
     if (expanded) {
@@ -99,12 +116,12 @@ QImage Card::render(const Style& s, const Gloss& g, bool expanded, const Definit
             // The pronunciation belongs to the form that the dictionary lists.
             if (!entry.head.isEmpty() && entry.head.compare(detail, Qt::CaseInsensitive) != 0)
                 detail = entry.head;
-            if (!entry.type.isEmpty())
-                detail += "   " + entry.type;
+            if (const auto label = partLabel(g, entry); !label.isEmpty())
+                detail += QChar::Nbsp + label;
         }
         if (!entry.sound.isEmpty())
             detail += "   /" + entry.sound + "/";
-        add(detail, em, QFont::DemiBold, s.foreground, 20);
+        add(detail, em, QFont::DemiBold, s.foreground, em + 6);
         add(g.note, em - 1, QFont::Normal, s.foreground, 5);
         // A dictionary entry for the letters of an acronym is about another word.
         if (g.expansion.isEmpty()) {
@@ -125,12 +142,11 @@ QImage Card::render(const Style& s, const Gloss& g, bool expanded, const Definit
     for (const auto& row : rows)
         width = std::max(width, qCeil(QFontMetricsF(row.font).horizontalAdvance(row.text)));
     width = std::min(inner, std::max(px(expanded ? 194 : 112), width + px(6)));
-    int outer = width + 2 * pad, y = px(.60 * em), lineY = 0;
-    QList<QPair<int, QSharedPointer<QTextLayout>>> layouts;
+    int outer = width + 2 * padding, y = px(.68 * em), lineY = 0;
     for (int i = 0; i < rows.size(); ++i) {
         const auto& row = rows[i];
         if (i == rule)
-            lineY = y + px(10);
+            lineY = y + px(em / 2 + 3);
         y += row.gap;
         auto layout = QSharedPointer<QTextLayout>::create(row.text, row.font);
         QTextOption option;
@@ -156,21 +172,33 @@ QImage Card::render(const Style& s, const Gloss& g, bool expanded, const Definit
         layouts.append({y, layout});
         y += h;
     }
-    int height = y + px(.60 * em);
-    QImage out(QSize(qCeil(outer * ratio), qCeil(height * ratio)), QImage::Format_ARGB32_Premultiplied);
+    size = {outer, y + px(.8 * em)};
+    radius = px(em * .32);
+    if (lineY) {
+        separator.setAlphaF(.24);
+        divider = {padding, lineY, width, px(1)};
+    }
+}
+
+void Card::Face::paint(QPainter& p) const {
+    p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(background);
+    p.drawRoundedRect(QRectF(QPointF(), size), radius, radius);
+    if (!divider.isEmpty())
+        p.fillRect(divider, separator);
+    for (const auto& [y, text] : layouts)
+        text->draw(&p, {qreal(padding), qreal(y)});
+}
+
+QImage Card::render(const Style& s, const Gloss& g, bool expanded, const Definition& entry, qreal ratio,
+                    int availableWidth) {
+    const Face layout(s, g, expanded, entry, availableWidth);
+    QImage out(layout.size * ratio, QImage::Format_ARGB32_Premultiplied);
     out.setDevicePixelRatio(ratio);
     out.fill(Qt::transparent);
-    QPainter p(&out);
-    p.setRenderHint(QPainter::Antialiasing);
-    QColor edge = s.muted;
-    edge.setAlpha(90);
-    p.setPen(QPen(edge, 1));
-    p.setBrush(s.background);
-    p.drawRoundedRect(QRectF(.5, .5, outer - 1, height - 1), px(9), px(9));
-    if (lineY)
-        p.drawLine(pad, lineY, outer - pad, lineY);
-    for (auto& pair : layouts)
-        pair.second->draw(&p, {qreal(pad), qreal(pair.first)});
+    QPainter painter(&out);
+    layout.paint(painter);
     return out;
 }
 Card::Card(QWidget* parent)
@@ -183,8 +211,24 @@ Card::Card(QWidget* parent)
     setAttribute(Qt::WA_TransparentForMouseEvents);
     setFocusPolicy(Qt::NoFocus);
 }
+Card::~Card() = default;
+
+void Card::paint(QPainter& painter) const {
+    if (!face)
+        return;
+    painter.save();
+    if (size() != face->size) {
+        const auto factor =
+            std::min(qreal(width()) / face->size.width(), qreal(height()) / face->size.height());
+        painter.scale(factor, factor);
+    }
+    face->paint(painter);
+    painter.restore();
+}
+
 void Card::paintEvent(QPaintEvent*) {
-    QPainter(this).drawImage(0, 0, face);
+    QPainter painter(this);
+    paint(painter);
 }
 void Card::hideEvent(QHideEvent*) {
     if (covering)
@@ -196,13 +240,9 @@ void Card::present(const Style& s, const Gloss& g, bool expanded, const Definiti
     auto screen = QGuiApplication::screenAt(pos);
     if (!screen)
         screen = QGuiApplication::primaryScreen();
-    auto bounds = screen->geometry().adjusted(8, 8, -8, -8);
-    face = render(s, g, expanded, entry, screen->devicePixelRatio());
-    auto extent = face.deviceIndependentSize().toSize();
-    extent.scale(extent.boundedTo(bounds.size()), Qt::KeepAspectRatio);
-    if (extent != face.deviceIndependentSize().toSize())
-        face = face.scaled(extent * screen->devicePixelRatio(), Qt::KeepAspectRatio,
-                           Qt::SmoothTransformation);
+    auto bounds = screen->availableGeometry().adjusted(8, 8, -8, -8);
+    face = std::make_unique<Face>(s, g, expanded, entry, bounds.width());
+    const auto extent = face->size.scaled(face->size.boundedTo(bounds.size()), Qt::KeepAspectRatio);
     setFixedSize(extent);
     const int margin = qRound(s.margin * s.scale);
     int above = pos.y() - height() - margin, below = pos.y() + margin + 6;

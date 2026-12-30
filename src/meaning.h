@@ -1,5 +1,5 @@
 #pragma once
-#include "dialogue.h"
+#include "phrases.h"
 #include <QHash>
 
 namespace glim {
@@ -11,7 +11,7 @@ struct Rendering {
     // Another opinion on the source, if there is one. It corrects marks that slipped.
     QVector<int> located;
     static Rendering read(const QString& markup);
-    void replace(int index, const QString& meaning);
+    void replace(int index, const QString& meaning, int count = -1);
 };
 // Articles, pronouns, prepositions and auxiliaries, which often vanish in Vietnamese.
 bool isParticle(const QString& key);
@@ -19,5 +19,9 @@ bool isParticle(const QString& key);
 QStringList contentWords(const QString& text);
 bool endsSentence(const QString& word);
 QString markup(const Block& block, const QHash<int, QString>& replacements = {});
-Page interpret(const Block& block, const Rendering& vi, const QHash<QString, QString>& bases);
+Page interpret(const Block& block, const Rendering& vi, const QHash<QString, QString>& bases,
+               const QVector<Cue>& cues);
+inline Page interpret(const Block& block, const Rendering& vi, const QHash<QString, QString>& bases) {
+    return interpret(block, vi, bases, phrases(block));
+}
 } // namespace glim
