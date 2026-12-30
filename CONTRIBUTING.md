@@ -39,7 +39,7 @@ Every desktop has its own way to hide the pointer and the keys from other progra
 - Changed something for one desktop? Say which desktop and version you tried it on. The [desktop tests](tests/desktops) run on GitHub for the ones you don't have.
 - Something visible changed? Add a before and an after picture. If it's the card, [record the demo again](GUIDE.md#development) too.
 
-## Promises to keep
+## What shouldn't change
 
 - **Nothing happens until the key is held**, unless someone turned on **Read in advance** for that app.
 - **Pictures of the screen never leave the computer.** Text only goes to Google while **Use Google Translate** is on.

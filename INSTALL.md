@@ -2,7 +2,7 @@
 
 Set this up once and your package manager picks up new releases. Quit Glim before updating, then open it again. Your settings live outside the installation folder.
 
-Glim's packages come from [sweethome](https://github.com/clover1417/sweethome), the one repository all my apps share. Add it once and the others are an install away too, if you ever get curious. The package is called `glim-dictionary` everywhere, and there's a story behind that [under Linux](#linux).
+Glim's packages come from [sweethome](https://github.com/clover1417/sweethome), the package repository for all my apps. The package is called `glim-dictionary` everywhere, because [`glim` was taken](#linux).
 
 If you prefer a [direct download](https://github.com/clover1417/glim/releases/latest), replace the previous installation when you update. To hear about new builds, choose **Watch > Custom > Releases** at the top of [this repository](https://github.com/clover1417/glim).
 
@@ -36,7 +36,7 @@ Glim needs permission to read the window under your pointer. In **System Setting
 
 ## Linux
 
-The package and terminal command are `glim-dictionary`. I wanted `glim`, but Arch already has [a different application](https://archlinux.org/packages/extra/x86_64/glim/) under that name, and it was there first. In your application menu it's still plain **Glim**.
+The package and terminal command are `glim-dictionary`. Arch already has [a different application](https://archlinux.org/packages/extra/x86_64/glim/) called `glim`. In your application menu it's still **Glim**.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/clover1417/sweethome/main/setup.sh | sudo bash

@@ -90,7 +90,7 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build
-      - name: Package Glim.app and test the extracted download
+      - name: Package Glim.app
         run: |
           bash tools/macos.sh build dist "$RUNNER_TEMP/kde"
           bash tests/mac-bundle.sh dist/Glim-macOS-*.zip
@@ -100,7 +100,7 @@ jobs:
           path: dist/Glim-macOS-*.zip
           if-no-files-found: error
           compression-level: 0
-      - name: Capture a live window through ScreenCaptureKit and verify pixels and OCR
+      - name: Screen capture
         if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: build/glim-mac-capture "$RUNNER_TEMP/screen-capture.png"
@@ -373,7 +373,7 @@ jobs:
             loader=$(patchelf --print-interpreter build/glim-test-$tool)
             patchelf --set-interpreter "/opt/glim/lib/${loader##*/}" --force-rpath --set-rpath /opt/glim/lib tools-for-tests/glim-test-$tool
           done
-      - name: Run the distribution on a baseline x86-64 CPU
+      - name: Old x86-64 CPU
         shell: bash
         run: |
           tar -xJf dist/glim-linux-x86_64.tar.xz -C / opt

@@ -26,6 +26,8 @@ The recording at the top does it with *bank*, once with money and once with a ri
 
 ## Get Glim
 
+There's no release in this repository yet, so these links go nowhere for now. [Building it yourself](CONTRIBUTING.md#get-it-running) works.
+
 | System | Download | Updates |
 | --- | --- | --- |
 | Windows | [x64](https://github.com/clover1417/glim/releases/latest/download/Glim-Windows-x64.zip) · [ARM64](https://github.com/clover1417/glim/releases/latest/download/Glim-Windows-arm64.zip) | [Scoop](INSTALL.md#windows) |

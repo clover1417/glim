@@ -1,18 +1,7 @@
 # Security
 
-Glim looks at your screen when you hold its key. If it ever sees, keeps or sends more than it should, please tell me privately first: open the **Security** tab of this repository and choose **Report a vulnerability**. Only you and I can see it.
+Glim reads your screen while you hold its key. Please report it privately if it does that at any other time, if text leaves the computer while **Use Google Translate** is off, or if a picture of the screen leaves it at all. The same goes for a page or document that makes Glim run something, and for an update that gets accepted without the right signature.
 
-Say what happened, how to make it happen again, and the versions of Glim and your system. Crop or blur anything private in your screenshots.
+To report: **Security** tab, **Report a vulnerability**. Tell me the steps and which versions of Glim and your system you have, and crop anything private out of the screenshots.
 
-## What I want to hear about right away
-
-- Glim reads the screen when nobody asked it to.
-- Text leaves the computer while **Use Google Translate** is off, or a picture of the screen leaves it at all.
-- A web page, picture or document makes Glim run something.
-- An update is accepted without the right signature.
-
-A wrong translation is a normal [issue](https://github.com/clover1417/glim/issues), and a very welcome one. Send the whole sentence.
-
-## Which version gets fixed
-
-The newest one. A fix goes out as a new release, and your package manager brings it to you. I'll credit you in the release notes unless you'd rather not.
+Fixes go into the next release. Wrong translations aren't a security problem, so those go in the normal [issues](https://github.com/clover1417/glim/issues), with the whole sentence.

@@ -26,7 +26,7 @@ jobs:
           find tools tests -name '*.sh' -print0 | xargs -0 -n1 bash -n
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           "$(go env GOPATH)/bin/actionlint" -shellcheck=""
-      - name: Check release identity
+      - name: Check version
         if: github.event_name == 'push'
         run: python3 -B tools/handoff.py --check-tag "$GITHUB_REF_NAME"
   desktops:
@@ -46,7 +46,7 @@ jobs:
           pattern: '{Glim-Linux,Glim-Linux-arm64,Glim-macOS-ARM64,Glim-macOS-X64,delivery-windows,delivery-windows-arm}'
           merge-multiple: true
           path: downloads
-      - name: Assemble the tested packages without signing
+      - name: Collect packages
         shell: bash
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
