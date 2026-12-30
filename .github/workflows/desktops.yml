@@ -232,6 +232,10 @@ jobs:
             $policy = 'HKCU:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
             New-Item -Path $policy -Force | Out-Null
             Set-ItemProperty -Path $policy -Name DisablePrivacyExperience -Type DWord -Value 1
+            # Closing it lets the sign-in finish, and then the image opens a WSL updater on top of everything.
+            $wsl = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
+            New-Item -Path $wsl -Force | Out-Null
+            Set-ItemProperty -Path $wsl -Name Debugger -Value "$env:SystemRoot\System32\systray.exe"
             Get-Process UserOOBEBroker, WWAHost, SystemPropertiesPerformance, wsl -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 2
             (New-Object -ComObject WScript.Shell).SendKeys('{ESC}')
