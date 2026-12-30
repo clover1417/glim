@@ -42,7 +42,7 @@ The package and terminal command are `glim-dictionary`. I wanted `glim`, but Arc
 curl -fsSL https://raw.githubusercontent.com/clover1417/sweethome/main/setup.sh | sudo bash
 ```
 
-That adds the repository and its signing key for apt, dnf, zypper or pacman, on x86-64 and ARM64. It installs nothing by itself. The only key it accepts is `7D2E A9B1 09AA 2F88 BCB8 A5CC 8DA9 979C 3F77 576C`, and [sweethome's page](https://github.com/clover1417/sweethome#moving-in-on-linux) explains what the script does before you hand it your root password.
+That adds the repository and its signing key for apt, dnf, zypper or pacman, on x86-64 and ARM64. It installs nothing by itself. The only key it accepts is `7D2E A9B1 09AA 2F88 BCB8 A5CC 8DA9 979C 3F77 576C`, and [sweethome's page](https://github.com/clover1417/sweethome#linux) explains what the script does before you hand it your root password.
 
 | System | Install | Update |
 | --- | --- | --- |

@@ -18,11 +18,11 @@ You're halfway through an argument somebody wrote on the internet, and it's a go
 
 So now there's a raincoat in the courtroom.
 
-The annoying part is that the dictionary isn't wrong. *Kín nước* is exactly what you want to hear about a raincoat, or a boat, or a lunch box with soup in it. It just never saw the sentence. It got one word, alone, with no idea where you'd found it, and it did its best.
+The annoying part is that the dictionary isn't wrong. *Kín nước* is exactly what you want to hear about a raincoat, or a boat, or a lunch box with soup in it. It only got the one word, and the meaning was in the rest of the sentence.
 
-Glim looks up English words in Vietnamese, and it reads the sentence first. Point at *watertight* and hold **Alt**, and you'll see **chặt chẽ** beside the word, which is what you'd say about an argument with no holes in it. Let go and keep reading. You're still on the same line, nobody opened a new tab, and the raincoat has left the building.
+Glim looks up English words in Vietnamese, and it reads the sentence first. Point at *watertight* and hold **Alt**, and you'll see **chặt chẽ** beside the word, which is what you'd say about an argument with no holes in it. Let go of the key and keep reading, you're still on the same line.
 
-That's *bank* in the picture up there, once with money and once with a river, because every dictionary has to face the bank question sooner or later.
+The recording at the top does it with *bank*, once with money and once with a river.
 
 ## Get Glim
 
@@ -34,42 +34,38 @@ That's *bank* in the picture up there, once with money and once with a river, be
 | Arch, CachyOS | [Signed repository](INSTALL.md#linux) | [pacman](INSTALL.md#linux) |
 | Fedora, openSUSE | [Signed repository](INSTALL.md#linux) | [DNF or Zypper](INSTALL.md#linux) |
 
-On Windows, extract the ZIP and open `Glim\bin\glimw.exe`. On a Mac, move **Glim.app** to Applications. The Mac builds are experimental and have no Apple notarization, so the first time you open it your Mac will have some questions. The answers are under [first launch and screen permissions](INSTALL.md#macos).
+On Windows, extract the ZIP and open `Glim\bin\glimw.exe`. On a Mac, move **Glim.app** to Applications. The Mac builds are experimental and aren't notarized by Apple, so the first launch takes a few extra steps. They're under [first launch and screen permissions](INSTALL.md#macos).
 
-On Linux, open **Glim** from the application menu or run `glim-dictionary gui`. Every Linux desktop has its own opinion about who gets to look at the screen, so there are [desktop notes](INSTALL.md#desktop-notes) for Wayland, XWayland and X11.
+On Linux, open **Glim** from the application menu or run `glim-dictionary gui`. Reading the screen works differently on each Linux desktop, so check the [desktop notes](INSTALL.md#desktop-notes) for Wayland, XWayland and X11.
 
 ## Try it
 
-Open Glim and switch on **Enable lookup**. That's the whole setup.
+Open Glim and switch on **Enable lookup**. Then point at a word anywhere on the screen and hold **Alt**, or **Option** on a Mac.
 
-Now go and point at something you could never look up before. Glim reads what's on the screen, so it doesn't matter whether you can select the text. A line of dialogue in a game, two seconds before the character says something else. A scanned page in a PDF that's really just a photograph of a book, pretending. Point at the word, hold **Alt**, and there it is. On a Mac, hold **Option** instead of Alt.
+Glim reads what's on the screen, so the text doesn't have to be selectable. It works on a line of dialogue in a game, and on an old PDF where every page is really a scanned photo.
 
-Most of the time the first line is all you need, and you let go and forget Glim was there. But sometimes it says something surprising, and you want to know how it got that idea. Keep holding the key and press **F6**, and it shows you its work: the sentence it read, the part of speech, and a definition and pronunciation when it has them. **F8** copies the whole screen with the card on it, for when you need to show somebody.
+Most of the time the first line is all you need. When the answer surprises you, keep holding the key and press **F6**. That shows the sentence Glim read, the part of speech, and a definition and pronunciation when it has them. **F8** copies the whole screen with the card on it, if you want to show somebody.
 
-And if Alt already does something in your game, like throwing a grenade, change the shortcut just for that game under **Applications**. You can also pause Glim in individual apps.
+If Alt already does something in your game, like throwing a grenade, you can change the shortcut for that game under **Applications**, or pause Glim there completely.
 
 ## What leaves your computer?
 
-A program that reads your screen should answer this one before you have to ask.
-
-Screenshots stay on your computer. Glim reads the text and translates it right here first. After that, **Use Google Translate** sends the English text to Google for a second translation, and you should know that this one is on by default. Turn it off under **Lookup** and Glim works entirely offline.
+Screenshots stay on your computer. Glim reads the text and translates it locally first. After that, **Use Google Translate** sends the English text to Google for a second translation, and this one is on by default. Turn it off under **Lookup** and Glim works entirely offline.
 
 **Read in advance** is off by default. If you turn it on for an app, Glim can read subtitles or the text near the pointer before you press a key, so the answer is ready when you are. The same Google Translate setting applies there too.
 
 ## When a word comes out wrong
 
-It will. English has a lot of words, and some of them are only pretending to mean what they mean.
+It will happen. The repository keeps [53 sentences that are easy to misread](tests/idioms.tsv), and I test Glim on all of them. Working offline, it gets 40 of them right. I haven't found a good way to fix the other thirteen yet.
 
-The repository keeps [53 sentences that are easy to misread](tests/idioms.tsv), and I test Glim on all of them. Working offline, it gives the expected word in 40. The other thirteen are sitting there, looking at me, waiting for a better idea.
+If you find another one, please [report it](https://github.com/clover1417/glim/issues). Include the whole sentence, the word you pointed at, and what you expected in Vietnamese. A short example you're comfortable sharing is enough.
 
-If you catch one, please [report the lookup](https://github.com/clover1417/glim/issues). One word on its own is hard to diagnose, and you've just read a whole page about why. So include the sentence, the word you pointed at, and what you expected in Vietnamese. A short example you're comfortable sharing is enough.
+## Helping out
 
-## Working on Glim
-
-If you'd like to help, start with [how to help](CONTRIBUTING.md). Everything else is one step further in: [Build, settings and desktop integration](GUIDE.md) · [What changed](CHANGELOG.md) · [Publishing an update](RELEASING.md) · [Windows desktop tests](tests/desktops/WINDOWS.md)
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). There's also [Build, settings and desktop integration](GUIDE.md) · [What changed](CHANGELOG.md) · [Publishing an update](RELEASING.md) · [Windows desktop tests](tests/desktops/WINDOWS.md)
 
 ## License
 
-[GPL 3 or later](LICENSE). Use it, take it apart, change it. If you pass your version on, pass on its source too.
+[GPL 3 or later](LICENSE). You can change it, and if you pass your version on, pass on its source too.
 
 The dictionary, the models and the libraries come from other people and keep [their own licenses](NOTICE.md).
