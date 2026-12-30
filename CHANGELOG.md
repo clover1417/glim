@@ -3,6 +3,7 @@
 ## 0.4.2
 
 - Right after the first install, some linux panels showed a pink and black square in the tray until you logged in again. The icon is there from the start now.
+- The arm64 linux package was missing the part that draws svg icons. It's in there now.
 
 ## 0.4.1
 

@@ -4,7 +4,7 @@ set -e
 . /etc/os-release
 case " $ID $ID_LIKE " in
 *" arch "*)
-    libraries="python gcc cmake ninja ccache pkgconf wayland wayland-protocols qt6-base qt6-declarative qt6-wayland
+    libraries="python gcc cmake ninja ccache pkgconf wayland wayland-protocols qt6-base qt6-declarative qt6-svg qt6-wayland
         kglobalaccel kguiaddons kstatusnotifieritem kirigami qqc2-desktop-style layer-shell-qt tesseract
         tesseract-data-eng libxcb xcb-util-keysyms xcb-util-wm libxkbcommon"
     portable="patchelf breeze-icons noto-fonts licenses"
@@ -34,13 +34,15 @@ case " $ID $ID_LIKE " in
         kwin-wayland kwin-common gnome-shell sway"
     install="apt-get install -y --no-install-recommends"
     apt-get update
+    # Older releases ship the SVG plugins with the library.
+    ! apt-cache show qt6-svg-plugins > /dev/null 2>&1 || libraries="$libraries qt6-svg-plugins"
     # The X11 session of Plasma, where it still exists.
     ! apt-cache show kwin-x11 > /dev/null 2>&1 || desktops="$desktops kwin-x11"
     ! apt-cache show labwc > /dev/null 2>&1 || desktops="$desktops labwc"
     ;;
 *" fedora "*)
     libraries="python3 git gcc-c++ cmake ninja-build ccache pkgconf-pkg-config wayland-devel qt6-qtbase-devel
-        qt6-qtdeclarative-devel qt6-qtwayland kf6-kglobalaccel-devel kf6-kguiaddons-devel
+        qt6-qtdeclarative-devel qt6-qtsvg qt6-qtwayland kf6-kglobalaccel-devel kf6-kguiaddons-devel
         kf6-kstatusnotifieritem-devel kf6-kirigami-devel kf6-qqc2-desktop-style
         layer-shell-qt-devel tesseract-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel"
     desktops="python3 python3-dbusmock dejavu-serif-fonts google-noto-sans-fonts dbus-daemon mesa-dri-drivers
@@ -51,7 +53,7 @@ case " $ID $ID_LIKE " in
     ;;
 *" opensuse"*)
     libraries="python3 git gcc-c++ cmake ninja ccache pkgconf gzip tar wayland-devel qt6-base-devel qt6-declarative-devel
-        qt6-wayland qt6-declarative-tools qt6-sql-sqlite kf6-kglobalaccel-devel kf6-kguiaddons-devel
+        libQt6Svg6 qt6-wayland qt6-declarative-tools qt6-sql-sqlite kf6-kglobalaccel-devel kf6-kguiaddons-devel
         kf6-kstatusnotifieritem-devel kf6-kirigami-devel kf6-qqc2-desktop-style
         layer-shell-qt6-devel tesseract-ocr-devel libxcb-devel xcb-util-keysyms-devel libxkbcommon-devel
         libcurl-devel"

@@ -62,6 +62,10 @@ for plugin in platforms/libqxcb.so platforms/libqwayland.so platforms/libqwaylan
     mkdir -p "$root/plugins/$(dirname "$plugin")"
     cp -rL "$plugins/$plugin" "$root/plugins/$(dirname "$plugin")"
 done
+if [ ! -e "$root/plugins/iconengines/libqsvgicon.so" ]; then
+    echo 'Install the Qt SVG plugins. Without them Glim has no icon.' >&2
+    exit 1
+fi
 "$(qmake6 -query QT_INSTALL_LIBEXECS)/qmlimportscanner" -rootPath "$source/ui" "$source/tools/style" -importPath "$modules" |
     python3 -c 'import json, sys; print("\n".join({m["path"] for m in json.load(sys.stdin) if m.get("path")}))' |
     while read -r module; do
