@@ -1,6 +1,6 @@
 # What changed
 
-## Not released yet
+## 0.4.0
 
 - An adjective can now follow the noun it describes. A *watertight* argument is **chặt chẽ**, and a watertight hull is still **kín nước**.
 - *Yesterday*, *today*, *tonight* and *tomorrow* no longer stick to the noun before them. In *at the bank yesterday*, the card underlines **bank** and leaves the day alone.
