@@ -10,7 +10,7 @@ English words in Vietnamese, without the raincoat.
 
 [Download glim](https://github.com/clover1417/glim/releases/latest) · [Install with updates](INSTALL.md) · [Report a problem](https://github.com/clover1417/glim/issues)
 
-![Glim shows ngân hàng for the bank where she deposited cash, then bờ for the bank of the river, with the definition and the whole sentence in Vietnamese](docs/demo.gif)
+![glim shows ngân hàng for the bank where she deposited cash, then bờ for the bank of the river, with the definition and the whole sentence in Vietnamese](docs/demo.gif)
 
 </div>
 
@@ -24,12 +24,10 @@ In the recording at the top it does the same with *bank*, first the one with you
 
 ## Get glim
 
-There's no release in this repository yet, so these links don't go anywhere for now. In the meantime you can [build it yourself](CONTRIBUTING.md#get-it-running).
-
 | System | Download | Updates |
 | --- | --- | --- |
-| windows | [x64](https://github.com/clover1417/glim/releases/latest/download/Glim-Windows-x64.zip) · [ARM64](https://github.com/clover1417/glim/releases/latest/download/Glim-Windows-arm64.zip) | [scoop](INSTALL.md#windows) |
-| macOS 14+ | [Apple silicon](https://github.com/clover1417/glim/releases/latest/download/Glim-macOS-arm64.zip) · [intel](https://github.com/clover1417/glim/releases/latest/download/Glim-macOS-x86_64.zip) | [homebrew](INSTALL.md#macos) |
+| windows | [x64](https://github.com/clover1417/glim/releases/latest/download/Glim-Windows-x64.zip) · [arm64](https://github.com/clover1417/glim/releases/latest/download/Glim-Windows-arm64.zip) | [scoop](INSTALL.md#windows) |
+| macOS 14+ | [apple silicon](https://github.com/clover1417/glim/releases/latest/download/Glim-macOS-arm64.zip) · [intel](https://github.com/clover1417/glim/releases/latest/download/Glim-macOS-x86_64.zip) | [homebrew](INSTALL.md#macos) |
 | debian, ubuntu, mint | [amd64](https://github.com/clover1417/glim/releases/latest/download/glim-dictionary_amd64.deb) · [arm64](https://github.com/clover1417/glim/releases/latest/download/glim-dictionary_arm64.deb) | [apt](INSTALL.md#linux) |
 | arch, cachyos | [Signed repository](INSTALL.md#linux) | [pacman](INSTALL.md#linux) |
 | fedora, opensuse | [Signed repository](INSTALL.md#linux) | [dnf or zypper](INSTALL.md#linux) |
@@ -56,7 +54,7 @@ And if Alt already does something in your game, like throwing a grenade, you can
 
 ## What leaves your computer?
 
-The screenshots stay on your computer. Glim reads the text and translates it locally first, but after that **Use Google Translate** sends the English text to google for a second translation, and this one is on by default! So if you want glim to work entirely offline, turn it off under **Lookup**.
+The screenshots stay on your computer. glim reads the text and translates it locally first, but after that **Use Google Translate** sends the English text to google for a second translation, and this one is on by default! So if you want glim to work entirely offline, turn it off under **Lookup**.
 
 **Read in advance** is off by default. When you turn it on for an app, glim can read subtitles or the text near the pointer before you press a key, so you don't have to wait for the answer. The google translate setting counts there too.
 
@@ -68,7 +66,7 @@ So if you find another one, please [report it](https://github.com/clover1417/gli
 
 ## Helping out
 
-Start with [CONTRIBUTING.md](CONTRIBUTING.md). There's also [Build, settings and desktop integration](GUIDE.md) · [What changed](CHANGELOG.md) · [Publishing an update](RELEASING.md) · [Windows desktop tests](tests/desktops/WINDOWS.md)
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). There's also [Build, settings and desktop integration](GUIDE.md) · [What changed](CHANGELOG.md) · [Publishing an update](RELEASING.md) · [windows desktop tests](tests/desktops/WINDOWS.md)
 
 ## License
 
