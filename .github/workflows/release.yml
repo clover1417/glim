@@ -58,10 +58,10 @@ jobs:
           sha256sum -c SHA256SUMS
           # This isolated runner is testing unsigned packages before the publisher signs them.
           rpm --nosignature -i ./*.x86_64.rpm
-          glim-dictionary --help
-          rpm -e glim-dictionary
+          glim-dict --help
+          rpm -e glim-dict
           pacman -U --noconfirm ./*-x86_64.pkg.tar.zst
-          glim-dictionary --help
+          glim-dict --help
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.event_name == 'push'
         with:

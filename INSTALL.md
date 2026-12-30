@@ -2,7 +2,7 @@
 
 Set this up once and your package manager picks up new releases. Quit glim before updating, then open it again. Your settings live outside the installation folder.
 
-Glim's packages come from [sweethome](https://github.com/clover1417/sweethome), the package repository for all my apps. The package is called `glim-dictionary` everywhere, because [`glim` was taken](#linux).
+Glim's packages come from [sweethome](https://github.com/clover1417/sweethome), the package repository for all my apps. The package is called `glim-dict` everywhere, because [`glim` was taken](#linux).
 
 If you prefer a [direct download](https://github.com/clover1417/glim/releases/latest), replace the previous installation when you update. To hear about new builds, choose **Watch > Custom > Releases** at the top of [this repository](https://github.com/clover1417/glim).
 
@@ -12,10 +12,10 @@ With [scoop](https://scoop.sh/) installed, run this in powershell:
 
 ```powershell
 scoop bucket add sweethome https://github.com/clover1417/sweethome
-scoop install sweethome/glim-dictionary
+scoop install sweethome/glim-dict
 ```
 
-Open **Glim** from Start. To get the latest release, run `scoop update` to refresh the bucket, then `scoop update glim-dictionary`.
+Open **Glim** from Start. To get the latest release, run `scoop update` to refresh the bucket, then `scoop update glim-dict`.
 
 For the portable version, extract the entire windows ZIP and open `Glim\bin\glimw.exe`. Keep the surrounding folders with it. Choose x64 for intel and AMD PCs, or ARM64 for windows on Arm.
 
@@ -24,10 +24,10 @@ For the portable version, extract the entire windows ZIP and open `Glim\bin\glim
 You need macOS 14 or later, on apple silicon or intel. With [homebrew](https://brew.sh/), run:
 
 ```sh
-brew tap clover1417/sweethome https://github.com/clover1417/sweethome && brew install --cask glim-dictionary
+brew tap clover1417/sweethome https://github.com/clover1417/sweethome && brew install --cask glim-dict
 ```
 
-Run `brew update` and then `brew upgrade --cask glim-dictionary`. For a direct install, unzip the mac download and drag **Glim.app** into Applications.
+Run `brew update` and then `brew upgrade --cask glim-dict`. For a direct install, unzip the mac download and drag **Glim.app** into Applications.
 
 These builds are ad hoc signed and have no apple notarization. macOS may block the first launch. [Apple explains the warning and the options for opening a trusted download.](https://support.apple.com/en-us/102445)
 
@@ -35,10 +35,10 @@ Glim needs permission to read the window under your pointer. In **System Setting
 
 ## Linux
 
-The package and terminal command are `glim-dictionary`. Arch already has [a different application](https://archlinux.org/packages/extra/x86_64/glim/) called `glim`. In your application menu it's still **Glim**.
+The package and terminal command are `glim-dict`. Arch already has [a different application](https://archlinux.org/packages/extra/x86_64/glim/) called `glim`. In your application menu it's still **Glim**.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/clover1417/sweethome/main/setup.sh | sudo bash -s glim-dictionary
+curl -fsSL https://raw.githubusercontent.com/clover1417/sweethome/main/setup.sh | sudo bash -s glim-dict
 ```
 
 That adds the repository and its signing key for apt, dnf, zypper or pacman, on x86-64 and ARM64, and then installs glim from it. The only key it accepts is `7D2E A9B1 09AA 2F88 BCB8 A5CC 8DA9 979C 3F77 576C`, and [sweethome's page](https://github.com/clover1417/sweethome#linux) explains what the script does before you hand it your root password.
@@ -47,10 +47,10 @@ From then on it's a normal package, so the usual commands work:
 
 | System | Install | Update |
 | --- | --- | --- |
-| debian, ubuntu, mint | `sudo apt install glim-dictionary` | `sudo apt update && sudo apt upgrade` |
-| fedora | `sudo dnf install glim-dictionary` | `sudo dnf upgrade` |
-| opensuse | `sudo zypper install glim-dictionary` | `sudo zypper update` |
-| arch, cachyos | `sudo pacman -Syu glim-dictionary` | `sudo pacman -Syu` |
+| debian, ubuntu, mint | `sudo apt install glim-dict` | `sudo apt update && sudo apt upgrade` |
+| fedora | `sudo dnf install glim-dict` | `sudo dnf upgrade` |
+| opensuse | `sudo zypper install glim-dict` | `sudo zypper update` |
+| arch, cachyos | `sudo pacman -Syu glim-dict` | `sudo pacman -Syu` |
 
 APT has to be 2.4 or newer.
 

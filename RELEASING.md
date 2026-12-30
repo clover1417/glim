@@ -8,15 +8,15 @@ This repository builds and tests every download and puts them in a draft release
 4. Merge it, then tag the commit. The tag has to match the version, and the commit can't have `[skip ci]` in its message, because then github skips the tag too.
 
    ```sh
-   git tag v0.4.0
-   git push origin v0.4.0
+   git tag v0.4.1
+   git push origin v0.4.1
    ```
 
 5. When that run is done there's a draft on the releases page. Read it and publish it.
 6. Tell sweethome to pick it up:
 
    ```sh
-   gh workflow run publish.yml -R clover1417/sweethome -f app=glim -f version=0.4.0
+   gh workflow run publish.yml -R clover1417/sweethome -f app=glim -f version=0.4.1
    ```
 
 It checks the files again and waits for your approval before it signs anything. If a step over there fails, see [its own page](https://github.com/clover1417/sweethome/blob/main/RELEASING.md).

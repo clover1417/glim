@@ -136,8 +136,8 @@ jobs:
       - name: ARM64 package and X11 desktop
         run: |
           bash tools/linux.sh build dist
-          dpkg -i dist/glim-dictionary_arm64.deb
-          glim-dictionary --help
+          dpkg -i dist/glim-dict_arm64.deb
+          glim-dict --help
           install -m 755 build/glim-test-* /opt/glim/bin
           timeout -k 5 260 sh tests/desktops/inside.sh /opt/glim lxqt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -430,14 +430,14 @@ jobs:
             -e GLIM_PICTURES=/glim/pictures "$IMAGE" sleep infinity
           docker exec system sh tests/desktops/packages.sh desktops
           if docker exec system sh -c 'command -v dpkg'; then
-            docker exec system sh -c 'dpkg -i parts/Glim-Linux/glim-dictionary_*.deb'
+            docker exec system sh -c 'dpkg -i parts/Glim-Linux/glim-dict_*.deb'
           else
             docker exec system sh -c 'tar -C / -xJf parts/Glim-Linux/glim-linux-*.tar.xz'
           fi
           docker exec system sh -c 'install -m 755 parts/test-tools/* /opt/glim/bin'
       - name: Desktops
         run: |
-          docker exec system glim-dictionary --help
+          docker exec system glim-dict --help
           bash tests/desktops/container.sh "${{ matrix.system }}" /opt/glim "$DESKTOPS"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() }}

@@ -130,7 +130,7 @@ done
 check_baseline "${binaries[@]}" "$root"/lib/*
 mkdir -p "$workspace/root/usr/bin" "$workspace/root/usr/share/applications" \
     "$workspace/root/usr/share/icons/hicolor/scalable/apps" "$workspace/root/usr/share/icons/hicolor/symbolic/apps"
-ln -s "$home/bin/glim" "$workspace/root/usr/bin/glim-dictionary"
+ln -s "$home/bin/glim" "$workspace/root/usr/bin/glim-dict"
 mv "$root/share/applications/glim.desktop" "$workspace/root/usr/share/applications"
 mv "$root/share/icons/hicolor/scalable/apps/"glim*.svg "$workspace/root/usr/share/icons/hicolor/scalable/apps"
 mv "$root/share/icons/hicolor/symbolic/apps/glim-symbolic.svg" "$workspace/root/usr/share/icons/hicolor/symbolic/apps"
@@ -140,7 +140,7 @@ XZ_DEFAULTS=${XZ_DEFAULTS:--T2} tar --owner=0 --group=0 -C "$workspace/root" -cJ
 if [ -n "$deb" ]; then
     mkdir "$workspace/control"
     cat > "$workspace/control/control" <<END
-Package: glim-dictionary
+Package: glim-dict
 Version: $version
 Architecture: $deb
 Maintainer: Glim <205713029+clover1417@users.noreply.github.com>
@@ -148,13 +148,16 @@ Homepage: https://github.com/clover1417/glim
 Installed-Size: $(du -sk "$workspace/root" | cut -f1)
 Section: education
 Priority: optional
+Provides: glim-dictionary
+Conflicts: glim-dictionary
+Replaces: glim-dictionary
 Description: English to Vietnamese screen dictionary
  Point at a word in any application and hold Alt.
 END
     tar --owner=0 --group=0 -C "$workspace/control" -czf "$workspace/control.tar.gz" control
     printf '2.0\n' > "$workspace/debian-binary"
-    (cd "$workspace" && ar rc "glim-dictionary_${deb}.deb" debian-binary control.tar.gz data.tar.xz)
-    mv "$workspace/glim-dictionary_${deb}.deb" "$folder/"
+    (cd "$workspace" && ar rc "glim-dict_${deb}.deb" debian-binary control.tar.gz data.tar.xz)
+    mv "$workspace/glim-dict_${deb}.deb" "$folder/"
 fi
 mv "$workspace/data.tar.xz" "$folder/glim-linux-$arch.tar.xz"
 du -sh "$folder"/glim*

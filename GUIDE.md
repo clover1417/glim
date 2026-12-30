@@ -40,7 +40,7 @@ This installs to `~/.local`. Set `PREFIX` for another place and `JOBS` for more 
 
 ### Portable linux packages
 
-Run `make portable` with podman or docker on the target architecture. It builds in a clean container and writes an archive and a debian package to `build/dist/`. The distributed terminal command is `glim-dictionary`. Both packages install under `/opt/glim` and include the matching loader, libraries and qt plugins. Use the debian package on debian, ubuntu and mint, or extract the archive at `/` on other distributions. Select the package for the CPU: x86-64 and ARM64 have separate binaries.
+Run `make portable` with podman or docker on the target architecture. It builds in a clean container and writes an archive and a debian package to `build/dist/`. The distributed terminal command is `glim-dict`. Both packages install under `/opt/glim` and include the matching loader, libraries and qt plugins. Use the debian package on debian, ubuntu and mint, or extract the archive at `/` on other distributions. Select the package for the CPU: x86-64 and ARM64 have separate binaries.
 
 An ordinary `make install` uses the host toolchain and system libraries. Some distributions build even the C startup files and loader for newer CPUs. For distribution, the x86-64 container targets baseline x86-64. The packager rejects higher ISA requirements in the program, libraries and plugins. A higher level in `ISA used` can describe optional accelerated routines selected at runtime. CI also runs the packaged executable and an offline translation under QEMU with x86-64-v2 features disabled.
 
@@ -58,7 +58,7 @@ Build with xcode 15.3 or newer and C++20, qt 6, kirigami 6, tesseract, python 3,
 
 ## Settings
 
-The commands below use the source install name `glim`. For a packaged linux or scoop install, substitute `glim-dictionary`.
+The commands below use the source install name `glim`. For a packaged linux or scoop install, substitute `glim-dict`.
 
 Open **Glim** from the application menu or run `glim` in a terminal. Run `glim config` for the location of the shared file (`~/.config/glim/glim.conf` on linux). `glim config init` fills the [template](assets/glim.conf) with the same defaults used by the parser and both editors. Saving applies the changes. If the file disappears or cannot be parsed, the running reader keeps the last valid settings and reports a warning.
 
