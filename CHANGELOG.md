@@ -1,5 +1,9 @@
 # What changed
 
+## 0.4.2
+
+- Right after the first install, some linux panels showed a pink and black square in the tray until you logged in again. The icon is there from the start now.
+
 ## 0.4.1
 
 - The package is called `glim-dict` now, because `glim-dictionary` was a lot to type. On linux the terminal command got the same new name.

@@ -68,11 +68,16 @@ void Tray::sync() {
     bool on = reader.status()["enabled"].toBool();
     pause->setText(on ? "Pause lookup" : "Resume lookup");
     pause->setIcon(QIcon::fromTheme(on ? "media-playback-pause" : "media-playback-start"));
+    const QIcon icon(on ? ":/assets/glim.svg" : ":/assets/glim-paused.svg");
 #ifdef Q_OS_LINUX
-    item.setIconByName(on ? "glim" : "glim-paused");
-    item.setToolTip("glim", "Glim", on ? "Lookup is on" : "Lookup is paused");
+    // Qt panels that were already running can't find a newly installed icon by name.
+    QIcon drawn;
+    for (int size : {16, 22, 24, 32, 44, 48, 64})
+        drawn.addPixmap(icon.pixmap(QSize(size, size), 1.0));
+    item.setIconByPixmap(drawn);
+    item.setToolTip(drawn, "Glim", on ? "Lookup is on" : "Lookup is paused");
 #else
-    item.setIcon(QIcon(on ? ":/assets/glim.svg" : ":/assets/glim-paused.svg"));
+    item.setIcon(icon);
     item.setToolTip(on ? "Glim: lookup is on" : "Glim: lookup is paused");
 #endif
 }
