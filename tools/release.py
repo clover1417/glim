@@ -10,7 +10,8 @@ import tarfile
 import time
 import zipfile
 
-NAME = "glim-dictionary"
+NAME = "glim-dict"
+OLD_NAME = "glim-dictionary"
 LICENSE = "GPL-3.0-or-later"
 SITE = "https://github.com/clover1417/glim"
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,6 +88,9 @@ packager = Glim <205713029+clover1417@users.noreply.github.com>
 size = {size}
 arch = {arch}
 license = {LICENSE}
+replaces = {OLD_NAME}
+conflict = {OLD_NAME}
+provides = {OLD_NAME}={VERSION}
 """)
     files = [".PKGINFO", "@" + str(archive)]
     tree = subprocess.check_output(["bsdtar", "-cf", "-", "--format=mtree",
@@ -112,6 +116,8 @@ Summary: English to Vietnamese screen dictionary
 License: {LICENSE}
 URL: {SITE}
 Source0: {archive.name}
+Provides: {OLD_NAME} = {VERSION}
+Obsoletes: {OLD_NAME} < 0.4.1
 AutoReqProv: no
 %description
 Hold Alt over a word to look it up in Vietnamese.

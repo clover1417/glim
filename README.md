@@ -28,7 +28,7 @@ In the recording at the top it does the same with *bank*, first the one with you
 | --- | --- | --- |
 | windows | [x64](https://github.com/clover1417/glim/releases/latest/download/Glim-Windows-x64.zip) · [arm64](https://github.com/clover1417/glim/releases/latest/download/Glim-Windows-arm64.zip) | [scoop](INSTALL.md#windows) |
 | macOS 14+ | [apple silicon](https://github.com/clover1417/glim/releases/latest/download/Glim-macOS-arm64.zip) · [intel](https://github.com/clover1417/glim/releases/latest/download/Glim-macOS-x86_64.zip) | [homebrew](INSTALL.md#macos) |
-| debian, ubuntu, mint | [amd64](https://github.com/clover1417/glim/releases/latest/download/glim-dictionary_amd64.deb) · [arm64](https://github.com/clover1417/glim/releases/latest/download/glim-dictionary_arm64.deb) | [apt](INSTALL.md#linux) |
+| debian, ubuntu, mint | [amd64](https://github.com/clover1417/glim/releases/latest/download/glim-dict_amd64.deb) · [arm64](https://github.com/clover1417/glim/releases/latest/download/glim-dict_arm64.deb) | [apt](INSTALL.md#linux) |
 | arch, cachyos | [Signed repository](INSTALL.md#linux) | [pacman](INSTALL.md#linux) |
 | fedora, opensuse | [Signed repository](INSTALL.md#linux) | [dnf or zypper](INSTALL.md#linux) |
 
@@ -37,10 +37,10 @@ On windows, extract the ZIP and open `Glim\bin\glimw.exe`. On a mac, move **Glim
 On linux you can leave the downloads alone, because this line installs glim on any of the distros above and keeps it updated:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/clover1417/sweethome/main/setup.sh | sudo bash -s glim-dictionary
+curl -fsSL https://raw.githubusercontent.com/clover1417/sweethome/main/setup.sh | sudo bash -s glim-dict
 ```
 
-Then open **Glim** from the application menu or run `glim-dictionary gui`. Every linux desktop has its own way of letting a program read the screen (of course it does), so have a look at the [desktop notes](INSTALL.md#desktop-notes) for yours.
+Then open **Glim** from the application menu or run `glim-dict gui`. Every linux desktop has its own way of letting a program read the screen (of course it does), so have a look at the [desktop notes](INSTALL.md#desktop-notes) for yours.
 
 ## Try it
 

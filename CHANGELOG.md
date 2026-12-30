@@ -1,5 +1,9 @@
 # What changed
 
+## 0.4.1
+
+- The package is called `glim-dict` now, because `glim-dictionary` was a lot to type. On linux the terminal command got the same new name.
+
 ## 0.4.0
 
 - An adjective can now follow the noun it describes. A *watertight* argument is **chặt chẽ**, and a watertight hull is still **kín nước**.
