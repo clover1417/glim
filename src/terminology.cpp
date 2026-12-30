@@ -1,5 +1,7 @@
 #include "terminology.h"
 #include "config.h"
+#include "explanation.h"
+#include "lexicon.h"
 #include "offline.h"
 #include "phrases.h"
 #include <QCoreApplication>
@@ -7,6 +9,7 @@
 #include <QDir>
 #include <QFile>
 #include <QRegularExpression>
+#include <utility>
 
 namespace glim {
 namespace {
@@ -60,8 +63,62 @@ QString spelling(QString s) {
     static const QRegularExpression ends(R"(^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$)");
     return s.remove(ends);
 }
+// A paired adjective sense can name the nouns it describes in parentheses.
+// Require an exact noun example and a literal translation owned by this occurrence.
+void qualify(const Block& block, QVector<Cue>& cues, int i, Rendering& body) {
+    int noun = -1;
+    const auto& cue = std::as_const(cues)[i];
+    if (i + 1 == cue.last && std::as_const(cues)[i + 1].part == "n")
+        noun = i + 1;
+    else if (i >= 2 && cue.first == i - 1 && std::as_const(cues)[i - 2].part == "n") {
+        const auto verb = block.words[i - 1].key();
+        if (verb == "is" || verb == "are" || verb == "was" || verb == "were")
+            noun = i - 2;
+    }
+    if (noun < 0 || block.words[std::min(i, noun)].text.isEmpty() ||
+        !block.words[std::min(i, noun)].text.back().isLetter())
+        return;
+    const auto entries = entriesOf(block.words[i].key(), cue.part);
+    if (entries.size() != 1 || entries.first().part != "adj" || !entries.first().paired)
+        return;
+    const auto& lines = entries.first().vietnamese;
+    if (lines.size() < 2 || lines.first().contains('('))
+        return;
+    const auto first = body.source.indexOf(i), last = body.source.lastIndexOf(i);
+    if (first < 0 || !std::all_of(
+                         body.source.cbegin() + first, body.source.cbegin() + last + 1,
+                         [i](int owner) { return owner == i; }))
+        return;
+    const auto literal = wordKey(body.words.mid(first, last - first + 1).join(' '));
+    if (literal.isEmpty() || !lines.first().split("; ").contains(literal))
+        return;
+    QString choice;
+    for (const auto& line : lines) {
+        if (!line.endsWith(')') || line.count('(') != 1)
+            continue;
+        const auto head = localEntry(block.words[noun].key(), "n");
+        const auto examples = line.section('(', 1).chopped(1).split(", ");
+        if (head.type != "n" || !examples.contains(head.original))
+            continue;
+        if (!choice.isEmpty())
+            return;
+        choice = line.section('(', 0, 0).section(';', 0, 0).trimmed();
+    }
+    if (!choice.isEmpty() && !choice.contains(',')) {
+        if (body.words[first].front().isUpper())
+            choice.front() = choice.front().toUpper();
+        body.replace(i, choice);
+        // An unfamiliar modifier can be tagged as a compound noun or verb.
+        if (cue.part != "adj") {
+            auto& selected = cues[i];
+            selected.part = "adj";
+            selected.note.clear();
+            selected.length = spelling(block.words[i].text).size();
+        }
+    }
+}
 } // namespace
-Terminology::Terminology(const Block& b) {
+Terminology::Terminology(const Block& b) : cues(phrases(b)) {
     const auto& lexicon = dictionary(b.game);
     QHash<int, QString> expanded;
     for (int i = 0; i < b.words.size(); i++) {
@@ -98,9 +155,28 @@ Terminology::Terminology(const Block& b) {
             if (!keys.contains(text))
                 keys << text;
     }
-    for (const auto& cue : phrases(b))
+    for (const auto& cue : cues)
         if (cue.first != cue.last)
             add(cue.key(), cue.first, cue.last);
+}
+Page Terminology::offline(const Block& b, const QHash<QString, QString>& bases) const {
+    auto rendering = Offline::shared().translate(b);
+    auto local = resolve(b, rendering, bases);
+    if (refineSenses(rendering, local))
+        local = resolve(b, rendering, bases);
+    // A spelling can have several roles in the same sentence. Fill only the
+    // occurrences that terminology and cached service answers left open.
+    for (auto& gloss : local.glosses) {
+        if (!gloss.original.isEmpty() || !gloss.expansion.isEmpty() || gloss.part == "pron")
+            continue;
+        const auto key = wordKey(gloss.word);
+        if (gloss.part.isEmpty() && isParticle(key))
+            continue;
+        gloss.original = localEntry(key, gloss.part).original;
+        if (gloss.contextual.isEmpty())
+            gloss.contextual = gloss.original;
+    }
+    return local;
 }
 Page Terminology::resolve(const Block& b, Rendering translated, QHash<QString, QString> bases) const {
     for (auto it = aliases.cbegin(); it != aliases.cend(); ++it)
@@ -111,7 +187,11 @@ Page Terminology::resolve(const Block& b, Rendering translated, QHash<QString, Q
     }
     for (auto it = letters.cbegin(); it != letters.cend(); ++it)
         bases.remove(b.words[it.key()].key());
-    auto page = interpret(b, translated, bases);
+    auto adjusted = cues;
+    for (int i = 0; i < cues.size(); ++i)
+        if (!matches.contains(i) && !letters.contains(i))
+            qualify(b, adjusted, i, translated);
+    auto page = interpret(b, translated, bases, adjusted);
     QHash<int, QString> said;
     for (auto it = letters.cbegin(); it != letters.cend(); ++it)
         said.insert(it.key(), page.glosses[it.key()].contextual);

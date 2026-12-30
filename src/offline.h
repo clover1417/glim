@@ -3,6 +3,7 @@
 #include "network.h"
 #include "pieces.h"
 #include <QCache>
+#include <QFile>
 #include <QMutex>
 #include <optional>
 
@@ -11,12 +12,13 @@ namespace glim {
 using Direction = std::vector<float>;
 double likeness(const Direction& a, const Direction& b);
 // Translates on this computer with Mozilla's English to Vietnamese model. It is quick
-// enough to be ready when the card opens. The service translates better and replaces it.
+// enough to be ready when the card opens. Online mode can replace it with the service response.
 class Offline {
     struct Sentence {
         QStringList words;
         QVector<int> source;
     };
+    QFile vocabularyFile, modelFile, shortlistFile;
     std::optional<Pieces> pieces;
     std::optional<Network> network;
     std::vector<float> middle; // The average of all word vectors.

@@ -7,14 +7,22 @@
 #include <QSet>
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QSqlRecord>
 #include <QThread>
 #include <algorithm>
 namespace glim {
 namespace {
 QSqlDatabase lexicon() {
-    // A connection belongs to the thread that opened it, and the reader runs on its own.
-    const auto name =
-        QStringLiteral("glim-dictionary-%1").arg(quintptr(QThread::currentThreadId()), 0, 16);
+    struct Connection {
+        QString name =
+            QStringLiteral("glim-dictionary-%1").arg(quintptr(QThread::currentThreadId()), 0, 16);
+        ~Connection() {
+            if (QCoreApplication::instance())
+                QSqlDatabase::removeDatabase(name);
+        }
+    };
+    thread_local const Connection connection;
+    const auto& name = connection.name;
     if (QSqlDatabase::contains(name))
         return QSqlDatabase::database(name, false);
     auto db = QSqlDatabase::addDatabase("QSQLITE", name);
@@ -25,6 +33,10 @@ QSqlDatabase lexicon() {
     db.setDatabaseName(dir + "/english-vi.sqlite");
     db.open();
     return db;
+}
+bool indexed() {
+    thread_local const bool available = lexicon().record("senses").contains("cues");
+    return available;
 }
 } // namespace
 bool dictionaryReady() {
@@ -88,10 +100,16 @@ QVector<Entry> entriesOf(const QString& key, const QString& part) {
     QVector<Entry> result;
     if (key.isEmpty() || !dictionaryReady())
         return result;
+    thread_local QCache<QString, QVector<Entry>> known(1024);
+    const QString cacheKey = key + '\n' + part;
+    if (const auto* cached = known.object(cacheKey))
+        return *cached;
     QSqlQuery row(lexicon());
     // No pronoun is a form of another word: "his" is not the plural of "hi".
-    row.prepare("SELECT head,pos,sound,vi,en,paired FROM forms JOIN senses ON sense=id "
-                "WHERE word=? AND (exact OR ?) ORDER BY (pos=?) DESC, exact DESC, frequency DESC, id");
+    row.prepare(QStringLiteral("SELECT head,pos,sound,vi,en,paired,%1 FROM forms JOIN senses "
+                               "ON sense=id WHERE word=? AND (exact OR ?) ORDER BY (pos=?) DESC, "
+                               "exact DESC, frequency DESC, id")
+                    .arg(indexed() ? "cues" : "NULL"));
     row.addBindValue(key);
     row.addBindValue(part != "pron");
     row.addBindValue(part);
@@ -100,7 +118,8 @@ QVector<Entry> entriesOf(const QString& key, const QString& part) {
             result.append({row.value(0).toString(), row.value(1).toString(), row.value(2).toString(),
                            row.value(3).toString().split('\n', Qt::SkipEmptyParts),
                            row.value(4).toString().split('\n', Qt::SkipEmptyParts),
-                           row.value(5).toBool()});
+                           row.value(5).toBool(), row.value(6).toString().split('\n')});
+    known.insert(cacheKey, new QVector<Entry>(result));
     return result;
 }
 Definition definitionOf(const Entry& entry, int meaning) {
@@ -110,8 +129,17 @@ Definition definitionOf(const Entry& entry, int meaning) {
             {},         entry.vietnamese.join("; "),
             original};
 }
+QString pairedDefinition(const QString& vietnamese, const QString& part) {
+    if (!dictionaryReady() || !indexed())
+        return {};
+    QSqlQuery row(lexicon());
+    row.prepare("SELECT en FROM definitions WHERE vi=? AND pos=?");
+    row.addBindValue(vietnamese);
+    row.addBindValue(part);
+    return row.exec() && row.next() ? row.value(0).toString() : QString{};
+}
 Definition localEntry(const QString& key, const QString& part) {
-    static QCache<QString, Definition> known(2048);
+    thread_local QCache<QString, Definition> known(2048);
     const QString cacheKey = key + '\n' + part;
     if (const auto* cached = known.object(cacheKey))
         return *cached;

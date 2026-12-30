@@ -1,5 +1,6 @@
 #include "document.h"
 #include "lexicon.h"
+#include <QKeySequence>
 #include <QRegularExpression>
 #include <algorithm>
 #include <array>
@@ -254,15 +255,23 @@ Line recognize(tesseract::TessBaseAPI& api, const QImage& gray, QRect area, int 
     return line;
 }
 
+bool shortcut(const QString& text) {
+    return text.contains('+') &&
+           QKeySequence::fromString(text).toString(QKeySequence::PortableText) == text;
+}
+
 // Neighbouring buttons or table cells can share a layout line. Keep the run nearest to x.
 QVector<Token> run(const QVector<Token>& words, int x) {
     QVector<Token> best, current;
     int nearest = INT_MAX;
     for (int i = 0; i < words.size(); ++i) {
         current.append(words[i]);
-        if (i + 1 < words.size() &&
-            words[i + 1].box.left() - words[i].box.right() < words[i].box.height() * 5 / 4)
-            continue;
+        if (i + 1 < words.size()) {
+            const int gap = words[i + 1].box.left() - words[i].box.right() - 1;
+            const int height = std::max(6, words[i].box.height() - 2 * room);
+            if (gap * 5 < height * 4 && !(gap * 2 >= height && shortcut(words[i + 1].text)))
+                continue;
+        }
         const int distance =
             std::max({current.first().box.left() - x, 0, x - current.last().box.right()});
         if (distance < nearest) {
@@ -331,8 +340,44 @@ Block readDocument(Recognizers& recognizers, const Frame& f) {
         const bool unsure = word && (!knownWord(word->key()) || word->confidence < 80);
         if (!reading.unknown && !unsure)
             return;
+        const bool chord = unsure && reading.words.size() == 1 && word->text.contains('+');
+        if (chord)
+            area = area.adjusted(-2, -2, 2, 2).intersected(gray.rect());
         // A second size settles most unfamiliar spellings, such as an l read as an exclamation mark.
         QVector<Line> readings{reading, recognize(engine, gray, area, size + 1)};
+        // A shortcut is a single token. Prefer a reading that round-trips through Qt.
+        if (chord) {
+            auto canonical = [](const Line& line) {
+                return line.words.size() == 1 && shortcut(line.words.first().text);
+            };
+            if (std::none_of(readings.cbegin(), readings.cend(), canonical)) {
+                engine.SetPageSegMode(tesseract::PSM_SINGLE_WORD);
+                auto isolated = recognize(engine, gray, area, size + 1);
+                engine.SetPageSegMode(tesseract::PSM_SINGLE_LINE);
+                if (isolated.words.size() == 1) {
+                    auto& candidate = isolated.words.first().text;
+                    if (candidate.size() == word->text.size() + 1 &&
+                        !candidate.back().isLetterOrNumber())
+                        candidate.chop(1);
+                    readings.append(std::move(isolated));
+                }
+            }
+            for (const auto& line : std::as_const(readings)) {
+                if (!canonical(line) || !line.at(point))
+                    continue;
+                const auto& candidate = line.words.first().text;
+                if (candidate.size() != word->text.size())
+                    continue;
+                int differences = 0;
+                for (int j = 0; j < candidate.size(); ++j)
+                    differences += candidate[j] != word->text[j];
+                if (differences > 1)
+                    continue;
+                reading = line;
+                verified = true;
+                return;
+            }
+        }
         if (readings[1].betterThan(readings[0]))
             std::swap(readings[0], readings[1]);
         reading = readings[0];
@@ -381,12 +426,11 @@ Block readDocument(Recognizers& recognizers, const Frame& f) {
         sum += word.confidence;
     const int clarity = sum / int(block.words.size());
     block.quality = (clarity + 2 * block.words[hit].confidence) / 3;
-    // Below 78 the engine waits for another look at the screen before it shows a word.
     block.verified = verified;
     if (verified)
         block.quality = std::max(block.quality, 80);
     else if (doubtful)
-        block.quality = std::min(clarity, 77);
+        block.quality = std::min(clarity, reliableTextQuality - 1);
     return block;
 }
 } // namespace glim

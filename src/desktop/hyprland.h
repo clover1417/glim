@@ -20,6 +20,9 @@ class Hyprland final : public Desktop {
     bool grab(Chord chord, const QString& keys) override;
     void drop(Chord chord) override;
     void watch(bool on) override;
+    bool supportsIdlePointer() const override {
+        return true;
+    }
     Capture capture(const Window& window) const override;
 
   public:

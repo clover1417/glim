@@ -79,7 +79,7 @@ bool Block::isWeakReadOf(const Block& previous) const {
         // that OCR changed at the other end of the same line.
         const bool cropped = !current.isEmpty() && word.box.width() < prior.box.width() &&
                              (original.startsWith(current) || original.endsWith(current));
-        if (!cropped && word.confidence >= 78)
+        if (!cropped && word.confidence >= reliableTextQuality)
             return false;
         weaker = true;
     }

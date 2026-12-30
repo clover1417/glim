@@ -59,7 +59,6 @@ QVector<Window> Niri::visible(const QJsonArray& windows, const QJsonArray& works
             const auto layout = window["layout"], corner = layout["tile_pos_in_workspace_view"];
             Window found{QString::number(window["id"].toInteger()),
                          window["app_id"].toString(),
-                         window["title"].toString(),
                          screen,
                          {},
                          {},
@@ -94,10 +93,6 @@ Niri::Niri(std::function<void()> changed) : Overlay(std::move(changed)) {
         while (events.canReadLine())
             hear(events.readLine());
     });
-    connect(&events, &QLocalSocket::disconnected, this, [this] {
-        running = false;
-        focus({});
-    });
     connect(&events, &QLocalSocket::connected, this, [this] {
         events.write("\"EventStream\"\n");
         running = true;
@@ -105,8 +100,7 @@ Niri::Niri(std::function<void()> changed) : Overlay(std::move(changed)) {
     });
     settle.setSingleShot(true);
     connect(&settle, &QTimer::timeout, this, &Niri::survey);
-    events.call();
-    if (!events.waitForConnected(500))
+    if (!events.start(*this, running))
         return;
     QDBusConnection::sessionBus().connect(service, path, api, "KeyEvent", this,
                                           SLOT(key(bool, uint, uint, uint, ushort)));
@@ -189,7 +183,7 @@ bool Niri::claim() const {
     return call("SetKeyGrabs", {QVariant::fromValue(QList<uint>{}), QVariant::fromValue(list)});
 }
 bool Niri::grab(Chord chord, const QString& keys) {
-    if (chord == Region || !keyboard)
+    if (!keyboard)
         return false;
     auto parts = keys.split('+');
     const auto last = parts.takeLast();

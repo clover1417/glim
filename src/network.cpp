@@ -6,9 +6,10 @@
 #include <cstring>
 #include <numeric>
 #ifdef __x86_64__
+#include <cpuid.h>
 #include <immintrin.h>
 #endif
-#if defined(__x86_64__) && defined(__ELF__)
+#if defined(__x86_64__) && defined(__ELF__) && !defined(__clang__)
 #define GLIM_VECTORS __attribute__((target_clones("arch=x86-64-v3", "default")))
 #else
 #define GLIM_VECTORS
@@ -17,7 +18,7 @@
 namespace glim {
 namespace {
 constexpr int dim = Network::width, wide = 1536, heads = 8, depth = dim / heads;
-constexpr int encoderDepth = 6, decoderDepth = 4, vocabulary = Network::vocabulary;
+constexpr int encoderDepth = 6, decoderDepth = 4;
 constexpr int finish = 0; // The end-of-sentence piece.
 constexpr uint64_t eightBits = 0x4101, floating = 0x404, listMagic = 0xF11A48D5013417F5;
 
@@ -58,6 +59,8 @@ void plainDots(const int8_t* a, const int8_t* const* rows, int count, int width,
         std::copy_n(line, lanes, out + r);
     }
 }
+#if defined(bit_AVXVNNI) && __has_include(<avxvnniintrin.h>)
+#define GLIM_VNNI
 // Here the values are unsigned. The caller takes the added 128 away again.
 [[gnu::target("avx2,avxvnni")]] void vnniDots(const int8_t* a, const int8_t* const* rows, int count,
                                               int width, int32_t* out) {
@@ -87,6 +90,7 @@ void plainDots(const int8_t* a, const int8_t* const* rows, int count, int width,
         out[r] = _mm256_extract_epi32(total(s), 0);
     }
 }
+#endif
 #endif
 
 GLIM_VECTORS void quantize(const float* in, float scale, int8_t* out, int width) {
@@ -168,19 +172,25 @@ GLIM_VECTORS void recur(const float* fresh, const float* gate, float* cell, floa
 
 Network::Kernel Network::best() {
 #ifdef __x86_64__
-    if (__builtin_cpu_supports("avxvnni"))
-        return Kernel::Vnni;
-    if (__builtin_cpu_supports("avx2"))
+    if (__builtin_cpu_supports("avx2")) {
+#ifdef GLIM_VNNI
+        unsigned int a, b, c, d;
+        if (__get_cpuid_count(7, 1, &a, &b, &c, &d) && (a & bit_AVXVNNI))
+            return Kernel::Vnni;
+#endif
         return Kernel::Avx2;
+    }
 #endif
     return Kernel::Plain;
 }
-void Network::use(Kernel kernel) {
+void Network::use([[maybe_unused]] Kernel kernel) {
     dots = plainDots;
     signedProducts = true;
 #ifdef __x86_64__
     if (kernel == Kernel::Avx2)
         dots = avx2Dots;
+#endif
+#ifdef GLIM_VNNI
     if (kernel == Kernel::Vnni) {
         dots = vnniDots;
         signedProducts = false;
@@ -193,7 +203,8 @@ Network::Network(std::string_view model, std::string_view shortlistFile) {
     if (!readTensors(model) || !readShortlist(shortlistFile))
         return;
     const auto& table = tensors["Wemb"];
-    if (table.type != eightBits || table.shape != std::vector{vocabulary, dim})
+    if (table.type != eightBits || table.shape != std::vector{vocabulary, dim} ||
+        table.size < size_t(vocabulary) * dim + sizeof(float))
         return;
     // The output layer reuses the embedding, which the file does not transpose.
     const float* outputScale = floats("none_QuantMultA", 1);
@@ -202,6 +213,8 @@ Network::Network(std::string_view model, std::string_view shortlistFile) {
         return;
     float quantized;
     std::memcpy(&quantized, table.data + vocabulary * dim, sizeof quantized);
+    if (!(quantized > 0 && *outputScale > 0 && std::isfinite(quantized * *outputScale)))
+        return;
     embedding.width = dim;
     embedding.scale = *outputScale;
     embedding.unit = 1.f / (quantized * *outputScale);
@@ -313,6 +326,8 @@ bool Network::weights(Weights& to, const std::string& matrix, const std::string&
         return false;
     float quantized;
     std::memcpy(&quantized, tensor.data + size_t(in) * out, sizeof quantized);
+    if (!(quantized > 0 && *scale > 0 && std::isfinite(quantized * *scale)))
+        return false;
     to.width = in;
     to.scale = *scale;
     to.unit = 1.f / (quantized * *scale);

@@ -6,9 +6,11 @@
 #include <cwchar>
 
 namespace glim::tui {
-constexpr QRgb Night = 0x0e1b24, Ink = 0xfff5de, Mint = 0x82edcb, Gold = 0xffcc87, Dim = 0x9ebac4,
-               Rose = 0xff928d, Focus = 0x1e4149, Rule = 0x375461;
-
+// Standard SGR roles use the terminal's configured foreground and palette.
+enum Tone { Primary = 39, Accent = 36, Highlight = 33, Secondary = 90, Alert = 31 };
+inline QByteArray color(Tone role) {
+    return "\033[" + QByteArray::number(role) + 'm';
+}
 inline QByteArray color(QRgb rgb, bool background = false) {
     return QByteArray(background ? "\033[48;2;" : "\033[38;2;") + QByteArray::number(qRed(rgb)) + ';' +
            QByteArray::number(qGreen(rgb)) + ';' + QByteArray::number(qBlue(rgb)) + 'm';
@@ -66,16 +68,28 @@ struct Line {
     QByteArray data;
     bool colors;
 
-    Line(int width, bool colors, QRgb bg = Night) : left(width), colors(colors) {
-        if (colors)
-            data = color(bg, true);
+    bool selected;
+    Line(int width, bool colors, bool selected = false)
+        : left(width), colors(colors), selected(selected) {
+        if (colors && selected)
+            data = "\033[7m";
     }
     void space(int n) {
         n = qBound(0, n, left);
         left -= n;
         data += QByteArray(n, ' ');
     }
-    void put(const QString& text, QRgb ink = Ink, int width = -1, bool bold = false) {
+    void put(const QString& text, Tone ink = Primary, int width = -1, bool bold = false) {
+        write(text, color(selected ? Primary : ink), width, bold);
+    }
+    void swatch(const QString& text, QRgb ink, int width, bool bold = false) {
+        if (colors && selected)
+            data += "\033[27m";
+        write(text, color(ink), width, bold);
+        if (colors && selected)
+            data += "\033[7m";
+    }
+    void write(const QString& text, const QByteArray& style, int width, bool bold) {
         const int cap = width < 0 ? left : std::min(width, left);
         if (cap <= 0)
             return;
@@ -83,7 +97,7 @@ struct Line {
         if (cells(s) > cap)
             s = fit(s, cap - 1) + u'…';
         if (colors)
-            data += color(ink);
+            data += style;
         if (bold)
             data += "\033[1m";
         data += s.toUtf8();
@@ -94,7 +108,7 @@ struct Line {
         if (width >= 0)
             space(cap - used);
     }
-    void right(const QString& text, QRgb ink = Dim) {
+    void right(const QString& text, Tone ink = Secondary) {
         const int gap = left - cells(clean(text));
         if (gap >= 1) {
             space(gap);

@@ -14,7 +14,7 @@ namespace glim {
 namespace {
 const QString shell = "org.gnome.Shell", path = "/org/glim/Desktop", api = "org.glim.Desktop",
               service = "org.glim.Reader", identity = "glim@clover1417.github.io";
-constexpr int version = 1, oldest = 46;
+constexpr int version = 2, oldest = 46;
 constexpr const char* names[] = {"hold", "expand", "copy", "print", "region"};
 QDBusMessage call(const QString& method, const QVariantList& arguments = {}, int limit = 1000) {
     auto message = QDBusMessage::createMethodCall(shell, path, api, method);
@@ -100,7 +100,8 @@ Gnome::Gnome(std::function<void()> changed) : Desktop(std::move(changed)) {
     connectShell();
 }
 void Gnome::connectShell() {
-    const auto answer = call("Open");
+    // Old extensions must reject the request before they start forwarding window metadata.
+    const auto answer = call("Open", {version});
     ready =
         answer.type() == QDBusMessage::ReplyMessage && answer.arguments().value(0).toInt() == version;
     // The extension greets as soon as it knows this program's name.
@@ -149,12 +150,7 @@ void Gnome::windows(const QString& text) {
     QVector<Window> list;
     for (const auto& item : state["windows"].toArray()) {
         const auto entry = item.toObject();
-        Window window{entry["id"].toString(),
-                      entry["name"].toString(),
-                      entry["title"].toString(),
-                      rectOf(entry["frame"]),
-                      {},
-                      {}};
+        Window window{entry["id"].toString(), entry["name"].toString(), rectOf(entry["frame"]), {}, {}};
         window.surface = {entry["pid"].toInt(),
                           window.rect,
                           window.rect,
@@ -178,8 +174,6 @@ void Gnome::watch(bool on) {
         find(place);
 }
 bool Gnome::grab(Chord chord, const QString& keys) {
-    if (chord == Region)
-        return false;
     auto parts = keys.split('+');
     const auto key = parts.takeLast();
     QString accelerator;

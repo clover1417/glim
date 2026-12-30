@@ -1,4 +1,5 @@
 #pragma once
+#include "desktop.h"
 #include <QLocalSocket>
 #include <QTimer>
 namespace glim {
@@ -21,6 +22,16 @@ class Events final : public QLocalSocket {
     ~Events() override {
         disconnect();
     }
+    bool start(Desktop& desktop, bool& running) {
+        connect(this, &QLocalSocket::disconnected, &desktop, [&desktop, &running] {
+            running = false;
+            desktop.disconnected();
+        });
+        call();
+        return waitForConnected(500);
+    }
+
+  private:
     void call() {
         connectToServer(path);
         if (state() == UnconnectedState)

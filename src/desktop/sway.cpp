@@ -56,7 +56,6 @@ QVector<Window> Sway::visible(const QJsonObject& tree) {
             const auto xwayland = node["window_properties"]["class"].toString();
             Window window{QString::number(node["id"].toInteger()),
                           node["app_id"].toString(xwayland),
-                          node["name"].toString(),
                           inside.isEmpty() ? frame : inside.translated(frame.topLeft()),
                           {},
                           {}};
@@ -80,17 +79,11 @@ Sway::Sway(std::function<void()> changed) : Overlay(std::move(changed)) {
         while (unpack(buffer, type, text))
             hear(type, text);
     });
-    connect(&events, &QLocalSocket::disconnected, this, [this] {
-        running = false;
-        modifiers = {};
-        focus({});
-    });
     connect(&events, &QLocalSocket::connected, this, [this] {
         buffer.clear();
         // Sway before 1.9 does not know the last one and reads no further.
         events.write(packed(Subscribe, R"(["window","workspace","binding","output"])"));
         running = true;
-        survey();
     });
     settle.setSingleShot(true);
     connect(&settle, &QTimer::timeout, this, [this] {
@@ -104,8 +97,7 @@ Sway::Sway(std::function<void()> changed) : Overlay(std::move(changed)) {
         if (knowsPointer() || !run("seat - cursor move 0 0"))
             nudge.stop();
     });
-    events.call();
-    events.waitForConnected(500);
+    events.start(*this, running);
 }
 Sway::~Sway() {
     events.disconnect(this);
@@ -142,6 +134,10 @@ bool Sway::run(const QString& command) const {
     });
 }
 void Sway::hear(quint32 type, const QByteArray& text) {
+    // Wait for Sway to process the subscription before taking a snapshot on another socket.
+    // Older versions report failure for "output" after accepting the other events.
+    if (type == Subscribe)
+        survey();
     if (type < WorkspaceEvent)
         return;
     const auto event = QJsonDocument::fromJson(text).object();
@@ -247,8 +243,6 @@ void Sway::unbind(const QString& combination) const {
     run("unbindsym --no-repeat " + combination);
 }
 bool Sway::grab(Chord chord, const QString& shortcut) {
-    if (chord == Region)
-        return false;
     listen(shortcut);
     taken[chord] = spelled(shortcut);
     return bind(taken[chord]);

@@ -5,6 +5,7 @@
 #include "ext-workspace-v1.h"
 #include "keysym.h"
 #include "toplevels.h"
+#include "wayland.h"
 #include <QFile>
 #include <QFileSystemWatcher>
 #include <QGuiApplication>
@@ -13,7 +14,6 @@
 #include <QSocketNotifier>
 #include <QStandardPaths>
 #include <unistd.h>
-#include <wayland-client.h>
 #include <xcb/xcb_keysyms.h>
 #include <xcb/xinput.h>
 namespace glim {
@@ -48,8 +48,8 @@ class Shared::Keys {
                 if (std::exchange(mask, now) != now || (down && own))
                     tell(now);
             } else if ((event->response_type & 127) == XCB_MAPPING_NOTIFY)
-                xcb_refresh_keyboard_mapping(
-                    symbols, reinterpret_cast<xcb_mapping_notify_event_t*>(event));
+                xcb_refresh_keyboard_mapping(symbols,
+                                             reinterpret_cast<xcb_mapping_notify_event_t*>(event));
             free(event);
         }
         if (xcb_connection_has_error(c))
@@ -72,7 +72,8 @@ class Shared::Keys {
         xcb_input_xi_select_events(c, root, 1, &wanted.header);
         xcb_flush(c);
         notifier = std::make_unique<QSocketNotifier>(xcb_get_file_descriptor(c), QSocketNotifier::Read);
-        QObject::connect(notifier.get(), &QSocketNotifier::activated, notifier.get(), [this] { read(); });
+        QObject::connect(notifier.get(), &QSocketNotifier::activated, notifier.get(),
+                         [this] { read(); });
     }
     ~Keys() {
         notifier.reset();
@@ -85,14 +86,7 @@ class Shared::Keys {
     }
 };
 // The windows, the workspaces and, on labwc, the modifier keys.
-struct Shared::Connection {
-    struct Output {
-        uint32_t global;
-        wl_output* handle = nullptr;
-        QString name{};
-        QSize size{};
-        uint32_t transform = 0;
-    };
+struct Shared::Connection : WaylandConnection {
     // Asks where the pointer is on a screen. COSMIC tells a new surface only once it moves.
     struct Probe {
         Connection* link;
@@ -116,8 +110,6 @@ struct Shared::Connection {
         uint32_t state = 0;
     };
     Shared& desktop;
-    wl_display* display = wl_display_connect(nullptr);
-    wl_registry* registry = nullptr;
     wl_seat* seat = nullptr;
     wl_keyboard* keyboard = nullptr;
     wl_pointer* pointer = nullptr;
@@ -127,16 +119,12 @@ struct Shared::Connection {
     ext_foreign_toplevel_list_v1* list = nullptr;
     zcosmic_toplevel_info_v1* info = nullptr;
     ext_workspace_manager_v1* workspaces = nullptr;
-    std::vector<std::unique_ptr<Output>> outputs;
     std::vector<std::unique_ptr<Space>> spaces;
     std::vector<std::unique_ptr<Entry>> entries;
     std::vector<std::unique_ptr<Probe>> probes;
     std::unique_ptr<QSocketNotifier> notifier;
     quint64 clock = 0;
 
-    template <typename T> void take(T*& slot, uint32_t id, const wl_interface& type, uint32_t version) {
-        slot = static_cast<T*>(wl_registry_bind(registry, id, &type, version));
-    }
     void changed() {
         desktop.settle.start(20);
     }
@@ -167,9 +155,6 @@ struct Shared::Connection {
         std::erase_if(link.entries, [entry](const auto& known) { return known.get() == entry; });
         link.changed();
     }
-    static void rename(void* data, auto*, const char* text) {
-        static_cast<Entry*>(data)->window.title = QString::fromUtf8(text);
-    }
     static void identify(void* data, auto*, const char* text) {
         auto& entry = *static_cast<Entry*>(data);
         entry.window.name = QString::fromUtf8(text);
@@ -186,7 +171,7 @@ struct Shared::Connection {
         entry.link->changed();
     }
     static constexpr zwlr_foreign_toplevel_handle_v1_listener commonEvents{
-        rename,
+        [](void*, auto*, const char*) {},
         identify,
         reach,
         part,
@@ -194,8 +179,8 @@ struct Shared::Connection {
         [](void*, auto*) {},
         [](void* d, auto*) { leave(static_cast<Entry*>(d)); }};
     static constexpr ext_foreign_toplevel_handle_v1_listener listedEvents{
-        [](void* d, auto*) { leave(static_cast<Entry*>(d)); }, [](void*, auto*) {}, rename, identify,
-        [](void*, auto*, const char*) {}};
+        [](void* d, auto*) { leave(static_cast<Entry*>(d)); }, [](void*, auto*) {},
+        [](void*, auto*, const char*) {}, identify, [](void*, auto*, const char*) {}};
     static constexpr zcosmic_toplevel_handle_v1_listener cosmicEvents{
         [](void*, auto*) {},
         [](void*, auto*) {},
@@ -225,25 +210,9 @@ struct Shared::Connection {
     static void add(void* data, wl_registry*, uint32_t id, const char* type, uint32_t version) {
         auto& self = *static_cast<Connection*>(data);
         const QByteArrayView name(type);
-        if (name == wl_output_interface.name && version >= 4) {
-            auto& output = self.outputs.emplace_back(std::make_unique<Output>(id));
-            self.take(output->handle, id, wl_output_interface, 4);
-            static constexpr wl_output_listener listener{
-                [](void* d, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*,
-                   const char*,
-                   int32_t transform) { static_cast<Output*>(d)->transform = uint32_t(transform); },
-                [](void* d, wl_output*, uint32_t flags, int32_t w, int32_t h, int32_t) {
-                    if (flags & WL_OUTPUT_MODE_CURRENT)
-                        static_cast<Output*>(d)->size = QSize(w, h);
-                },
-                [](void*, wl_output*) {},
-                [](void*, wl_output*, int32_t) {},
-                [](void* d, wl_output*, const char* text) {
-                    static_cast<Output*>(d)->name = QString::fromUtf8(text);
-                },
-                [](void*, wl_output*, const char*) {}};
-            wl_output_add_listener(output->handle, &listener, output.get());
-        } else if (self.desktop.cosmic) {
+        if (name == wl_output_interface.name && version >= 4)
+            self.addOutput(id);
+        else if (self.desktop.cosmic) {
             if (name == ext_foreign_toplevel_list_v1_interface.name)
                 self.take(self.list, id, ext_foreign_toplevel_list_v1_interface, 1);
             else if (name == zcosmic_toplevel_info_v1_interface.name && version >= 3)
@@ -333,8 +302,7 @@ struct Shared::Connection {
                         std::make_unique<Space>(handle));
                     ext_workspace_handle_v1_add_listener(handle, &events, space.get());
                 },
-                [](void* d, auto*) { static_cast<Connection*>(d)->changed(); },
-                [](void*, auto*) {}};
+                [](void* d, auto*) { static_cast<Connection*>(d)->changed(); }, [](void*, auto*) {}};
             ext_workspace_manager_v1_add_listener(workspaces, &listener, this);
         }
         if (list && info) {
@@ -376,10 +344,10 @@ struct Shared::Connection {
         for (const auto& output : outputs) {
             auto* source =
                 ext_output_image_capture_source_manager_v1_create_source(sources, output->handle);
-            auto& probe = probes.emplace_back(std::make_unique<Probe>(
-                this, output.get(), source,
-                ext_image_copy_capture_manager_v1_create_pointer_cursor_session(copier, source,
-                                                                                pointer)));
+            auto& probe = probes.emplace_back(
+                std::make_unique<Probe>(this, output.get(), source,
+                                        ext_image_copy_capture_manager_v1_create_pointer_cursor_session(
+                                            copier, source, pointer)));
             static constexpr ext_image_copy_capture_cursor_session_v1_listener listener{
                 [](void*, auto*) {}, [](void*, auto*) {},
                 [](void* d, auto*, int32_t x, int32_t y) {
@@ -403,7 +371,6 @@ struct Shared::Connection {
     explicit Connection(Shared& desktop) : desktop(desktop) {
         if (!display)
             return;
-        registry = wl_display_get_registry(display);
         static constexpr wl_registry_listener listener{add, remove};
         wl_registry_add_listener(registry, &listener, this);
         wl_display_roundtrip(display);
@@ -420,11 +387,6 @@ struct Shared::Connection {
                 wl_display_flush(display);
         });
     }
-    ~Connection() {
-        notifier.reset();
-        if (display)
-            wl_display_disconnect(display);
-    }
     bool works() const {
         return notifier && notifier->isEnabled() && (common || (list && info));
     }
@@ -440,12 +402,11 @@ struct Shared::Connection {
                 window.outputs << named(output);
             if (entry->on)
                 window.outputs.prepend(named(entry->on));
-            window.shown =
-                !(entry->state & 1u << Minimized) &&
-                (entry->spaces.isEmpty() || entry->state & 1u << Sticky ||
-                 std::ranges::any_of(spaces, [&](const auto& space) {
-                     return space->active && entry->spaces.contains(space->handle);
-                 }));
+            window.shown = !(entry->state & 1u << Minimized) &&
+                           (entry->spaces.isEmpty() || entry->state & 1u << Sticky ||
+                            std::ranges::any_of(spaces, [&](const auto& space) {
+                                return space->active && entry->spaces.contains(space->handle);
+                            }));
             result << window;
         }
         return result;
@@ -461,9 +422,8 @@ bool Shared::allows(const QByteArray& setting) {
     return match.hasMatch() && match.captured(1) != "None";
 }
 QVector<Window> Shared::visible(QVector<Toplevel> windows, const QVector<Monitor>& monitors) {
-    std::ranges::stable_sort(windows, {}, [](const auto& window) {
-        return std::pair(window.focused, window.used);
-    });
+    std::ranges::stable_sort(windows, {},
+                             [](const auto& window) { return std::pair(window.focused, window.used); });
     QVector<Window> placed;
     for (const auto& monitor : monitors) {
         Window together;
@@ -473,8 +433,9 @@ QVector<Window> Shared::visible(QVector<Toplevel> windows, const QVector<Monitor
                 continue;
             const auto rect =
                 window.place.isEmpty() ? monitor.area : window.place.translated(monitor.area.topLeft());
-            Window found{window.id, window.name, window.title, rect,
-                         {0, rect, rect, rect, monitor.scale, window.focused}, {}, {}};
+            Window found{window.id, window.name,
+                         rect,      {0, rect, rect, rect, monitor.scale, window.focused},
+                         {},        {}};
             if (!window.place.isEmpty()) {
                 placed << found;
                 continue;
@@ -488,13 +449,16 @@ QVector<Window> Shared::visible(QVector<Toplevel> windows, const QVector<Monitor
     }
     // A window can be above the one with the focus, so an app that must not be read counts for
     // every window it touches.
+    // Keep each group's original membership. Overlap itself is not transitive.
+    const auto groups = placed;
     for (auto& window : placed)
-        for (const auto& other : std::as_const(placed))
+        for (const auto& other : groups)
             if (other.id != window.id && other.rect.intersects(window.rect))
-                window.others << other.name;
+                window.others << (other.others.isEmpty() ? QStringList{other.name} : other.others);
     return placed;
 }
-Shared::Shared(bool cosmic, std::function<void()> changed) : Overlay(std::move(changed)), cosmic(cosmic) {
+Shared::Shared(bool cosmic, std::function<void()> changed)
+    : Overlay(std::move(changed)), cosmic(cosmic) {
     settle.setSingleShot(true);
     connect(&settle, &QTimer::timeout, this, &Shared::survey);
     grace.setSingleShot(true);
@@ -536,8 +500,7 @@ bool Shared::available() const {
 }
 bool Shared::reportsKeys() const {
     // The version came to the environment in the same release that announces the modifier keys.
-    return cosmic ? keys && keys->works()
-                  : link->keyboard && !qEnvironmentVariableIsEmpty("LABWC_VER");
+    return cosmic ? keys && keys->works() : link->keyboard && !qEnvironmentVariableIsEmpty("LABWC_VER");
 }
 void Shared::survey() {
     const auto windows = link->windows();

@@ -26,7 +26,7 @@ class Shared final : public Overlay {
   public:
     // What the desktop tells about a window. Only COSMIC knows the place.
     struct Toplevel {
-        QString id, name, title;
+        QString id, name;
         QStringList outputs{};
         QRect place{};
         bool focused = false, shown = true;

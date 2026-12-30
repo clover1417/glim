@@ -27,7 +27,7 @@ int main(int argc, char** argv) {
     QTextStream out(stdout);
     const auto args = app.arguments();
     const auto path = args.value(1);
-    const int step = args.contains("--all") ? 1 : 3;
+    const int step = args.contains("--sample") ? 3 : 1;
     QFile file(path + ".tsv");
     if (!file.open(QIODevice::ReadOnly))
         return 1;
@@ -44,6 +44,8 @@ int main(int argc, char** argv) {
     const auto image = QImage(path + ".png")
                            .scaled(1536, 864, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
                            .convertToFormat(QImage::Format_RGB32);
+    if (words.isEmpty() || image.isNull())
+        return 1;
     auto row = [&](const Word& word) {
         QString text;
         for (const auto& other : words)
@@ -53,7 +55,7 @@ int main(int argc, char** argv) {
         return text;
     };
     Reader reader;
-    int count = 0, exact = 0, complete = 0, mixed = 0;
+    int count = 0, exact = 0, complete = 0, mixed = 0, shortcutErrors = 0;
     QVector<double> times;
     for (int i = 0; i < words.size(); i += step) {
         const auto& word = words[i];
@@ -69,7 +71,10 @@ int main(int argc, char** argv) {
         const auto read = hit < 0 ? QString{} : block.words[hit].text;
         const auto text = letters(block.text);
         ++count;
-        const bool right = letters(read) == letters(word.text), whole = text.contains(row(word));
+        const bool shortcut = word.text.contains('+');
+        const bool right = shortcut ? read == word.text : letters(read) == letters(word.text);
+        const bool whole = text.contains(row(word));
+        shortcutErrors += shortcut && !right;
         exact += right;
         complete += whole;
         QSet<int> seen{word.element};
@@ -89,10 +94,12 @@ int main(int argc, char** argv) {
             out << (right ? "line  " : "word  ") << word.text << " -> " << read << " | " << block.text
                 << Qt::endl;
     }
+    if (!count)
+        return 1;
     std::sort(times.begin(), times.end());
     out << "words " << exact << "/" << count << ", full lines " << complete << "/" << count
         << ", mixed with other elements " << mixed << ", median " << times[times.size() / 2] << " ms"
         << Qt::endl;
-    return exact * 100 >= count * 97 && complete * 100 >= count * 95 && mixed * 100 <= count * 4 ? 0
-                                                                                                 : 1;
+    return exact * 100 >= count * 99 && complete * 100 >= count * 98 && !mixed && !shortcutErrors ? 0
+                                                                                                  : 1;
 }

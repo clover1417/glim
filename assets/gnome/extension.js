@@ -11,13 +11,13 @@ const PATH = '/org/glim/Desktop';
 const API = 'org.glim.Desktop';
 const READER = 'org.glim.Reader';
 const PROTOCOL = `<node><interface name="${API}">
-    <method name="Open"><arg type="i" direction="out"/></method>
+    <method name="Open"><arg type="i" direction="in"/><arg type="i" direction="out"/></method>
     <method name="Grab"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
     <method name="Drop"><arg type="s" direction="in"/></method>
     <method name="Window"><arg type="s" direction="in"/><arg type="(iiii)" direction="in"/><arg type="ay" direction="out"/></method>
     <method name="Screen"><arg type="s" direction="in"/><arg type="ay" direction="out"/></method>
 </interface></node>`;
-const VERSION = 1;
+const VERSION = 2;
 // GNOME 46 does not tell when a key is let go.
 const RELEASES = GObject.signal_lookup('accelerator-deactivated', Meta.Display) !== 0;
 const RESTING = 25, LOOKING = 8, AWAY = 2000;
@@ -65,10 +65,12 @@ export default class Glim extends Extension {
             Gio.DBus.session.emit_signal(this._owner, PATH, API, signal, new GLib.Variant(type, values));
     }
 
-    OpenAsync(_args, invocation) {
+    OpenAsync([version], invocation) {
         if (!this._allowed(invocation))
             return;
         invocation.return_value(new GLib.Variant('(i)', [VERSION]));
+        if (version !== VERSION)
+            return;
         this._told = '';
         this._held = 0;
         this._place = '';
@@ -134,7 +136,7 @@ export default class Glim extends Extension {
             .filter(w => w && !w.minimized && w.located_on_workspace(workspace) &&
                 !(w.is_override_redirect() && w.get_wm_class()?.toLowerCase() === 'glim'))
             .map(w => ({
-                id: `${w.get_id()}`, name: w.get_wm_class() ?? '', title: w.get_title() ?? '', pid: w.get_pid(),
+                id: `${w.get_id()}`, name: w.get_wm_class() ?? '', pid: w.get_pid(),
                 frame: list(w.get_frame_rect()), buffer: list(w.get_buffer_rect()), focused: w.has_focus(),
                 scale: global.display.get_monitor_scale(Math.max(0, w.get_monitor())),
             }));

@@ -4,7 +4,9 @@ namespace glim {
 class X11;
 // The one place that knows whether a window is read through the desktop or through X11.
 class Screen {
+#ifdef Q_OS_LINUX
     std::unique_ptr<X11> x;
+#endif
     std::unique_ptr<Desktop> desktop;
     bool opened = false;
     Desktop* running() const;
