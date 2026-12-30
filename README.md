@@ -36,7 +36,13 @@ There's no release in this repository yet, so these links don't go anywhere for 
 
 On windows, extract the ZIP and open `Glim\bin\glimw.exe`. On a mac, move **Glim.app** to Applications. The mac builds are still experimental and apple hasn't notarized them, so the [first launch](INSTALL.md#macos) takes a few extra steps.
 
-On linux, open **Glim** from the application menu or run `glim-dictionary gui`. Every linux desktop has its own way of letting a program read the screen (of course it does), so have a look at the [desktop notes](INSTALL.md#desktop-notes) for yours.
+On linux you can leave the downloads alone, because this line installs glim on any of the distros above and keeps it updated:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/clover1417/sweethome/main/setup.sh | sudo bash -s glim-dictionary
+```
+
+Then open **Glim** from the application menu or run `glim-dictionary gui`. Every linux desktop has its own way of letting a program read the screen (of course it does), so have a look at the [desktop notes](INSTALL.md#desktop-notes) for yours.
 
 ## Try it
 

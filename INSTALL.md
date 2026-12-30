@@ -24,8 +24,7 @@ For the portable version, extract the entire windows ZIP and open `Glim\bin\glim
 You need macOS 14 or later, on apple silicon or intel. With [homebrew](https://brew.sh/), run:
 
 ```sh
-brew tap clover1417/sweethome https://github.com/clover1417/sweethome
-brew install --cask glim-dictionary
+brew tap clover1417/sweethome https://github.com/clover1417/sweethome && brew install --cask glim-dictionary
 ```
 
 Run `brew update` and then `brew upgrade --cask glim-dictionary`. For a direct install, unzip the mac download and drag **Glim.app** into Applications.
@@ -39,10 +38,12 @@ Glim needs permission to read the window under your pointer. In **System Setting
 The package and terminal command are `glim-dictionary`. Arch already has [a different application](https://archlinux.org/packages/extra/x86_64/glim/) called `glim`. In your application menu it's still **Glim**.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/clover1417/sweethome/main/setup.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/clover1417/sweethome/main/setup.sh | sudo bash -s glim-dictionary
 ```
 
-That adds the repository and its signing key for apt, dnf, zypper or pacman, on x86-64 and ARM64. It installs nothing by itself. The only key it accepts is `7D2E A9B1 09AA 2F88 BCB8 A5CC 8DA9 979C 3F77 576C`, and [sweethome's page](https://github.com/clover1417/sweethome#linux) explains what the script does before you hand it your root password.
+That adds the repository and its signing key for apt, dnf, zypper or pacman, on x86-64 and ARM64, and then installs glim from it. The only key it accepts is `7D2E A9B1 09AA 2F88 BCB8 A5CC 8DA9 979C 3F77 576C`, and [sweethome's page](https://github.com/clover1417/sweethome#linux) explains what the script does before you hand it your root password.
+
+From then on it's a normal package, so the usual commands work:
 
 | System | Install | Update |
 | --- | --- | --- |
