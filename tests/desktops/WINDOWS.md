@@ -1,10 +1,10 @@
 # Windows client verification
 
-Run on an isolated Windows desktop with a signed-in test user. The test moves the mouse, presses Alt, F6 and F8, and captures the visible screen. Close other apps. Keep the desktop unlocked.
+Run on an isolated windows desktop with a signed-in test user. The test moves the mouse, presses Alt, F6 and F8, and captures the visible screen. Close other apps. Keep the desktop unlocked.
 
-Download the Glim-Windows and helpers-windows artifacts of the same desktops run. Place their ZIPs and tests/desktops/run.py from that commit in a new folder in the guest. The release ZIP ships without the input and page helpers. Install Python 3 or use Python's embeddable Windows package in a separate directory.
+Download the Glim-Windows and helpers-windows artifacts of the same desktops run. Place their ZIPs and tests/desktops/run.py from that commit in a new folder in the guest. The release ZIP ships without the input and page helpers. Install python 3 or use python's embeddable windows package in a separate directory.
 
-In PowerShell, from that folder:
+In powershell, from that folder:
 
 ```powershell
 $os = Get-CimInstance Win32_OperatingSystem
@@ -25,9 +25,9 @@ Get-Item .\evidence\windows-copied.png, .\evidence\windows-screen.png
 
 Record the client build number, app and helper checksums, and the result of each of the 16 checks. Inspect windows-copied.png for the expanded translation copied by Alt+F8 and windows-screen.png for Settings.
 
-The input helper clicks the test page and reports the foreground process. During the two-window check, the smaller window must keep the keyboard while Glim reads the larger one underneath the pointer. The Settings check waits for its window, activates the title bar if needed, verifies the foreground process and takes a screenshot. Its logged time includes activation. This measures whether Settings opens and can receive focus. It does not measure automatic focus on launch.
+The input helper clicks the test page and reports the foreground process. During the two-window check, the smaller window must keep the keyboard while glim reads the larger one underneath the pointer. The Settings check waits for its window, activates the title bar if needed, verifies the foreground process and takes a screenshot. Its logged time includes activation. This measures whether Settings opens and can receive focus. It does not measure automatic focus on launch.
 
-This evaluation used Microsoft x64 installation media and separate, offline, disposable QEMU/KVM VMs with no host disk passthrough. Boot firmware: OVMF Secure Boot with Microsoft certificates, TPM 2.0 from swtpm. Each VM had four cores and a 1920x1080 display. Windows 10 received 3072 MiB RAM, Windows 11 received 4096 MiB. The harness checked sys.getwindowsversion().product_type == 1, the expected Windows build, AMD64 architecture, and the Explorer desktop before starting the test. Glim and its helpers ran from a clean extracted copy in a path containing spaces.
+This evaluation used microsoft x64 installation media and separate, offline, disposable QEMU/KVM VMs with no host disk passthrough. Boot firmware: OVMF Secure Boot with microsoft certificates, TPM 2.0 from swtpm. Each VM had four cores and a 1920x1080 display. Windows 10 received 3072 MiB RAM, windows 11 received 4096 MiB. The harness checked sys.getwindowsversion().product_type == 1, the expected windows build, AMD64 architecture, and the Explorer desktop before starting the test. Glim and its helpers ran from a clean extracted copy in a path containing spaces.
 
 | Client media | Build | ISO SHA-256 |
 |---|---|---|

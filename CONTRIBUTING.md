@@ -1,6 +1,6 @@
-# Contributing to Glim
+# Contributing to glim
 
-The most useful thing you can send is one sentence. If Glim picked the wrong meaning, [open an issue](https://github.com/clover1417/glim/issues) with the whole sentence, the word you pointed at and what you'd say in Vietnamese. You don't need to know any code, and those sentences teach me more than most patches.
+The most useful thing you can send is one sentence. If glim picked the wrong meaning, [open an issue](https://github.com/clover1417/glim/issues) with the whole sentence, the word you pointed at and what you'd say in Vietnamese. You don't need to know any code. Those sentences teach me more than most patches.
 
 ## Get it running
 
@@ -10,9 +10,9 @@ make
 make test
 ```
 
-The first line installs what the build needs on Arch, Fedora, openSUSE Tumbleweed, Debian 13 and Ubuntu 26.04. On Arch it updates the whole system too. Somewhere else, look at the [full list](GUIDE.md#linux-with-current-libraries). The first build downloads the dictionary and the translation model.
+The first line installs what the build needs on arch, fedora, opensuse tumbleweed, debian 13 and ubuntu 26.04. On arch it updates the whole system too. Somewhere else, look at the [full list](GUIDE.md#linux-with-current-libraries). The first build downloads the dictionary and the translation model.
 
-`make` leaves your installed Glim alone. To try your own build on the desktop:
+`make` leaves your installed glim alone. To try your own build on the desktop:
 
 ```sh
 build/glim serve --replace
@@ -34,15 +34,15 @@ Every desktop has its own way to hide the pointer and the keys from other progra
 ## Before you send a change
 
 - Run `make test`.
-- Changed how a meaning is picked? Try it on more than the sentence you started with. Fixing one word by breaking three others is easy, and nobody notices the three. Add your sentence to [idioms.tsv](tests/idioms.tsv), with the answers you'd accept.
+- Changed how a meaning is picked? Try it on more than the sentence you started with. It's easy to fix one word by breaking three others. Nobody notices the three. Add your sentence to [idioms.tsv](tests/idioms.tsv), with the answers you'd accept.
 - Never add a rule for a single word. If *watertight* comes out wrong, find out why, because a hundred others are wrong for the same reason.
-- Changed something for one desktop? Say which desktop and version you tried it on. The [desktop tests](tests/desktops) run on GitHub for the ones you don't have.
+- Changed something for one desktop? Say which desktop and version you tried it on. The [desktop tests](tests/desktops) run on github for the ones you don't have.
 - Something visible changed? Add a before and an after picture. If it's the card, [record the demo again](GUIDE.md#development) too.
 
 ## What shouldn't change
 
 - **Nothing happens until the key is held**, unless someone turned on **Read in advance** for that app.
-- **Pictures of the screen never leave the computer.** Text only goes to Google while **Use Google Translate** is on.
+- **Pictures of the screen never leave the computer.** Text only goes to google while **Use Google Translate** is on.
 - **It works without internet.**
 - **It gets out of the way.** Let go and the card is gone. No clicks, no focus stolen from the game.
 - **Password managers stay excluded** until the person says otherwise.

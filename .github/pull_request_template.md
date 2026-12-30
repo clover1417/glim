@@ -1,4 +1,4 @@
-What changes for someone reading English with Glim?
+What changes for someone reading English with glim?
 
 How did you reproduce the issue and verify the change? Include the commands, platform and results.
 

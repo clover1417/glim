@@ -1,10 +1,10 @@
-# Releasing Glim
+# Releasing glim
 
 This repository builds and tests every download and puts them in a draft release. [sweethome](https://github.com/clover1417/sweethome) then signs those same files and puts them in the package managers.
 
 1. Raise the version in `CMakeLists.txt` and move the notes in [CHANGELOG.md](CHANGELOG.md) under it. Always use a new number, a published version can't be replaced.
 2. Open a pull request. **Verify Glim** builds every download and tries each one on the desktops it supports.
-3. Go through the [Windows checks](tests/desktops/WINDOWS.md) by hand with the x64 build.
+3. Go through the [windows checks](tests/desktops/WINDOWS.md) by hand with the x64 build.
 4. Merge it, then tag the commit. The tag has to match the version.
 
    ```sh
