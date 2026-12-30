@@ -60,7 +60,7 @@ static int serve(Config cfg, bool replace) {
     engine.setEnabled(enabled);
     Tray tray(engine);
     engine.shareText([&](const QString& message) { tray.tell(message); });
-    QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
+    auto accept = [&] {
         auto* socket = server.nextPendingConnection();
         if (!socket)
             return;
@@ -96,6 +96,13 @@ static int serve(Config cfg, bool replace) {
         };
         QObject::connect(socket, &QLocalSocket::readyRead, socket, answer);
         answer();
+    };
+    QObject::connect(&server, &QLocalServer::newConnection, &server, accept);
+    // Windows can deliver a request while the tray icon is being added. Left there, it would
+    // hold up every request after it.
+    QTimer::singleShot(0, &server, [&] {
+        while (server.hasPendingConnections())
+            accept();
     });
     return QCoreApplication::exec();
 }
