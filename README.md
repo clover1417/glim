@@ -6,21 +6,19 @@
 
 <div align="center">
 
-English words in Vietnamese, without the raincoat.
+English words in Vietnamese, picked for the sentence they're in.
 
 [Download glim](https://github.com/clover1417/glim/releases/latest) · [Install with updates](INSTALL.md) · [Report a problem](https://github.com/clover1417/glim/issues)
 
-![glim shows ngân hàng for the bank where she deposited cash, then bờ for the bank of the river, with the definition and the whole sentence in Vietnamese](docs/demo.gif)
+![glim on discord, showing xấu tính for the word mean in why are you being so mean](docs/discord.gif)
 
 </div>
 
-Let's say you're reading some argument on the internet and somebody writes that the case is *watertight*. You don't know the word, so you look it up and the dictionary says *kín nước*, which is what you'd say about something that keeps the water out. So now you're sitting there wondering what a raincoat has to do with any of this.
+Look up an English word in most dictionaries and you get every meaning it ever had, and then it's up to you to work out which one the sentence wanted. glim reads the sentence first and shows you the one that fits.
 
-The annoying part is that the dictionary isn't even wrong, because *kín nước* really is one of the meanings. It just never got to see the sentence you found the word in.
+You point at the word and hold **Alt**, and a small card with the Vietnamese comes up next to it. When you let go it disappears, so you never leave the page you were reading.
 
-So that's why glim reads the whole sentence first and then picks the meaning that fits. If you point at *watertight* and hold **Alt**, it shows you **chặt chẽ**, which is what you'd say about an argument with no holes in it, and then you just let go of the key and keep reading.
-
-In the recording at the top it does the same with *bank*, first the one with your money and then the one next to a river.
+In the recording at the top that word is *mean*. A dictionary starts with **có ý, định nói**, the one from *what do you mean*, but somebody asking why you're being so mean is after **xấu tính**, so that's what the card says. The small **Gốc** line under it is what the dictionary would have told you.
 
 ## Get glim
 
@@ -49,6 +47,10 @@ Open glim, switch on **Enable lookup**, then point at a word anywhere on the scr
 It doesn't matter if you can select the text or not, because glim just reads what's on the screen. So games work too, and even those old PDFs that are really just photos of paper.
 
 Most of the time the first line is all you need. But now and then the answer will surprise you, and then you can keep holding the key and press **F6** to see how it got there. If you want to show somebody, **F8** copies the whole screen with the card on it.
+
+Here it is with *bank*, first the one with your money and then the one next to a river, with **F6** held at the end:
+
+![glim shows ngân hàng for the bank where she deposited cash, then bờ for the bank of the river, with the definition and the whole sentence in Vietnamese](docs/bank.gif)
 
 And if Alt already does something in your game, like throwing a grenade, you can change the shortcut just for that game under **Applications**, or pause glim there completely.
 

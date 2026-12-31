@@ -1,4 +1,4 @@
-"""python3 tools/demo.py [BUILD] on Linux with PySide6, Noto, Xvfb, Openbox, xdotool and FFmpeg."""
+"""python3 tools/demo.py [BUILD] [discord or bank] on Linux with PySide6, Noto, Xvfb, Openbox, xdotool and FFmpeg."""
 from contextlib import ExitStack
 import json
 import os
@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from PySide6.QtCore import QPoint, QRect, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImageReader, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QApplication, QLabel
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,6 +81,13 @@ def page():
     return paper, points
 
 
+def scene(name):
+    if name == "bank":
+        return (*page(), "bank", ("ngân hàng", "bờ"), (176, 282))
+    # docs/discord.png is a picture of a real discord window. "mean" is at this point in it.
+    return QPixmap(str(ROOT / "docs/discord.png")), [(290, 438)], "mean", ("xấu tính",), (640, 250)
+
+
 def stop(process):
     if process.poll() is None:
         process.terminate()
@@ -91,7 +98,7 @@ def stop(process):
             process.wait(2)
 
 
-def record(build, home):
+def record(build, home, name):
     keep = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS") if key in os.environ}
     os.environ.clear()
     os.environ.update(keep, HOME=str(home), XDG_RUNTIME_DIR=str(home), XDG_CONFIG_HOME=str(home / ".config"),
@@ -114,7 +121,12 @@ def record(build, home):
                     return line
             raise RuntimeError(f"Could not start {process.args[0]}")
 
-        size = f"{W}x{H}"
+        # The picture decides how big the screen is, and Qt can only load it once there is a screen.
+        width, height = W, H
+        if name == "discord":
+            image = QImageReader(str(ROOT / "docs/discord.png")).size()
+            width, height = image.width(), image.height()
+        size = f"{width}x{height}"
         options = subprocess.run(["Xvfb", "-help"], capture_output=True, timeout=4)
         # Xorg 26 can give RandR a different size from the framebuffer.
         crtcs = ["-crtcs", "1@" + size] if b"-crtcs" in options.stderr + options.stdout else []
@@ -130,11 +142,11 @@ def record(build, home):
         wm = start("openbox", "--sm-disable")
         time.sleep(.5)
         app = QApplication(["Workbook"])
-        paper, points = page()
+        paper, points, word, answers, origin = scene(name)
         window = QLabel()
         window.setPixmap(paper)
         window.setWindowFlag(Qt.FramelessWindowHint)
-        window.setFixedSize(W, H)
+        window.setFixedSize(width, height)
         window.showFullScreen()
 
         def wait(seconds):
@@ -148,6 +160,8 @@ def record(build, home):
             raise RuntimeError(f"Workbook: {window.size()}, Openbox exit: {wm.poll()}")
         glim = build / "glim"
         run(glim, "set", "general", "online=false")
+        if name == "discord":
+            run(glim, "set", "widget", "position=above", "size=20", "width=460", "margin=22")
         reader = start(glim, "serve")
         wait(1)
 
@@ -160,7 +174,6 @@ def record(build, home):
                 print(state["word"], state["source"], state["card_ready_ms"], "ms")
 
         check(enabled=True, offline_model=True, ocr=True)
-        origin = (176, 282)
 
         def mouse(point):
             if server.poll() is not None:
@@ -173,12 +186,14 @@ def record(build, home):
                 mouse(tuple(round(x + (y - x) * t*t*(3 - 2*t)) for x, y in zip(a, b)))
                 wait(.024)
 
-        def key(name, down):
-            run("xdotool", "keydown" if down else "keyup", name)
+        def key(text, down):
+            run("xdotool", "keydown" if down else "keyup", text)
             if down:
-                keys.append(name)
+                keys.append(text)
             else:
-                keys.remove(name)
+                keys.remove(text)
+            if name == "discord":
+                return
             frame = paper.copy()
             painter = QPainter(frame)
             painter.setRenderHint(QPainter.Antialiasing)
@@ -186,13 +201,13 @@ def record(build, home):
             label.setPixelSize(20)
             label.setBold(True)
             painter.setFont(label)
-            for k, text in enumerate(keys):
+            for k, held in enumerate(keys):
                 box = QRect(W - 154 + k*68, 13, 60, 38)
                 painter.setBrush(QColor("#c0f2d6"))
                 painter.setPen(Qt.NoPen)
                 painter.drawRoundedRect(box, 7, 7)
                 painter.setPen(QColor("#153830"))
-                painter.drawText(box, Qt.AlignCenter, text)
+                painter.drawText(box, Qt.AlignCenter, held)
             painter.end()
             window.setPixmap(frame)
             app.processEvents()
@@ -202,7 +217,7 @@ def record(build, home):
         movie = home / "screen.mkv"
         ffmpeg = ["ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1"]
         recorder = start(*ffmpeg, "-f", "x11grab", "-framerate", "15", "-draw_mouse", "1",
-                         "-video_size", size, "-i", display, "-t", "15", "-c:v", "ffv1",
+                         "-video_size", size, "-i", display, "-t", "15" if name == "bank" else "9", "-c:v", "ffv1",
                          "-threads", "1", movie)
         wait(.7)
         previous = origin
@@ -211,20 +226,21 @@ def record(build, home):
             wait(.32)
             key("Alt", True)
             wait(.85)
-            check(visible=True, source="screen", word="bank", expanded=False)
-            wait(2.3 if not i else 1.6)
+            check(visible=True, source="screen", word=word, expanded=False)
+            wait(1.6 if i else 2.3 if name == "bank" else 3.6)
             if i:
                 key("F6", True)
                 wait(.9)
-                check(visible=True, source="screen", word="bank", expanded=True)
+                check(visible=True, source="screen", word=word, expanded=True)
                 key("F6", False)
                 wait(3.35)
             key("Alt", False)
             wait(.36)
             check(visible=False)
             result = json.loads(run(glim, "recent", "--json"))["recent"][0]
-            if (result["before"] + result["word"] + result["after"] != SENTENCES[i] or
-                    result["contextual"] != ("ngân hàng", "bờ")[i] or not result["meaning"]):
+            sentence = result["before"] + result["word"] + result["after"]
+            if (result["contextual"] != answers[i] or not result["meaning"] or
+                    name == "bank" and sentence != SENTENCES[i]):
                 raise RuntimeError(result)
             print(result["contextual"], result["meaning"])
             previous = target
@@ -239,10 +255,10 @@ def record(build, home):
     if out.stat().st_size >= 3_000_000:
         raise RuntimeError("GIF exceeds 3 MB")
     (ROOT / "docs").mkdir(exist_ok=True)
-    shutil.copyfile(out, ROOT / "docs/demo.gif")
+    shutil.copyfile(out, ROOT / f"docs/{name}.gif")
 
 
 if __name__ == "__main__":
     build = Path(sys.argv[1] if len(sys.argv) > 1 else "build").resolve()
     with tempfile.TemporaryDirectory(prefix="glim-demo-") as temp:
-        record(build, Path(temp))
+        record(build, Path(temp), sys.argv[2] if len(sys.argv) > 2 else "discord")
