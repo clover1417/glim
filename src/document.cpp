@@ -223,33 +223,69 @@ struct Line {
     }
 };
 
-Line recognize(tesseract::TessBaseAPI& api, const QImage& gray, QRect area, int factor) {
+QRect capitalI(const tesseract::PageIterator& it, const QImage& image, QRect box, int pad) {
+    int x1, y1, x2, y2;
+    if (box.isEmpty() || !image.rect().contains(box) ||
+        !it.Baseline(tesseract::RIL_WORD, &x1, &y1, &x2, &y2))
+        return {};
+    float height, below, above;
+    it.RowAttributes(&height, &below, &above);
+    const int cap = qRound(height + below); // Descenders are negative.
+    if (cap <= 0)
+        return {};
+    // Tesseract sometimes puts the space before a thin letter inside its box.
+    const auto* row = image.constScanLine(box.center().y());
+    const int end = std::min(image.width(), box.right() + 1 + cap / 4);
+    const int x = std::min_element(row + box.left(), row + end) - row;
+    const int threshold = (row[x] + image.constScanLine(0)[x]) / 2;
+    int top = box.center().y(), bottom = top;
+    while (top > pad && image.constScanLine(top - 1)[x] < threshold)
+        --top;
+    while (bottom < image.height() - pad && image.constScanLine(bottom)[x] < threshold)
+        ++bottom;
+    if (top <= pad || bottom >= image.height() - pad || std::abs(bottom - (y1 + y2) / 2) * 10 > cap ||
+        (bottom - top) * 5 < cap * 4 || (bottom - top) * 10 > cap * 11)
+        return {};
+    int left = x, right = x;
+    while (left > 0 && row[left - 1] < threshold)
+        --left;
+    while (right < image.width() && row[right] < threshold)
+        ++right;
+    if ((right - left) * 4 > bottom - top)
+        return {};
+    return {left, top, right - left, bottom - top};
+}
+
+bool divider(const tesseract::PageIterator& it, const QImage& image, int left, int right, int pad) {
+    int x1, y1, x2, y2;
+    if (!it.Baseline(tesseract::RIL_WORD, &x1, &y1, &x2, &y2))
+        return false;
+    const int base = (y1 + y2) / 2;
+    const int top = pad + (base - pad) / 3;
+    const int bottom = std::min(image.height() - pad, base + (base - pad) / 8);
+    if (top < pad || bottom <= top)
+        return false;
+    for (int x = std::max(0, left); x < std::min(image.width(), right); ++x) {
+        int y = top;
+        while (y < bottom && image.constScanLine(y)[x] < 151)
+            ++y;
+        if (y == bottom)
+            return true;
+    }
+    return false;
+}
+
+Line recognize(tesseract::TessBaseAPI& api, const QImage& gray, QRect area, int factor, int x) {
     Line line;
     const auto image = enlarged(gray.copy(area), factor);
-    api.SetImage(image.constBits(), image.width(), image.height(), 1, image.bytesPerLine());
-    if (api.Recognize(nullptr))
-        return line;
-    std::unique_ptr<tesseract::ResultIterator> it(api.GetIterator());
-    if (!it)
-        return line;
-    do {
-        int l, t, r, b;
-        std::unique_ptr<char[]> value(it->GetUTF8Text(tesseract::RIL_WORD));
-        if (!value || !it->BoundingBox(tesseract::RIL_WORD, &l, &t, &r, &b))
-            continue;
-        const auto text = QString::fromUtf8(value.get()).trimmed();
-        static const QRegularExpression readable("[\\p{L}\\p{N}]");
-        if (!text.contains(readable))
-            continue;
-        Token word;
-        word.text = text;
-        word.box = {area.x() + l / factor, area.y(), std::max(1, (r - l) / factor), area.height()};
-        word.confidence = qRound(it->Confidence(tesseract::RIL_WORD));
+    line.words = readLine(api, image, area, factor, x).words;
+    static const QRegularExpression readable("[\\p{L}\\p{N}]");
+    line.words.removeIf([](const Token& word) { return !word.text.contains(readable); });
+    for (const auto& word : std::as_const(line.words)) {
         line.confidence += word.confidence;
         const auto key = word.key();
         line.unknown += key.size() > 2 && !knownWord(key);
-        line.words.append(word);
-    } while (it->Next(tesseract::RIL_WORD));
+    }
     if (!line.words.isEmpty())
         line.confidence /= line.words.size();
     return line;
@@ -284,6 +320,75 @@ QVector<Token> run(const QVector<Token>& words, int x) {
 }
 } // namespace
 
+OcrLine readLine(tesseract::TessBaseAPI& api, const QImage& image, QRect area, int factor, int x,
+                 int pad) {
+    api.SetImage(image.constBits(), image.width(), image.height(), 1, image.bytesPerLine());
+    if (api.Recognize(nullptr))
+        return {};
+    std::unique_ptr<tesseract::ResultIterator> it(api.GetIterator());
+    if (!it)
+        return {};
+    OcrLine line;
+    const int pointer = (x - area.x() + pad) * factor;
+    const int margin = pad * factor;
+    constexpr auto level = tesseract::RIL_WORD;
+    do {
+        int l, t, r, b;
+        std::unique_ptr<char[]> value(it->GetUTF8Text(level));
+        if (!value || !it->BoundingBox(level, &l, &t, &r, &b))
+            continue;
+        auto text = QString::fromUtf8(value.get()).trimmed();
+        if (text == "|") {
+            const auto letter = capitalI(*it, image, {l, t, r - l, b - t}, margin);
+            if (!letter.isEmpty()) {
+                text = "I";
+                l = letter.left();
+                r = letter.right() + 1;
+            }
+        }
+        // A border can be read as punctuation on a word. Check the ink at that edge first.
+        const int edge = std::max(1, (b - t) / 4);
+        if (text.startsWith('|') &&
+            divider(*it, image, l - edge, (text == "|" ? r : l) + edge, margin)) {
+            if (pointer < l)
+                break;
+            if (text == "|" && pointer < r + factor)
+                return {{}, true};
+            line.words.clear();
+            text.remove(0, 1);
+        }
+        const bool end = text.size() > 1 &&
+                         (text.endsWith('|') || (t <= margin && b >= image.height() - margin &&
+                                                 !text.back().isLetterOrNumber())) &&
+                         divider(*it, image, r - edge, r + edge, margin);
+        if (end) {
+            if (std::abs(pointer - r) <= factor)
+                return {{}, true};
+            if (pointer > r) {
+                line.words.clear();
+                continue;
+            }
+            text.chop(1);
+        }
+        if (text.isEmpty())
+            continue;
+        Token word;
+        word.text = text;
+        word.box = {area.x() + l / factor - pad, area.y(), std::max(1, (r - l) / factor),
+                    area.height()};
+        if (text == "I" && !line.words.isEmpty()) {
+            auto& previous = line.words.last().box;
+            if (previous.left() < word.box.left() && previous.intersects(word.box))
+                previous.setRight(word.box.left() - 1);
+        }
+        word.confidence = qRound(it->Confidence(level));
+        line.words.append(word);
+        if (end)
+            break;
+    } while (it->Next(level));
+    return line;
+}
+
 bool shows(tesseract::TessBaseAPI& api, const Frame& f, const Token& word) {
     const auto wanted = word.key();
     if (wanted.size() < 3)
@@ -294,7 +399,7 @@ bool shows(tesseract::TessBaseAPI& api, const Frame& f, const Token& word) {
     if (area.isEmpty())
         return false;
     QString seen;
-    for (const auto& part : recognize(api, gray, area, scale).words)
+    for (const auto& part : recognize(api, gray, area, scale, area.center().x()).words)
         seen += part.key();
     api.Clear();
     // Edit distance over the longer word. Half of the letters must agree.
@@ -335,7 +440,7 @@ Block readDocument(Recognizers& recognizers, const Frame& f) {
     const int size = scale + std::min(f.review, 2);
     recognizers.share(int(pieces.size()), [&](tesseract::TessBaseAPI& engine, int i) {
         auto& [line, area, reading, verified, doubtful] = pieces[i];
-        reading = recognize(engine, gray, area, size);
+        reading = recognize(engine, gray, area, size, point.x());
         const auto* word = lines[line].contains(point * scale) ? reading.at(point) : nullptr;
         const bool unsure = word && (!knownWord(word->key()) || word->confidence < 80);
         if (!reading.unknown && !unsure)
@@ -344,7 +449,7 @@ Block readDocument(Recognizers& recognizers, const Frame& f) {
         if (chord)
             area = area.adjusted(-2, -2, 2, 2).intersected(gray.rect());
         // A second size settles most unfamiliar spellings, such as an l read as an exclamation mark.
-        QVector<Line> readings{reading, recognize(engine, gray, area, size + 1)};
+        QVector<Line> readings{reading, recognize(engine, gray, area, size + 1, point.x())};
         // A shortcut is a single token. Prefer a reading that round-trips through Qt.
         if (chord) {
             auto canonical = [](const Line& line) {
@@ -352,7 +457,7 @@ Block readDocument(Recognizers& recognizers, const Frame& f) {
             };
             if (std::none_of(readings.cbegin(), readings.cend(), canonical)) {
                 engine.SetPageSegMode(tesseract::PSM_SINGLE_WORD);
-                auto isolated = recognize(engine, gray, area, size + 1);
+                auto isolated = recognize(engine, gray, area, size + 1, point.x());
                 engine.SetPageSegMode(tesseract::PSM_SINGLE_LINE);
                 if (isolated.words.size() == 1) {
                     auto& candidate = isolated.words.first().text;
@@ -399,7 +504,7 @@ Block readDocument(Recognizers& recognizers, const Frame& f) {
         for (int other = 4; other > 0 && !verified; --other) {
             if (other == size || other == size + 1)
                 continue;
-            readings.append(recognize(engine, gray, area, other));
+            readings.append(recognize(engine, gray, area, other, point.x()));
             verified = settled();
         }
         doubtful = !verified;

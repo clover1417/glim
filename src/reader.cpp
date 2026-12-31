@@ -10,7 +10,6 @@
 #include <array>
 #include <cmath>
 #include <tesseract/baseapi.h>
-#include <tesseract/resultiterator.h>
 namespace glim {
 Reader::Reader()
     : recognizers(std::make_unique<Recognizers>()), applications(std::make_unique<Accessible>()) {
@@ -57,7 +56,7 @@ struct OutlinedText {
             return 0;
         };
         peak = quantile(2);
-        if (!count || peak < 170 || histogram[peak] * 100 < count * 4 ||
+        if (!count || peak < 170 || histogram[peak] * 100 < count * 4 || histogram[peak] * 2 > count ||
             quantile(45) - quantile(90) < 12)
             return;
         int red = 0, green = 0, blue = 0;
@@ -329,6 +328,43 @@ Region findLines(const Frame& f) {
     }
     return result;
 }
+// A rule crosses the whole strip or sticks out below the letters. Leave space on
+// both sides of the stroke so the stem of a p or q cannot split a word.
+QRect cell(const QImage& mask, QRect line, int pointer, bool singleBand) {
+    const int left = singleBand ? line.left() : std::max(0, std::min(line.left(), pointer - 1));
+    const int right =
+        singleBand ? line.right() : std::min(mask.width() - 1, std::max(line.right(), pointer + 1));
+    const int top = line.top() + line.height() / 3;
+    auto ink = [&](int y) {
+        const auto row = mask.constScanLine(y);
+        return std::count_if(row + left, row + right + 1, [](uchar v) { return v < 151; });
+    };
+    int bottom = line.bottom();
+    while (bottom > top && !ink(bottom))
+        --bottom;
+    if (bottom <= top + 2 || (bottom < line.bottom() && ink(bottom) * 4 >= ink(bottom - 2)))
+        return line;
+    const int gap = std::max(2, line.height() / 5);
+    for (int x = left; x <= right; ++x) {
+        int y = bottom;
+        for (; y >= top; --y) {
+            const auto row = mask.constScanLine(y);
+            if (row[x] >= 151 || (x - gap >= left && row[x - gap] < 151) ||
+                (x + gap <= right && row[x + gap] < 151))
+                break;
+        }
+        if (y >= top)
+            continue;
+        if (std::abs(x - pointer) <= 1)
+            return {};
+        if (x > pointer) {
+            line.setRight(std::min(line.right(), x - 2));
+            break;
+        }
+        line.setLeft(std::max(line.left(), x + 2));
+    }
+    return line;
+}
 int distance(QRect r, QPoint p) {
     int dx = std::max({r.left() - p.x(), 0, p.x() - r.right()});
     int dy = std::max({r.top() - p.y(), 0, p.y() - r.bottom()});
@@ -389,6 +425,13 @@ QVector<QRect> choose(const Region& region, const Frame& f) {
             if (std::abs(next.left() - last.left()) > height * 1.1 &&
                 std::abs(next.center().x() - last.center().x()) > height * 1.8)
                 continue;
+            // A badge beside a name can look like a short centered line above the paragraph.
+            if (!f.subtitle && dir < 0 && next.left() > last.left() + height &&
+                next.width() * 2 < last.width() && std::ranges::any_of(lines, [&](QRect other) {
+                    return other.right() < next.left() &&
+                           other.contains(last.left(), next.center().y());
+                }))
+                break;
             if (dir < 0)
                 group.prepend(next);
             else
@@ -466,8 +509,12 @@ Block Reader::readPicture(const Frame& f, Block flat) {
                !api->IsValidWord(key.toUtf8().constData()) &&
                !api->IsValidWord(word.text.toUtf8().constData());
     };
+    const QPoint point = f.point - f.origin;
+    bool divider = false;
     auto recognize = [&](const Region& region, const QImage& filtered = QImage{},
                          bool singleBand = false, int bias = 0) -> Block {
+        if (divider)
+            return {};
         Frame view = f;
         if (!filtered.isNull())
             view.image = filtered;
@@ -480,11 +527,18 @@ Block Reader::readPicture(const Frame& f, Block flat) {
             !singleBand && !f.subtitle &&
             std::any_of(lines.cbegin(), lines.cend(), [](QRect r) { return r.height() < 26; });
         for (auto r : lines) {
+            if (!f.subtitle && r.top() <= point.y() && point.y() <= r.bottom()) {
+                r = cell(region.mask, r, point.x(), singleBand);
+                if (r.isEmpty()) {
+                    divider = true;
+                    break;
+                }
+            }
             constexpr int pad = 9;
             int factor = r.height() < 17                                     ? 3
                          : (enlargeGroup || (f.subtitle && r.height() < 26)) ? 2
                                                                              : 1;
-            if (f.review && r.contains(f.point - f.origin))
+            if (f.review && r.contains(point))
                 factor = std::clamp((f.review == 1 ? 60 : 46) / r.height(), 1, 4);
             QImage strip(r.width() + 2 * pad, r.height() + 2 * pad, QImage::Format_Grayscale8);
             strip.fill(255);
@@ -501,26 +555,14 @@ Block Reader::readPicture(const Frame& f, Block flat) {
                 strip =
                     strip.scaled(strip.size() * factor, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
                         .convertToFormat(QImage::Format_Grayscale8);
-            api->SetImage(strip.constBits(), strip.width(), strip.height(), 1, strip.bytesPerLine());
-            if (api->Recognize(nullptr))
-                continue;
-            std::unique_ptr<tesseract::ResultIterator> it(api->GetIterator());
-            if (!it)
-                continue;
-            constexpr auto level = tesseract::RIL_WORD;
             const auto lineStart = block.words.size();
-            do {
-                int l, t, right, b;
-                std::unique_ptr<char[]> value(it->GetUTF8Text(level));
-                if (!value || !it->BoundingBox(level, &l, &t, &right, &b))
-                    continue;
-                QString token = QString::fromUtf8(value.get()).trimmed();
-                if (token == "|") {
-                    if ((b - t) > r.height() * factor * .95)
-                        continue;
-                    if ((right - l) * 4 < (b - t))
-                        token = "I";
-                }
+            const auto line = readLine(*api, strip, r, factor, point.x(), pad);
+            if (line.onDivider && r.contains(point)) {
+                divider = true;
+                break;
+            }
+            for (const auto& word : line.words) {
+                const auto& token = word.text;
                 if (!token.contains(QRegularExpression("[A-Za-z0-9]"))) {
                     static const QRegularExpression separator(R"(^[-:;|/\x{2013}\x{2014}]$)");
                     if (block.words.size() > lineStart && separator.match(token).hasMatch()) {
@@ -530,12 +572,10 @@ Block Reader::readPicture(const Frame& f, Block flat) {
                     }
                     continue;
                 }
-                const int confidence = qRound(it->Confidence(level));
+                const int confidence = word.confidence;
                 if (confidence > 55)
                     ++reliable;
-                QRect box(r.left() + l / factor - pad, r.top(), std::max(1, (right - l) / factor),
-                          r.height());
-                box.translate(f.origin);
+                const auto box = word.box.translated(f.origin);
                 if (lineStart > 0 && block.words.size() == lineStart && token.front().isLower()) {
                     auto& prev = block.words.back();
                     if (prev.text.endsWith('-') && prev.continuation.isEmpty()) {
@@ -564,15 +604,15 @@ Block Reader::readPicture(const Frame& f, Block flat) {
                     block.append(token.left(at + 1), QRect(box.topLeft(), QSize(x, box.height())));
                     block.words.back().confidence = confidence;
                     block.append(token.mid(at + 1), box.adjusted(skip, 0, 0, 0));
-                    if (it->Confidence(level) > 55)
+                    if (confidence > 55)
                         ++reliable;
                 } else
                     block.append(token, box);
                 block.words.back().confidence = confidence;
-            } while (it->Next(level));
+            }
         }
         api->Clear();
-        if (reliable * 2 < block.words.size() ||
+        if (divider || reliable * 2 < block.words.size() ||
             (f.subtitle && (reliable < 3 || reliable * 4 < block.words.size() * 3)))
             return {};
         if (!f.subtitle) {
@@ -652,7 +692,6 @@ Block Reader::readPicture(const Frame& f, Block flat) {
     };
     if (f.subtitle)
         return recognize(findLines(f));
-    QPoint point = f.point - f.origin;
     if (f.review) {
         auto region = textLines(f.image, point);
         // On a fresh capture, include a continuation that a cursor or

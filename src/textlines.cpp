@@ -92,7 +92,7 @@ QVector<QRect> components(const QImage& mask) {
         }
         int top = i / stride - 1, bottom = *std::max_element(queue.cbegin(), queue.cend()) / stride - 1;
         int height = bottom - top + 1, width = right - left + 1;
-        if (height >= 4 && height <= 72 && width <= height * 3 && width * 10 >= height &&
+        if (height >= 4 && height <= 72 && width <= height * 3 && (width + 1) * 10 >= height &&
             queue.size() >= height)
             result.append({left, top, width, height});
     }
@@ -242,6 +242,16 @@ Region textLines(const QImage& image, QPoint cursor) {
     for (auto rect : components(region.mask)) {
         auto match =
             std::find_if(runs.rbegin(), runs.rend(), [&](const Run& r) { return r.accepts(rect); });
+        // A thin stem can extend a line, but shouldn't set its height or baseline.
+        if (rect.width() * 10 < rect.height()) {
+            if (match != runs.rend() && match->count >= 2 && rect.height() >= match->height) {
+                const int gap = rect.left() - match->bounds.right() - 1;
+                if (gap >= 0 && gap <= rect.height() / 2 && rect.top() >= match->bounds.top() &&
+                    rect.bottom() <= match->bounds.bottom())
+                    match->bounds.setRight(rect.right());
+            }
+            continue;
+        }
         if (match == runs.rend())
             runs.append({rect, 1, double(rect.center().y()), double(rect.height())});
         else

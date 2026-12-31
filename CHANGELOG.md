@@ -1,5 +1,11 @@
 # What changed
 
+## 0.4.3
+
+- Discord draws a capital *I* as a plain line, and glim used to throw it away and cut the sentence there. So *that's not what I mean* came out as if somebody had only written *mean*, and the card said **xấu tính**. It reads the whole line now and says **có ý, định nói**.
+- A thin line between two buttons or two table cells isn't read as a letter or mixed into the words next to it anymore.
+- On arm64 linux, glim sometimes read a whole paragraph as two random letters. It reads the paragraph now.
+
 ## 0.4.2
 
 - Right after the first install, some linux panels showed a pink and black square in the tray until you logged in again. The icon is there from the start now.

@@ -16,6 +16,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPainter>
@@ -38,6 +39,103 @@ Block line(const QString& text) {
 // Marked sentences below are recorded answers of the translation service.
 Page read(const Block& b, const QString& marked, const QHash<QString, QString>& words = {}) {
     return interpret(b, Rendering::read(marked), words);
+}
+void wrappedParagraph(Reader& reader) {
+    const auto page =
+        QImage(QFileInfo(__FILE__).dir().filePath("pages/4.png")).convertToFormat(QImage::Format_RGB32);
+    check(!page.isNull(), "paragraph screenshot");
+    for (bool desktop : {false, true})
+        for (auto point : {QPoint(523, 96), QPoint(872, 108)}) {
+            const auto area = searchArea(page.size(), point);
+            const auto block =
+                reader.read({page.copy(area), area.topLeft(), point, false, desktop, true});
+            check(block.text ==
+                      "Considering the scale, some of these events may run without your conscious "
+                      "permission. A hypothetical reality generated entirely within consciousness "
+                      "could still contain things its observer desperately wishes to escape.",
+                  "a short line in the margin does not cut off the next line of a paragraph");
+        }
+}
+void verticalStrokes(Reader& reader, Translation& offline) {
+    const auto chat = QImage(QFileInfo(__FILE__).dir().filePath("../docs/discord.png"))
+                          .convertToFormat(QImage::Format_RGB32);
+    check(!chat.isNull(), "Discord screenshot");
+    const QString first = "that's not what I mean", second = "why are you being so mean";
+    for (bool desktop : {true, false}) {
+        auto hover = [&](QPoint point, const QString& sentence, const QString& word,
+                         const QString& meaning = {}) {
+            const auto area = searchArea(chat.size(), point);
+            auto block = reader.read({chat.copy(area), area.topLeft(), point, false, desktop, true});
+            const int hit = block.indexAt(point);
+            const bool joined = !desktop && sentence == second && block.text == first + ' ' + second;
+            check((block.text == sentence || joined) && block.words.value(hit).text == word,
+                  "each word keeps its whole Discord message");
+            if (meaning.isEmpty())
+                return;
+            block.game = !desktop;
+            Gloss selected;
+            offline.translate(block, [&](const Page& page) { selected = page.glosses.value(hit); });
+            check(selected.contextual == meaning, "the sense of mean fits the message");
+        };
+        hover({254, 405}, first, "mean", "có ý, định nói");
+        hover({223, 405}, first, "I");
+        hover({192, 405}, first, "what");
+        hover({110, 405}, first, "that's");
+        hover({290, 438}, second, "mean", "xấu tính");
+    }
+    const auto dir = QFileInfo(__FILE__).dir();
+    auto fixture = [&](const QString& name) {
+        auto image = QImage(dir.filePath("strokes/" + name + ".png"));
+        check(!image.isNull(), "vertical stroke screenshot");
+        return image.convertToFormat(QImage::Format_RGB32);
+    };
+    struct Buttons {
+        int home, about, contact, bar;
+    };
+    for (bool desktop : {true, false}) {
+        auto hover = [&](const QImage& image, int x, int y) {
+            return reader.read({image, {}, {x, y}, false, desktop});
+        };
+        auto buttons = [&](const QImage& image, int y, Buttons x) {
+            check(hover(image, x.home, y).text == "Home" && hover(image, x.about, y).text == "About" &&
+                      hover(image, x.contact, y).text == "Contact" &&
+                      hover(image, x.bar, y).words.isEmpty(),
+                  "vertical bars keep neighbouring buttons apart");
+        };
+        auto cells = [&](const QImage& image, int y, int price, int amount) {
+            check(hover(image, price, y).text == "Price" && hover(image, amount, y).text == "Amount",
+                  "a thin border separates table cells");
+        };
+        // Each row keeps the original 500 by 120 crop and pointer positions.
+        auto samples = [&](const QString& name, int y, int when, int how, int want, Buttons menu,
+                           int price, int amount, int please, int wait, int cursor) {
+            const auto image = fixture(name);
+            auto row = [&](int i) { return image.copy(0, i * 120, 500, 120); };
+            auto letter = [&](int i, int x, const QString& text, int index) {
+                const auto block = hover(row(i), x, y);
+                check(block.text == text && block.indexAt({x, y}) == index,
+                      "a narrow capital I is selectable between words");
+            };
+            letter(0, when, "when I saw you", 1);
+            letter(1, how, "how I feel", 1);
+            letter(2, want, "This is what I want", 3);
+            buttons(row(3), y, menu);
+            cells(row(4), y, price, amount);
+            const auto field = row(5);
+            check(hover(field, please, y).text == "Please" && hover(field, wait, y).text == "wait" &&
+                      hover(field, cursor, y).indexAt({cursor, y}) < 0,
+                  "a text cursor is not a word");
+        };
+        samples("dejavu-14", 65, 74, 65, 119, {49, 103, 158, 78}, 44, 101, 51, 109, 80);
+        samples("dejavu-18", 64, 86, 75, 144, {55, 124, 195, 92}, 48, 121, 57, 131, 94);
+        samples("dejavu-28", 60, 118, 101, 209, {68, 177, 286, 126}, 58, 171, 72, 188, 130);
+        samples("noto-14", 65, 72, 63, 112, {49, 102, 157, 77}, 44, 95, 50, 102, 76);
+        buttons(fixture("arial-14"), 65, {48, 96, 146, 74});
+        buttons(fixture("aptos-12"), 66, {45, 82, 122, 64});
+        buttons(fixture("aptos-14"), 66, {48, 92, 139, 72});
+        buttons(fixture("tahoma-18"), 64, {53, 119, 190, 88});
+        cells(fixture("serif-18"), 64, 51, 126);
+    }
 }
 #ifdef Q_OS_LINUX
 // Hyprland lists its windows in no useful order.
@@ -478,6 +576,8 @@ int main(int argc, char** argv) {
     check(test.indexAt(test.words[2].box.center()) == 2 && test.indexAt({-20, -20}) < 0, "hit-testing");
     Reader reader;
     check(reader.available(), "Tesseract model");
+    wrappedParagraph(reader);
+    verticalStrokes(reader, offline);
     QImage pic(1100, 180, QImage::Format_RGB32);
     pic.fill(QColor("#191927"));
     QPainter p(&pic);
