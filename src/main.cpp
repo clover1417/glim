@@ -218,11 +218,6 @@ int main(int argc, char** argv) {
         QTextStream(stderr) << msg << Qt::endl;
         return 1;
     };
-#ifdef Q_OS_MACOS
-    // Launch a separate reader so unregistering the agent cannot terminate a live session.
-    if (verb == "login")
-        return readerActive() || QProcess::startDetached(app->applicationFilePath(), {"serve"}) ? 0 : 1;
-#endif
     if (verb == "startup") {
         if (args.size() > 2) {
             if (args.size() != 3 || (args[2] != "on" && args[2] != "off"))
@@ -230,13 +225,7 @@ int main(int argc, char** argv) {
             if (auto error = setStartAtLogin(args[2] == "on"); !error.isEmpty())
                 return fail(error);
         }
-        const auto state = startupState();
-        if (state == Startup::Unavailable)
-            return fail("Open the installed Glim app to manage login items.");
-        out << (state == Startup::Pending ? "pending"
-                : state == Startup::On    ? "on"
-                                          : "off")
-            << Qt::endl;
+        out << (startsAtLogin() ? "on" : "off") << Qt::endl;
         return 0;
     }
     if (verb == "tui" || (argc == 1 && tui::Console::attached()))

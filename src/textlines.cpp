@@ -347,7 +347,10 @@ Region textLines(const QImage& image, QPoint cursor) {
         const int edge = run.bounds.right();
         int end = edge;
         const int limit = std::min(image.width() - 1, edge + rect.height() / 2);
-        for (int x = edge + 1; x <= limit && x - end <= extra + 2; ++x) {
+        // The horizontal side bearing scales with the glyph, independently
+        // of the amount of padding added above its ascenders.
+        const int spacing = std::max(extra + 2, rect.height() / 4);
+        for (int x = edge + 1; x <= limit && x - end <= spacing; ++x) {
             int ink = 0;
             for (int y = rect.top(); y <= rect.bottom(); ++y)
                 if (region.mask.constScanLine(y)[x] < 140)

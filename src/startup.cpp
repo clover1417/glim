@@ -15,9 +15,9 @@ static QString command() {
     const auto launcher = QCoreApplication::applicationDirPath() + "/glimw.exe";
     return '"' + QDir::toNativeSeparators(launcher) + "\" serve";
 }
-Startup startupState() {
+bool startsAtLogin() {
     const auto value = QSettings(run, QSettings::NativeFormat).value("Glim").toString();
-    return value.compare(command(), Qt::CaseInsensitive) == 0 ? Startup::On : Startup::Off;
+    return value.compare(command(), Qt::CaseInsensitive) == 0;
 }
 QString setStartAtLogin(bool enabled) {
     QSettings entries(run, QSettings::NativeFormat);
@@ -39,7 +39,7 @@ QString setStartAtLogin(bool enabled) {
         entries.remove("Glim");
     }
     entries.sync();
-    if (entries.status() != QSettings::NoError || (startupState() == Startup::On) != enabled)
+    if (entries.status() != QSettings::NoError || startsAtLogin() != enabled)
         return "Windows could not update Glim's startup entry.";
     return {};
 }
@@ -67,14 +67,12 @@ static QByteArray registeredCommand() {
         }
     return {};
 }
-Startup startupState() {
+bool startsAtLogin() {
     if (registeredCommand() != executable())
-        return Startup::Off;
+        return false;
     QSettings file(entry(), QSettings::IniFormat);
     file.beginGroup("Desktop Entry");
-    return file.value("Hidden").toBool() || !file.value("X-GNOME-Autostart-enabled", true).toBool()
-               ? Startup::Off
-               : Startup::On;
+    return !file.value("Hidden").toBool() && file.value("X-GNOME-Autostart-enabled", true).toBool();
 }
 static QString writeFile(const QString& path, const QByteArray& data) {
     if (!QDir().mkpath(QFileInfo(path).absolutePath()))

@@ -81,7 +81,7 @@ class Editor final : public QObject {
     Q_PROPERTY(bool example READ example NOTIFY samplesChanged)
     Q_PROPERTY(bool startup READ startup NOTIFY startupChanged)
     Q_PROPERTY(QString startupError READ startupError NOTIFY startupChanged)
-    Startup registration = startupState();
+    bool registration = startsAtLogin();
     QString loginError;
     Preview* preview;
     Config cfg;
@@ -202,7 +202,7 @@ class Editor final : public QObject {
                 [this](Qt::ApplicationState state) {
                     if (state != Qt::ApplicationActive)
                         return;
-                    const auto current = startupState();
+                    const auto current = startsAtLogin();
                     if (registration != current) {
                         registration = current;
                         loginError.clear();
@@ -216,20 +216,14 @@ class Editor final : public QObject {
         connect(&file, &QFileSystemWatcher::directoryChanged, this, &Editor::load);
     }
     bool startup() const {
-        return registration == Startup::On || registration == Startup::Pending;
+        return registration;
     }
     QString startupError() const {
-        if (!loginError.isEmpty())
-            return loginError;
-        if (registration == Startup::Pending)
-            return "Waiting for approval in System Settings > General > Login Items.";
-        if (registration == Startup::Unavailable)
-            return "Open the installed Glim app to manage login items.";
-        return {};
+        return loginError;
     }
     Q_INVOKABLE void setStartup(bool enabled) {
         loginError = setStartAtLogin(enabled);
-        registration = startupState();
+        registration = startsAtLogin();
         emit startupChanged();
     }
     QStringList sections() const {

@@ -58,33 +58,39 @@ void wrappedParagraph(Reader& reader) {
                   "a short line in the margin does not cut off the next line of a paragraph");
         }
 }
+// Preserve the same glyphs and clipped baselines on every desktop. Asking Qt
+// for a font by name can silently substitute a different face or hinting.
+QImage paragraphImage(const QString& name) {
+    auto image = QImage(QFileInfo(__FILE__).dir().filePath("paragraphs/" + name + ".png"));
+    check(!image.isNull(), "paragraph image");
+    return image.convertToFormat(QImage::Format_RGB32);
+}
 void paragraphEdges(Reader& reader) {
     const QStringList rows{"The old bridge across the river", "was already closed when we",
                            "finally arrived at the station", "after the long journey through",
                            "the valley in the evening."};
-    QImage page(1000, 864, QImage::Format_RGB32);
-    for (int size : {22, 28}) {
-        page.fill(QColor("#212332"));
-        QPainter painter(&page);
-        QFont font("Noto Sans");
-        font.setPixelSize(size);
-        painter.setFont(font);
-        painter.setPen(Qt::white);
+    QImage page;
+    for (const QString& name : QStringList{"noto-22", "dejavu-28", "noto-28"}) {
+        page = paragraphImage(name);
+        const int size = name.section('-', 1).toInt();
         const int pitch = qRound(size * 1.75);
-        for (int i = 0; i < rows.size(); ++i)
-            painter.drawText(170, 320 + i * pitch, rows[i]);
-        painter.end();
-        for (bool desktop : {false, true})
+        for (auto [desktop, fallback] :
+             {std::pair{false, false}, std::pair{false, true}, std::pair{true, true}})
             for (int row : {0, 2, 4}) {
                 const QPoint point(170 + size * 2, 320 + row * pitch - size / 3);
                 const auto area = searchArea(page.size(), point);
-                Frame frame{page.copy(area), area.topLeft(), point, false, desktop, true};
+                Frame frame{page.copy(area), area.topLeft(), point, false, desktop, fallback};
                 int captures = 0;
                 const auto block = reader.read(frame, page.size(), [&](QRect rect) {
                     check(++captures == 1 && page.rect().contains(rect),
                           "only one wider capture inside the window");
                     return page.copy(rect);
                 });
+                check(captures == 1, "a cropped paragraph needs one follow-up");
+                if (block.text != rows.join(' '))
+                    QTextStream(stderr)
+                        << name << " row " << row << (desktop ? " document: " : " game: ") << block.text
+                        << Qt::endl;
                 check(block.text == rows.join(' '), "hovering either end keeps the whole paragraph");
                 check(frame.image.rect().translated(frame.origin).contains(block.bounds) &&
                           block.indexAt(point) >= 0,
@@ -92,6 +98,7 @@ void paragraphEdges(Reader& reader) {
             }
     }
 
+    page = paragraphImage("noto-28");
     const QPoint point(226, 311);
     const auto area = searchArea(page.size(), point);
     Frame frame{page.copy(area), area.topLeft(), point, false, true, true};
@@ -113,41 +120,28 @@ void paragraphEdges(Reader& reader) {
     });
     check(same.text == rows.mid(0, 2).join(' '), "resampling intact lines keeps the reading");
 
-    enum class Layout { Paragraph, Bubbles, Previews };
-    auto readRows = [&](const QStringList& text, Layout layout) {
-        page.fill(QColor("#212332"));
-        QPainter p(&page);
-        QFont font("Noto Sans");
-        font.setPixelSize(22);
-        p.setFont(font);
-        p.setPen(Qt::white);
-        for (int i = 0; i < text.size(); ++i) {
-            const int y = 320 + 39 * i;
-            if (layout == Layout::Bubbles)
-                p.fillRect(154, y - 25, 340, 33, QColor("#353746"));
-            p.drawText(170, y, text[i]);
-        }
-        p.end();
+    auto readRows = [&](const QString& image, const QStringList& text, bool paragraph = false) {
+        page = paragraphImage(image);
         for (int i = 0; i < text.size(); ++i) {
             const QPoint pos(186, 313 + i * 39);
             const auto rect = searchArea(page.size(), pos);
             Frame sample{page.copy(rect), rect.topLeft(), pos, false, true, true};
             const auto block = reader.read(sample, page.size(), [&](QRect more) {
-                check(layout == Layout::Paragraph, "an isolated row needs no second capture");
+                check(paragraph, "an isolated row needs no second capture");
                 return page.copy(more);
             });
-            check(block.text == (layout == Layout::Paragraph ? text.join(' ') : text[i]),
+            check(block.text == (paragraph ? text.join(' ') : text[i]),
                   "aligned text wraps within a panel and stops at its edge");
         }
     };
     readRows(
+        "name",
         {"The first person to arrive was", "Sarah from the press office", "who waited at the station."},
-        Layout::Paragraph);
-    readRows({"please send me the address", "got it thanks"}, Layout::Bubbles);
-    readRows({"play", "skip"}, Layout::Bubbles);
-    readRows({"We ran back to the station. Farmers in the valley harvest their",
-              "Farmers in the valley harvest their rice before the storm."},
-             Layout::Previews);
+        true);
+    readRows("messages", {"please send me the address", "got it thanks"});
+    readRows("buttons", {"play", "skip"});
+    readRows("previews", {"We ran back to the station. Farmers in the valley harvest their",
+                          "Farmers in the valley harvest their rice before the storm."});
 }
 void readingOrder(Reader& reader) {
     check(!endsSentence("Dr.") && !endsSentence("J.") && endsSentence("finished.") &&
@@ -177,37 +171,15 @@ void readingOrder(Reader& reader) {
     check(joinRows(note, note.words.size(), other.words, note.bounds, other.bounds.translated(0, 45),
                    2) == Join::Separate,
           "a period alone cannot bridge a wide gap between unrelated rows");
-    QImage panel(900, 180, QImage::Format_RGB32);
-    QFont font("Noto Sans");
-    font.setPixelSize(22);
-    QPainter p(&panel);
-    p.setFont(font);
-    for (int x = 0; x < panel.width(); ++x) {
-        int level = 40 + x / 10;
-        p.fillRect(x, 0, 1, panel.height(), QColor(level, level, level));
-    }
-    p.setPen(QColor(155, 155, 155));
-    p.drawText(80, 73, "We followed the narrow path to the river");
-    p.drawText(80, 106, "and waited for the morning train.");
-    p.end();
+    auto panel = paragraphImage("shaded");
     for (bool desktop : {true, false}) {
         const auto result = reader.read({panel, {}, {130, 66}, false, desktop, false});
         check(result.text ==
                   "We followed the narrow path to the river and waited for the morning train.",
               "a shaded panel retains the words at its low contrast end");
     }
-    panel.fill(QColor("#212332"));
-    p.begin(&panel);
-    p.setFont(font);
-    p.setPen(Qt::white);
+    panel = paragraphImage("touching");
     const QStringList messages{"please send me the address", "got it thanks"};
-    for (int i = 0; i < 2; ++i) {
-        const auto y = 64 + 32 * i;
-        p.fillRect(64, y - 24, p.fontMetrics().horizontalAdvance(messages[i]) + 32, 32,
-                   QColor("#353746"));
-        p.drawText(80, y, messages[i]);
-    }
-    p.end();
     Recognizers engines;
     Frame frame{panel, {}, {114, 57}, false, true};
     const auto first = readDocument(engines, frame);
@@ -250,10 +222,13 @@ void movingHighlight() {
         clipped.append(before.words[i]);
     clipped.partial = true;
     auto next = clipped;
+    const auto original = frame.pixel(point);
     frame.setPixelColor(point, Qt::red);
     track.recover(next, before, point, frame, {});
     check(next.text == before.text && next.indexAt(point) == 2,
           "two matching anchors recover a dropped word that remains visible");
+    frame.setPixel(point, original);
+    check(track.compare(frame, {}) == Change::Stable, "the intact low-contrast panel is stable");
     p.begin(&frame);
     p.fillRect(before.words.first().box, paper);
     p.end();

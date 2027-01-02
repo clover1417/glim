@@ -17,17 +17,35 @@ if find "$app" \( -iname 'libjbig*.dylib' -o -iname 'liblzo*.dylib' \) -print | 
     exit 1
 fi
 bin="$app/Contents/MacOS/glim"
-agent="$app/Contents/Library/LaunchAgents/io.github.clover1417.glim.reader.plist"
-plutil -lint "$agent"
-test "$(plutil -extract BundleProgram raw "$agent")" = Contents/MacOS/glim
-test "$(plutil -extract ProgramArguments.1 raw "$agent")" = login
+# Test the real per-user registration without touching the runner's login items.
+export HOME="$work/home"
+mkdir -p "$HOME"
+export CFFIXED_USER_HOME="$HOME"
+agent="$HOME/Library/LaunchAgents/io.github.clover1417.glim.reader.plist"
 test "$("$bin" startup)" = off
+test "$("$bin" startup on)" = on
+plutil -lint "$agent"
+program=$(plutil -extract ProgramArguments.0 raw "$agent")
+action=$(plutil -extract ProgramArguments.1 raw "$agent")
+test "$program" -ef "$bin"
+test "$action" = serve
+test "$(plutil -extract RunAtLoad raw "$agent")" = true
 capture=$(cd "${2:-build}" && pwd)/glim-mac-capture
 cd "$work"
+window=
+cleanup() {
+    "$bin" quit || true
+    if [[ -n $window ]]; then
+        kill "$window" 2>/dev/null || true
+        grep -v '^dyld\[' "$work/gui.log" || true
+    fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
 "$bin" config init
 "$bin" set general online=false
-# Exercise the bundled agent's arguments without granting login permissions on the runner.
-"$bin" login
+"$program" "$action" > "$work/reader.log" 2>&1 &
+reader=$!
 deadline=$((SECONDS + 30))
 until "$bin" status --json | jq -e '.pid and .enabled' >/dev/null; do
     if ((SECONDS >= deadline)); then
@@ -36,15 +54,11 @@ until "$bin" status --json | jq -e '.pid and .enabled' >/dev/null; do
     fi
     sleep .25
 done
+test "$("$bin" startup off)" = off
+test ! -e "$agent"
+"$bin" status --json | jq -e --argjson reader "$reader" '.pid == $reader and .enabled'
 DYLD_PRINT_LIBRARIES=1 "$bin" </dev/null 2>"$work/gui.log" &
 window=$!
-cleanup() {
-    "$bin" quit || true
-    kill "$window" 2>/dev/null || true
-    grep -v '^dyld\[' "$work/gui.log" || true
-    rm -rf "$work"
-}
-trap cleanup EXIT
 "$bin" on
 # The reader can be ready before the settings window appears on a cold launch.
 deadline=$((SECONDS + 30))

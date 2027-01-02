@@ -118,6 +118,32 @@ bool filled(const QImage& gray, QRect box, int side) {
     return false;
 }
 
+// Sparse layout sometimes gives a complete line the height of two lines
+// when the crop cuts through the next one. A band of paper between the two
+// lets us drop just the clipped edge before comparing row sizes and spacing.
+static void trimFragment(const QImage& page, QRect& line) {
+    const bool top = line.top() == 0;
+    if ((!top && line.bottom() + 1 != page.height()) || line.height() < 20)
+        return;
+    int blank = 0;
+    for (int i = 0; i < line.height() * 2 / 3; ++i) {
+        const int y = top ? line.top() + i : line.bottom() - i;
+        const auto* start = page.constScanLine(y) + line.left();
+        auto [low, high] = std::minmax_element(start, start + line.width());
+        if (*high - *low < 12) {
+            ++blank;
+            continue;
+        }
+        if (blank * 6 >= line.height() && (i - blank) * 4 <= line.height()) {
+            if (top)
+                line.setTop(y);
+            else
+                line.setBottom(y);
+            return;
+        }
+        blank = 0;
+    }
+}
 QVector<QRect> layout(tesseract::TessBaseAPI& api, const QImage& page, QVector<QRect>& words) {
     QVector<QRect> pieces;
     api.SetPageSegMode(tesseract::PSM_SPARSE_TEXT);
@@ -136,6 +162,10 @@ QVector<QRect> layout(tesseract::TessBaseAPI& api, const QImage& page, QVector<Q
             words.append(QRect(QPoint(l, t), QPoint(r - 1, b - 1)).intersected(page.rect()));
     } while (it->Next(tesseract::RIL_WORD));
     for (auto& piece : pieces) {
+        piece &= page.rect();
+        if (piece.isEmpty())
+            continue;
+        trimFragment(page, piece);
         QRect text;
         bool pictures = false;
         for (const auto& word : std::as_const(words))
