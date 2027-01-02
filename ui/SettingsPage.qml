@@ -131,4 +131,39 @@ ColumnLayout {
             }
         }
     }
+    SettingGroup {
+        visible: root.global
+        title: "Updates"
+        SettingRow {
+            id: reminders
+            label: "Remind me about updates"
+            description: "Check GitHub daily. No lookup text is sent."
+            Controls.Switch {
+                objectName: "updateReminders"
+                checked: editor.updates.automatic
+                onToggled: editor.updates.setAutomatic(checked)
+                Accessible.name: reminders.label
+                Accessible.description: reminders.description
+            }
+        }
+        SettingRow {
+            label: "Glim " + editor.updates.version
+            description: editor.updates.status
+            Controls.Button {
+                objectName: "checkUpdates"
+                text: editor.updates.checking ? "Checking…" : "Check for updates"
+                enabled: !editor.updates.checking
+                onClicked: editor.updates.check()
+            }
+        }
+        SettingRow {
+            visible: !!editor.updates.available
+            label: "Glim " + editor.updates.available + " is available"
+            Controls.Button {
+                objectName: "downloadUpdate"
+                text: "Update"
+                onClicked: editor.updates.update()
+            }
+        }
+    }
 }

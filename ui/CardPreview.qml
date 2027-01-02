@@ -7,7 +7,9 @@ ColumnLayout {
     id: root
 
     property bool side: false
-    readonly property bool compact: !side && !browse
+    property bool editing: false
+    property bool editingDetails: false
+    readonly property bool compact: !side && !browse && !editing
     readonly property bool tight: width < Desktop.unit * 25
     property string profile: "default"
     readonly property string instruction: !editor.runtime.enabled ? "Lookup is paused."
@@ -18,13 +20,14 @@ ColumnLayout {
     property int index: 0
     readonly property bool above: editor.values["widget/position"] === "above"
     readonly property int count: editor.samples.length
-    readonly property bool expanded: browse && details.checked
+    readonly property bool expanded: browse ? details.checked : editingDetails
     spacing: Kirigami.Units.smallSpacing
 
     function toggleView() {
+        if (!browse)
+            details.checked = !editing || editingDetails;
         browse = !browse;
         if (browse) {
-            details.checked = true;
             back.forceActiveFocus(Qt.TabFocusReason);
         } else {
             expand.forceActiveFocus(Qt.BacktabFocusReason);
@@ -44,6 +47,7 @@ ColumnLayout {
     }
     onCountChanged: if (index >= count) showEntry(0)
     onExpandedChanged: view.contentItem.contentY = 0
+    onEditingChanged: view.contentItem.contentY = 0
     Keys.onLeftPressed: if (browse) showEntry(index - 1)
     Keys.onRightPressed: if (browse) showEntry(index + 1)
 
@@ -90,7 +94,7 @@ ColumnLayout {
         Controls.ToolButton {
             id: expand
             visible: !root.browse
-            text: "Show details"
+            text: root.editing ? "Enlarge" : "Show details"
             icon.source: "next.svg"
             onClicked: root.toggleView()
         }
@@ -148,7 +152,7 @@ ColumnLayout {
                 Layout.maximumHeight: root.compact ? Math.max(Desktop.unit * 4, view.availableHeight) : implicitHeight
                 Layout.maximumWidth: content.width
                 Accessible.role: Accessible.Graphic
-                Accessible.name: editor.description(root.index, root.expanded)
+                Accessible.name: source.toString().length ? editor.description(root.index, root.expanded) : ""
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
                 TapHandler {
                     onTapped: {
@@ -167,7 +171,8 @@ ColumnLayout {
         Layout.bottomMargin: Desktop.gap
         wrapMode: Text.Wrap
         horizontalAlignment: Text.AlignHCenter
-        text: root.instruction
+        text: root.editingDetails ? "Show details with " + Desktop.keys((editor.values["default/hold"] ?? "")
+            + "+" + (editor.values["default/expand"] ?? "")) + "." : root.instruction
         opacity: 0.8
     }
     Item { visible: root.side; Layout.fillHeight: true }

@@ -37,11 +37,13 @@ Rectangle {
             spacing: Desktop.small
             Controls.Label {
                 id: caption
+                objectName: "caption"
                 Layout.fillWidth: true
                 text: row.label
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 TapHandler {
+                    enabled: field.children.length === 1
                     onTapped: {
                         const control = field.children[0];
                         if (control?.enabled && typeof control.click === "function")

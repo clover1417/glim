@@ -25,6 +25,7 @@ struct Row {
     QFont font;
     QColor color;
     int gap;
+    CardField field;
 };
 
 int cardWidth(const Style& style, bool expanded, int available) {
@@ -49,7 +50,143 @@ QTextLayout::FormatRange underline(const Gloss& gloss, bool compact, const QColo
         return {gloss.focus, gloss.length, focus};
     return {int(gloss.before.size()) + first, end - first, focus};
 }
+QList<Row> content(const Style& s, const Gloss& g, bool expanded, const Definition& entry) {
+    auto px = [&](double n) { return qRound(s.scale * n); };
+    auto font = [&](int size, QFont::Weight weight) {
+        QFont f(s.font);
+        f.setPixelSize(px(size));
+        f.setWeight(weight);
+        f.setHintingPreference(QFont::PreferVerticalHinting);
+        // An alpha surface can be copied to a display with a different subpixel order.
+        f.setStyleStrategy(QFont::NoSubpixelAntialias);
+        return f;
+    };
+    const int em = s.size;
+    const auto& fields = s.layout(expanded).fields;
+    QList<Row> rows;
+    const auto original = g.original.isEmpty() ? entry.original : g.original;
+    const auto headline = g.contextual.isEmpty() ? original : g.contextual;
+    const auto title = g.provisional && !original.isEmpty() ? "Gốc: " + original : headline;
+    const auto draft = mixed(s.accent, s.muted);
+    auto same = [](QString a, QString b) {
+        static const QRegularExpression terminal(R"([.,;:!?]+$)");
+        return a.simplified().remove(terminal).compare(b.simplified().remove(terminal),
+                                                       Qt::CaseInsensitive) == 0;
+    };
+    using F = CardField;
+    const bool hasMeaning = fields.contains(F::Meaning);
+    const bool hasUsage = fields.contains(F::Usage);
+    const bool context = !g.before.isEmpty() || !g.after.isEmpty();
+    const bool acronym = !g.expansion.isEmpty();
+    const bool literal =
+        fields.contains(F::Original) && (!g.provisional || !hasMeaning) && !acronym &&
+        (expanded || (!original.isEmpty() && !(hasMeaning && same(original, headline)) &&
+                      !(hasUsage && same(original, g.usage))));
+    for (const auto field : fields) {
+        auto add = [&](const QString& text, int size, QFont::Weight weight, QColor color, int gap) {
+            if (!text.isEmpty())
+                rows.append({text, font(size, weight), color, rows.isEmpty() ? 0 : px(gap), field});
+        };
+        switch (field) {
+        case F::Meaning:
+            add(title.isEmpty() ? QStringLiteral("…") : title, qRound(em * 1.4), QFont::Bold,
+                g.draft && contrast(draft, s.background) >= minimumTextContrast ? draft : s.accent,
+                em / 2);
+            break;
+        case F::Usage:
+            if (!hasMeaning || !same(g.usage, headline))
+                add(g.usage, em, QFont::Medium, s.foreground, 2);
+            break;
+        case F::Expansion:
+            if (!hasMeaning || !sameLetters(g.expansion, headline))
+                add(g.expansion, em - 2, QFont::Normal, s.foreground, 2);
+            break;
+        case F::About:
+            if (expanded || !hasMeaning || sameLetters(g.expansion, headline) ||
+                sameLetters(g.word, headline))
+                add(g.about, em - 2, QFont::Normal, s.foreground, 2);
+            break;
+        case F::Original:
+            if (literal)
+                add("Gốc: " + (original.isEmpty() ? QStringLiteral("…") : original), em - 2,
+                    QFont::Normal, s.foreground, 2);
+            break;
+        case F::Phrase:
+            add(g.phrase.isEmpty() ? g.word : g.phrase, em - 2, QFont::Normal, s.muted, em / 2);
+            break;
+        case F::Translation:
+            if (context || (!(hasMeaning && same(g.sentence, headline)) &&
+                            !(hasUsage && same(g.sentence, g.usage))))
+                add(g.sentence, em, QFont::Normal, s.foreground, em / 2);
+            break;
+        case F::Source:
+            if (context || !fields.contains(F::Phrase))
+                add(g.before + g.word + g.after, em - 1, QFont::Normal, s.muted, 4);
+            break;
+        case F::Headword: {
+            auto word = g.word;
+            static const QRegularExpression terminal(R"([.,!?;:]+$)");
+            word.remove(terminal);
+            if (!acronym && !entry.head.isEmpty() && entry.head.compare(word, Qt::CaseInsensitive) != 0)
+                word = entry.head;
+            add(word, em, QFont::DemiBold, s.foreground, em + 6);
+            break;
+        }
+        case F::Grammar:
+            if (!acronym) {
+                const auto label = partLabel(g, entry);
+                if (!rows.isEmpty() && rows.last().field == F::Headword && !label.isEmpty())
+                    rows.last().text += QChar::Nbsp + label;
+                else
+                    add(label, em, QFont::DemiBold, s.foreground, 5);
+            }
+            break;
+        case F::Pronunciation:
+            if (!entry.sound.isEmpty()) {
+                const auto sound = "/" + entry.sound + "/";
+                if (!rows.isEmpty() && rows.last().field == F::Headword)
+                    rows.last().text += "   " + sound;
+                else
+                    add(sound, em, QFont::DemiBold, s.foreground, 5);
+            }
+            break;
+        case F::Note:
+            add(g.note, em - 1, QFont::Normal, s.foreground, 5);
+            break;
+        case F::Definition:
+            if (!acronym)
+                add(entry.meaning, em - 1, QFont::Normal, s.foreground, 6);
+            break;
+        case F::Example:
+            if (!acronym)
+                add(entry.example, em - 2, QFont::Normal, s.muted, 5);
+            break;
+        case F::Alternatives:
+            if (acronym && !g.others.isEmpty())
+                add("Nghĩa khác: " + g.others, em - 1, QFont::Normal, s.foreground, 6);
+            else if (!acronym && !(hasMeaning && same(entry.alternatives, headline)) &&
+                     !(literal && same(entry.alternatives, original)))
+                add(entry.alternatives, em - 1, QFont::Normal, s.accent, 6);
+            break;
+        case F::Word:
+            add(g.word, em, QFont::DemiBold, s.foreground, 5);
+            break;
+        }
+    }
+    if (rows.isEmpty())
+        rows.append(
+            {QStringLiteral("Chưa có thông tin"), font(em, QFont::Normal), s.muted, 0, F::Note});
+    return rows;
+}
 } // namespace
+
+QString Card::description(const Style& style, const Lookup& lookup, bool expanded) {
+    QStringList parts;
+    for (const auto& row : content(style, lookup.gloss, expanded, lookup.entry))
+        parts << row.text;
+    return parts.join(". ");
+}
+
 struct Card::Face {
     QSize size;
     QColor background, separator;
@@ -66,81 +203,10 @@ Card::Face::Face(const Style& s, const Gloss& g, bool expanded, const Definition
                  int availableWidth)
     : background(s.background), separator(s.muted) {
     auto px = [&](double n) { return qRound(s.scale * n); };
-    auto font = [&](int size, QFont::Weight weight) {
-        QFont f(s.font);
-        f.setPixelSize(px(size));
-        f.setWeight(weight);
-        f.setHintingPreference(QFont::PreferVerticalHinting);
-        // An alpha surface can be copied to a display with a different subpixel order.
-        f.setStyleStrategy(QFont::NoSubpixelAntialias);
-        return f;
-    };
     const int em = s.size;
     padding = px(em);
     const int inner = std::max(availableWidth, 4 * padding) - 2 * padding;
-    QList<Row> rows;
-    auto add = [&](const QString& text, int size, QFont::Weight weight, QColor color, int gap) {
-        if (!text.isEmpty())
-            rows.append({text, font(size, weight), color, px(gap)});
-    };
-    const auto original = g.original.isEmpty() ? entry.original : g.original;
-    const auto headline = g.contextual.isEmpty() ? original : g.contextual;
-    const auto title = g.provisional && !original.isEmpty() ? "Gốc: " + original : headline;
-    const auto draft = mixed(s.accent, s.muted);
-    add(title.isEmpty() ? QStringLiteral("…") : title, qRound(em * 1.4), QFont::Bold,
-        g.draft && contrast(draft, s.background) >= minimumTextContrast ? draft : s.accent, 0);
-    auto same = [](QString a, QString b) {
-        static const QRegularExpression terminal(R"([.,;:!?]+$)");
-        return a.simplified().remove(terminal).compare(b.simplified().remove(terminal),
-                                                       Qt::CaseInsensitive) == 0;
-    };
-    if (!same(g.usage, headline))
-        add(g.usage, em, QFont::Medium, s.foreground, 2);
-    if (!sameLetters(g.expansion, headline))
-        add(g.expansion, em - 2, QFont::Normal, s.foreground, 2);
-    // A name that is the same in both languages needs a word of explanation.
-    const bool unexplained = sameLetters(g.expansion, headline) || sameLetters(g.word, headline);
-    if (unexplained || expanded)
-        add(g.about, em - 2, QFont::Normal, s.foreground, 2);
-    if (!g.provisional && g.expansion.isEmpty() &&
-        (expanded || (!original.isEmpty() && !same(original, headline) && !same(original, g.usage))))
-        add("Gốc: " + (original.isEmpty() ? QStringLiteral("…") : original), em - 2, QFont::Normal,
-            s.foreground, 2);
-    const int sourceRow = rows.size();
-    add(g.phrase.isEmpty() ? g.word : g.phrase, em - 2, QFont::Normal, s.muted, em / 2);
-    int sentenceRow = -1;
-    int rule = -1;
-    if (expanded) {
-        const bool context = !g.before.isEmpty() || !g.after.isEmpty();
-        if (context || (!same(g.sentence, headline) && !same(g.sentence, g.usage)))
-            add(g.sentence, em, QFont::Normal, s.foreground, em / 2);
-        if (context) {
-            sentenceRow = rows.size();
-            add(g.before + g.word + g.after, em - 1, QFont::Normal, s.muted, 4);
-        }
-        rule = rows.size();
-        auto detail = g.word;
-        detail.remove(QRegularExpression(R"([.,!?;:]+$)"));
-        if (g.expansion.isEmpty()) {
-            // The pronunciation belongs to the form that the dictionary lists.
-            if (!entry.head.isEmpty() && entry.head.compare(detail, Qt::CaseInsensitive) != 0)
-                detail = entry.head;
-            if (const auto label = partLabel(g, entry); !label.isEmpty())
-                detail += QChar::Nbsp + label;
-        }
-        if (!entry.sound.isEmpty())
-            detail += "   /" + entry.sound + "/";
-        add(detail, em, QFont::DemiBold, s.foreground, em + 6);
-        add(g.note, em - 1, QFont::Normal, s.foreground, 5);
-        // A dictionary entry for the letters of an acronym is about another word.
-        if (g.expansion.isEmpty()) {
-            add(entry.meaning, em - 1, QFont::Normal, s.foreground, 6);
-            add(entry.example, em - 2, QFont::Normal, s.muted, 5);
-            if (!same(entry.alternatives, headline) && !same(entry.alternatives, original))
-                add(entry.alternatives, em - 1, QFont::Normal, s.accent, 6);
-        } else if (!g.others.isEmpty())
-            add("Nghĩa khác: " + g.others, em - 1, QFont::Normal, s.foreground, 6);
-    }
+    const auto rows = content(s, g, expanded, entry);
     int width = 0;
     for (const auto& row : rows)
         width = std::max(width, qCeil(QFontMetricsF(row.font).horizontalAdvance(row.text)));
@@ -148,7 +214,7 @@ Card::Face::Face(const Style& s, const Gloss& g, bool expanded, const Definition
     int outer = width + 2 * padding, y = px(.68 * em), lineY = 0;
     for (int i = 0; i < rows.size(); ++i) {
         const auto& row = rows[i];
-        if (i == rule)
+        if (i && row.field == CardField::Headword)
             lineY = y + px(em / 2 + 3);
         y += row.gap;
         auto layout = QSharedPointer<QTextLayout>::create(row.text, row.font);
@@ -158,8 +224,8 @@ Card::Face::Face(const Style& s, const Gloss& g, bool expanded, const Definition
         QTextCharFormat format;
         format.setForeground(row.color);
         QList<QTextLayout::FormatRange> ranges{{0, int(row.text.size()), format}};
-        if (i == sourceRow || i == sentenceRow)
-            ranges.append(underline(g, i == sourceRow, s.foreground));
+        if (row.field == CardField::Phrase || row.field == CardField::Source)
+            ranges.append(underline(g, row.field == CardField::Phrase, s.foreground));
         layout->setFormats(ranges);
         layout->beginLayout();
         int h = 0;
@@ -247,7 +313,7 @@ void Card::present(const Style& s, const Gloss& g, bool expanded, const Definiti
     const int limit = cardWidth(s, expanded, bounds.width());
     face = std::make_unique<Face>(s, g, expanded, entry, limit);
     // Reflow a long bilingual passage into spare horizontal space before shrinking the text.
-    if (expanded && face->size.height() > bounds.height() && limit < bounds.width()) {
+    if (face->size.height() > bounds.height() && limit < bounds.width()) {
         const auto wider = qCeil(qreal(limit) * face->size.height() / bounds.height());
         face = std::make_unique<Face>(s, g, expanded, entry, std::min(wider, bounds.width()));
     }
@@ -259,7 +325,7 @@ void Card::present(const Style& s, const Gloss& g, bool expanded, const Definiti
                below + height() > bounds.bottom()) &&
               above >= bounds.top();
     int left = pos.x() - width() / 3;
-    if (expanded && above < bounds.top() && below + height() > bounds.bottom()) {
+    if (above < bounds.top() && below + height() > bounds.bottom()) {
         if (pos.x() + margin + width() <= bounds.right())
             left = pos.x() + margin;
         else if (pos.x() - margin - width() >= bounds.left())

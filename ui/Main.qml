@@ -213,6 +213,26 @@ Controls.ApplicationWindow {
                 }
             }
         }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.margins: Desktop.small
+            visible: editor.updates.reminder
+            Controls.Label {
+                Layout.fillWidth: true
+                Layout.leftMargin: Desktop.gap
+                text: "Glim " + editor.updates.available + " is available"
+                wrapMode: Text.Wrap
+            }
+            Controls.Button {
+                objectName: "updateNow"
+                text: "Update"
+                onClicked: editor.updates.update()
+            }
+            Controls.ToolButton {
+                text: "Dismiss"
+                onClicked: editor.updates.dismiss()
+            }
+        }
         Item {
             id: panes
             readonly property bool beside: !root.reviewing && !Desktop.mac &&
@@ -243,7 +263,10 @@ Controls.ApplicationWindow {
                 PageScroll {
                     SettingsPage {}
                 }
-                AppearancePage { enabled: editor.editable }
+                AppearancePage {
+                    id: appearance
+                    enabled: editor.editable
+                }
                 ApplicationsPage {
                     enabled: editor.editable
                     id: apps
@@ -261,9 +284,12 @@ Controls.ApplicationWindow {
                 color: root.color
                 CardPreview {
                     id: preview
+                    objectName: "cardPreview"
                     anchors.fill: parent
                     anchors.rightMargin: panes.beside ? Desktop.inset : 0
                     side: panes.beside
+                    editing: appearance.visible && appearance.editing
+                    editingDetails: appearance.visible && appearance.editingDetails
                     profile: apps.visible && apps.profile ? apps.profile : "default"
                 }
             }

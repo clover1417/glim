@@ -12,6 +12,24 @@ Item {
         property var apps: ["firefox"]
         property var profiles: ["default", "app:Writer"]
         property var values: ({ "default/enabled": true, "app:Writer/enabled": false })
+        property var fields: [
+            { key: "meaning", label: "Meaning in context", compact: true, details: true },
+            { key: "translation", label: "Full translation", compact: false, details: true },
+            { key: "source", label: "Original passage", compact: false, details: true }
+        ]
+        property QtObject updates: QtObject {
+            property string version: "1.0.0"
+            property string available
+            property string status
+            property bool automatic: false
+            property bool reminder: false
+            property bool checking: false
+            property int opened: 0
+            function check() { checking = true; }
+            function update() { opened++; }
+            function dismiss() { reminder = false; }
+            function setAutomatic(on) { automatic = on; }
+        }
         property int revision: 0
         property bool editable: true
         property bool switching: false
@@ -45,7 +63,7 @@ Item {
         signal changed()
         function listApps() {}
         function set(key, value) {
-            values = Object.assign({}, values, { [key]: value === "true" });
+            values = Object.assign({}, values, { [key]: key.startsWith("widget/") ? value : value === "true" });
             changed();
             return true;
         }
@@ -107,6 +125,27 @@ Item {
             });
             verify(form);
             waitForRendering(form);
+            const automatic = findChild(form, "updateReminders");
+            compare(automatic.visible, data.profile === "default");
+            if (automatic.visible) {
+                automatic.forceActiveFocus();
+                keyClick(Qt.Key_Space);
+                compare(editor.updates.automatic, true);
+                keyClick(Qt.Key_Space);
+                compare(editor.updates.automatic, false);
+                findChild(form, "checkUpdates").forceActiveFocus();
+                keyClick(Qt.Key_Space);
+                compare(editor.updates.checking, true);
+                editor.updates.checking = false;
+                const update = findChild(form, "downloadUpdate");
+                verify(!update.visible);
+                editor.updates.available = "1.1.0";
+                verify(update.visible);
+                update.forceActiveFocus();
+                keyClick(Qt.Key_Space);
+                compare(editor.updates.opened, 1);
+                editor.updates.available = "";
+            }
             const login = findChild(form, "startAtLogin");
             verify(login);
             compare(login.visible, data.profile === "default");
@@ -175,9 +214,50 @@ Item {
                     && bounds["widget/size"].y >= font.y + font.height;
             }, 1000, "Text size and pointer distance have separate, visible rows");
         }
+        function test_customize() {
+            editor.values = {
+                "widget/font": "Noto Sans", "widget/position": "auto",
+                "widget/accent": "blue", "widget/foreground": "black",
+                "widget/muted": "gray", "widget/background": "white",
+                "widget/compact": "meaning", "widget/details": "meaning,translation,source"
+            };
+            const form = createTemporaryObject(appearance, page.parent, {
+                width: Desktop.unit * 20, height: page.height
+            });
+            function press(name) {
+                const button = findChild(form, name);
+                verify(button && button.visible && button.enabled, name);
+                button.forceActiveFocus();
+                keyClick(Qt.Key_Space);
+                wait(0);
+            }
+            press("editQuick");
+            verify(!findChild(form, "hide-meaning").enabled);
+            press("add-translation");
+            press("up-translation");
+            compare(editor.values["widget/compact"], "translation,meaning");
+            press("hide-meaning");
+            compare(editor.values["widget/compact"], "translation");
+            compare(editor.values["widget/details"], "meaning,translation,source");
+            press("finishLayout");
+            press("editDetails");
+            verify(form.editingDetails);
+            press("down-meaning");
+            compare(editor.values["widget/details"], "translation,meaning,source");
+            keyClick(Qt.Key_Space);
+            tryVerify(() => editor.values["widget/details"] === "translation,source,meaning");
+            wait(0);
+            const caption = findChild(findChild(form, "field-source"), "caption");
+            mouseClick(caption);
+            compare(editor.values["widget/details"], "translation,source,meaning");
+            press("resetLayout");
+            compare(editor.values["widget/details"], "meaning,translation,source");
+            compare(editor.values["widget/compact"], "translation");
+        }
         function test_window_reflow() {
             editor.values = {
-                "default/hold": "Alt", "default/mode": "auto", "widget/scale": 1, "widget/margin": 18,
+                "default/hold": "Alt", "default/expand": "F6", "default/mode": "auto", "widget/scale": 1, "widget/margin": 18,
+                "widget/compact": "meaning", "widget/details": "meaning,translation,source",
                 "widget/font": "Noto Sans", "widget/position": "auto", "widget/accent": "blue",
                 "widget/foreground": "black", "widget/muted": "gray", "widget/background": "white"
             };
@@ -225,10 +305,32 @@ Item {
             editor.error = "A configuration error. ".repeat(40);
             tryVerify(() => messages.height > 0 && messages.contentHeight > messages.height);
             verify(preview.height > 0 && pages.height > 0);
+            editor.updates.available = "1.0.1";
+            editor.updates.reminder = true;
+            const update = findChild(window.contentItem, "updateNow");
+            update.forceActiveFocus();
+            tryVerify(() => {
+                const y = update.mapToItem(window.contentItem, 0, 0).y;
+                return update.activeFocus && y >= messages.y + messages.height &&
+                    y + update.height <= preview.mapToItem(window.contentItem, 0, 0).y;
+            }, 500, "The reminder stays visible even with a long warning");
+            editor.updates.reminder = false;
+            editor.updates.available = "";
             editor.error = "";
             if (Desktop.linux) {
                 compare(window.color, Desktop.surface(window));
                 compare(preview.color, window.color);
+            }
+            window.openPage(1);
+            const cardView = findChild(window.contentItem, "cardPreview");
+            for (const details of [false, true]) {
+                const edit = findChild(window.contentItem, details ? "editDetails" : "editQuick");
+                edit.clicked();
+                compare(cardView.expanded, details);
+                cardView.toggleView();
+                compare(cardView.expanded, details);
+                cardView.toggleView();
+                findChild(window.contentItem, "finishLayout").clicked();
             }
             window.close();
         }

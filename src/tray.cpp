@@ -1,5 +1,6 @@
 #include "tray.h"
 #include "engine.h"
+#include "updates.h"
 #include <QApplication>
 #include <QMenu>
 #include <QProcess>
@@ -27,7 +28,15 @@ Tray::Tray(Engine& engine) : reader(engine) {
         if (auto error = setEnabled(!reader.status()["enabled"].toBool()); !error.isEmpty())
             tell(error);
     };
-    menu->addAction(QIcon::fromTheme("configure"), "Settings", &item, open);
+    auto settings = menu->addAction(QIcon::fromTheme("configure"), "Settings", &item, open);
+    auto updates = new Updates(true);
+    updates->setParent(&item);
+    auto remind = [updates, settings] {
+        settings->setText(updates->reminder() ? "Settings (Glim " + updates->available() + " available)"
+                                              : "Settings");
+    };
+    QObject::connect(updates, &Updates::changed, settings, remind);
+    remind();
     pause = menu->addAction("Pause lookup", &item, toggle);
     menu->addSeparator();
     menu->addAction(QIcon::fromTheme("application-exit"), "Quit", qApp, &QApplication::quit);

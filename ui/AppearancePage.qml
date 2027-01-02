@@ -5,10 +5,55 @@ import QtQuick.Layouts
 import QtQuick.Dialogs
 
 PageScroll {
+    id: root
+    property bool editing: false
+    readonly property bool editingDetails: editing && contents.details
+    function customize(details) {
+        contents.details = details;
+        editing = true;
+        toTop();
+        contents.focusHeader();
+    }
+    CardContents {
+        id: contents
+        visible: root.editing
+        onDone: {
+            root.editing = false;
+            root.toTop();
+            (details ? editDetails : editQuick).forceActiveFocus(Qt.BacktabFocusReason);
+        }
+        Keys.onEscapePressed: done()
+    }
     ColumnLayout {
+        visible: !root.editing
         Layout.fillWidth: true
         spacing: Desktop.unit
 
+        SettingGroup {
+            title: "Card contents"
+            SettingRow {
+                label: "Quick lookup"
+                description: Desktop.keys(editor.values["default/hold"] ?? "")
+                Controls.Button {
+                    id: editQuick
+                    objectName: "editQuick"
+                    text: "Customize…"
+                    Accessible.name: "Customize quick lookup"
+                    onClicked: root.customize(false)
+                }
+            }
+            SettingRow {
+                label: "Details"
+                description: Desktop.keys((editor.values["default/hold"] ?? "") + "+" + (editor.values["default/expand"] ?? ""))
+                Controls.Button {
+                    id: editDetails
+                    objectName: "editDetails"
+                    text: "Customize…"
+                    Accessible.name: "Customize details"
+                    onClicked: root.customize(true)
+                }
+            }
+        }
         SettingGroup {
             title: "Text and size"
             SettingRow {

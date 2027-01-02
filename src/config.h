@@ -6,12 +6,49 @@
 #include <optional>
 namespace glim {
 inline constexpr double minimumTextContrast = 4.5;
+enum class CardField {
+    Meaning,
+    Usage,
+    Expansion,
+    About,
+    Original,
+    Phrase,
+    Translation,
+    Source,
+    Headword,
+    Grammar,
+    Pronunciation,
+    Note,
+    Definition,
+    Example,
+    Alternatives,
+    Word
+};
+struct FieldSpec {
+    CardField field;
+    QString key, label;
+    bool compact, details;
+};
+const QList<FieldSpec>& cardFields();
+struct CardLayout {
+    QList<CardField> fields;
+    static CardLayout defaults(bool expanded);
+    static std::optional<CardLayout> parse(const QString& value);
+    QString text() const;
+    bool needsEntry() const;
+    bool needsPassage() const;
+    bool operator==(const CardLayout&) const = default;
+};
 struct Style {
     QString font = "Noto Sans";
     int size = 16, width = 360, margin = 18;
     double scale = 1;
     QColor background{"#17212A"}, foreground{"#F5F3EE"}, accent{"#96E4C6"}, muted{"#B7C4CC"};
     QString position = "auto";
+    CardLayout compact = CardLayout::defaults(false), details = CardLayout::defaults(true);
+    const CardLayout& layout(bool expanded) const {
+        return expanded ? details : compact;
+    }
     bool operator==(const Style&) const = default;
 };
 struct Profile {

@@ -15,7 +15,9 @@
 #include "terminology.h"
 #include "texttrack.h"
 #include "translation.h"
+#include "updates.h"
 #include <QApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -450,6 +452,33 @@ int main(int argc, char** argv) {
     windowsOnSharedDesktops();
 #endif
     QString err;
+    {
+        const auto legacy = parseConfig("[widget]\nwidth = 360\n", err);
+        check(legacy && legacy->style == Style{} && legacy->style.details.needsPassage() &&
+                  !legacy->style.compact.needsEntry(),
+              "existing cards keep their layouts");
+        for (const auto* value : {"", "source,", "word,unknown", "word, word"})
+            check(!parseConfig(QString("[widget]\ncompact = ") + value, err),
+                  "reject empty, unknown and repeated card fields");
+        QJsonObject latest{{"tag_name", "v1.10.0"},
+                           {"draft", false},
+                           {"prerelease", false},
+                           {"assets", QJsonArray{QJsonObject{{"name", "../unknown"}}}}};
+        const auto release = Release::read(latest);
+        check(release && release->newerThan("1.9.9") && !release->newerThan("1.10.0") &&
+                  !release->newerThan("2.0.0") &&
+                  release->url() == QUrl("https://github.com/clover1417/glim/releases/tag/v1.10.0"),
+              "compare stable releases numerically and ignore unknown download targets");
+        for (const auto* key : {"draft", "prerelease"}) {
+            latest[key] = true;
+            check(!Release::read(latest), "ignore unpublished builds");
+            latest[key] = false;
+        }
+        for (const auto* tag : {"1.0.0", "v2.0", "v2.0.1-rc1", "v1.2.3/evil", "v99999999999.1.1"}) {
+            latest["tag_name"] = tag;
+            check(!Release::read(latest), "update tags must match the release format");
+        }
+    }
     auto source = templateText();
     check(!source.isEmpty(), "configuration resources");
     auto cfg = parseConfig(source, err);
@@ -557,6 +586,29 @@ int main(int argc, char** argv) {
         qputenv("XDG_CONFIG_HOME", temp.path().toUtf8());
         auto dir = QFileInfo(configPath()).dir();
         check(dir.mkpath("."), "temporary profile");
+        {
+            QSettings state(dir.filePath("updates.ini"), QSettings::IniFormat);
+            state.setValue("automatic", "off");
+            state.setValue("checked", QDateTime::currentSecsSinceEpoch() - 7200);
+            state.setValue("latest", "999.0.0");
+            state.sync();
+            Updates updates;
+            check(!updates.automatic() && !updates.reminder() && !updates.checking(),
+                  "daily network access starts off");
+            updates.setAutomatic(true);
+            check(updates.reminder() && !updates.checking(), "reuse the last check for a day");
+            updates.dismiss();
+            Updates reopened;
+            check(reopened.automatic() && !reopened.reminder() && !reopened.available().isEmpty(),
+                  "dismissal survives restart and keeps the update button");
+            state.setValue("latest", "999.0.1");
+            state.sync();
+            check(Updates{}.reminder(), "a new release gets its own reminder");
+            state.setValue("latest", "0.0.1");
+            state.setValue("checked", QDateTime::currentSecsSinceEpoch() - 90000);
+            state.sync();
+            check(!Updates{}.status().contains("up to date"), "expired checks do not claim freshness");
+        }
         QFile overrideFile(dir.filePath("terminology.conf"));
         check(overrideFile.open(QIODevice::WriteOnly | QIODevice::NewOnly), "new override file");
         overrideFile.write("[game]\nABC = test term | thuật ngữ thử nghiệm\nDMG = -\n");
@@ -871,6 +923,39 @@ int main(int argc, char** argv) {
           "hyphenated line break keeps both pointer targets");
     auto face = Card::render(Style{}, g, false);
     auto big = Card::render(Style{}, g, true);
+    {
+        const auto custom = parseConfig("[widget]\ncompact = translation, source, definition\n"
+                                        "details = word,meaning\n",
+                                        err);
+        check(custom && custom->style.compact.needsEntry() && custom->style.compact.needsPassage() &&
+                  custom->style.compact.text() == "translation,source,definition",
+              "quick lookup can include the passage and dictionary");
+        const auto& style = custom->style;
+        auto record = sample();
+        check(Card::description(style, record, false) ==
+                      record.gloss.sentence + ". " + b.text + ". " + record.entry.meaning &&
+                  Card::description(style, record, true) == g.word + ". " + g.contextual,
+              "only the selected fields appear in the requested order");
+        const auto details = Card::render(style, record.gloss, true, record.entry);
+        record.gloss.sentence.clear();
+        record.entry.meaning.clear();
+        check(Card::render(style, record.gloss, true, record.entry) == details,
+              "unselected fields have no effect on the painted card");
+        auto reversed = style;
+        std::reverse(reversed.details.fields.begin(), reversed.details.fields.end());
+        check(Card::render(reversed, record.gloss, true, record.entry) != details,
+              "a reordered layout changes the painted card");
+        auto single = style;
+        single.compact.fields = {CardField::Translation};
+        record.gloss = {};
+        record.gloss.sentence = record.gloss.contextual = "same";
+        check(Card::description(single, record, false) == record.gloss.sentence,
+              "a hidden headline cannot suppress the only selected field");
+        single.compact.fields = {CardField::Alternatives};
+        record.gloss.original = record.entry.alternatives = "alternate";
+        check(Card::description(single, record, false) == record.entry.alternatives,
+              "a hidden literal cannot suppress other meanings");
+    }
     {
         auto checkLabel = [&](const QString& word, const QString& inferred, const QString& type,
                               const QString& expected) {

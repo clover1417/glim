@@ -123,7 +123,8 @@ foreach(spec
 endforeach()
 install(DIRECTORY "${TRANSLATOR}" DESTINATION ${CMAKE_INSTALL_DATADIR}/glim)
 add_library(glim_core STATIC src/lexicon.cpp src/lookups.cpp src/phrases.cpp src/dialogue.cpp src/meaning.cpp src/pieces.cpp src/network.cpp src/offline.cpp src/acronyms.cpp src/explanation.cpp src/reader.cpp src/recognizers.cpp src/document.cpp src/textlines.cpp src/texttrack.cpp src/translation.cpp src/terminology.cpp src/config.cpp src/card.cpp src/screen.cpp src/inspection.cpp src/engine.cpp
-    src/desktop/desktop.cpp ${PLATFORM_SOURCES})
+    src/updates.cpp src/desktop/desktop.cpp ${PLATFORM_SOURCES})
+set_source_files_properties(src/updates.cpp PROPERTIES COMPILE_DEFINITIONS GLIM_VERSION="${PROJECT_VERSION}")
 set_target_properties(glim_core PROPERTIES AUTOMOC ON)
 add_dependencies(glim_core glim-lexicon)
 target_include_directories(glim_core PUBLIC src PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
@@ -139,12 +140,12 @@ qt_add_resources(glim terminal PREFIX "/" FILES assets/bay.png)
 set_target_properties(glim PROPERTIES AUTOMOC ON)
 target_link_libraries(glim PRIVATE glim_core Qt6::Quick Qt6::QuickControls2 ${TRAY_LIBRARY})
 target_compile_options(glim PRIVATE -Wall -Wextra -Wpedantic)
-qt_add_resources(glim settings PREFIX "/" FILES assets/credits.txt ui/Main.qml ui/SettingsPage.qml ui/CardPreview.qml ui/AppearancePage.qml
+qt_add_resources(glim settings PREFIX "/" FILES assets/credits.txt ui/Main.qml ui/SettingsPage.qml ui/CardPreview.qml ui/AppearancePage.qml ui/CardContents.qml
     ui/PageScroll.qml ui/Section.qml ui/SettingGroup.qml ui/SettingRow.qml ui/Desktop.qml ui/qmldir ui/IconAction.qml
     ui/Glim/qmldir ui/Glim/Switch.qml ui/Glim/Button.qml ui/Glim/ToolButton.qml ui/Glim/Surface.qml
     ui/Glim/ComboBox.qml ui/Glim/SpinBox.qml ui/Navigation.qml
     ui/search.svg ui/paint.svg ui/apps.svg ui/next.svg ui/back.svg ui/down.svg ui/refresh.svg
-    ui/add.svg ui/menu.svg ui/more.svg
+    ui/add.svg ui/up.svg ui/remove.svg ui/menu.svg ui/more.svg
     ui/ApplicationsPage.qml ui/ApplicationPage.qml ui/AboutPage.qml ui/KeyDelegate.qml ui/NumberDelegate.qml ui/ChoiceDelegate.qml)
 qt_add_resources(glim_core defaults PREFIX "/" FILES assets/glim.conf assets/glim.svg assets/glim-paused.svg assets/hyprland.lua
     assets/gnome/metadata.json assets/gnome/extension.js assets/focus.js assets/pointer.js)

@@ -3,6 +3,7 @@
 #include "commands.h"
 #include "lookups.h"
 #include "startup.h"
+#include "updates.h"
 #include <QApplication>
 #include <QDesktopServices>
 #include <QFile>
@@ -64,6 +65,7 @@ QString excerpt(const Gloss& g) {
 class Editor final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap values READ values NOTIFY changed)
+    Q_PROPERTY(QVariantList fields READ fields CONSTANT)
     Q_PROPERTY(QVariantMap specs READ specs CONSTANT)
     Q_PROPERTY(bool editable READ editable NOTIFY changed)
     Q_PROPERTY(bool canImport READ canImport NOTIFY changed)
@@ -79,8 +81,10 @@ class Editor final : public QObject {
     Q_PROPERTY(bool switching READ switching NOTIFY runtimeChanged)
     Q_PROPERTY(bool wayland READ wayland CONSTANT)
     Q_PROPERTY(bool example READ example NOTIFY samplesChanged)
+    Q_PROPERTY(QObject* updates READ updates CONSTANT)
     Q_PROPERTY(bool startup READ startup NOTIFY startupChanged)
     Q_PROPERTY(QString startupError READ startupError NOTIFY startupChanged)
+    Updates releases;
     bool registration = startsAtLogin();
     QString loginError;
     Preview* preview;
@@ -215,6 +219,9 @@ class Editor final : public QObject {
         connect(&file, &QFileSystemWatcher::fileChanged, this, &Editor::load);
         connect(&file, &QFileSystemWatcher::directoryChanged, this, &Editor::load);
     }
+    QObject* updates() {
+        return &releases;
+    }
     bool startup() const {
         return registration;
     }
@@ -295,15 +302,17 @@ class Editor final : public QObject {
                                                        {"choices", setting.choices}});
         return result;
     }
+    QVariantList fields() const {
+        QVariantList result;
+        for (const auto& spec : cardFields())
+            result.append(QVariantMap{{"key", spec.key},
+                                      {"label", spec.label},
+                                      {"compact", spec.compact},
+                                      {"details", spec.details}});
+        return result;
+    }
     Q_INVOKABLE QString description(int index, bool expanded) const {
-        const auto [g, entry] = preview->samples.value(index);
-        QStringList parts{g.word, g.contextual, g.usage, g.original, g.expansion};
-        if (expanded)
-            parts << partLabel(g, entry) << g.about << g.note << entry.meaning << entry.alternatives
-                  << g.others << g.sentence;
-        parts.removeAll(QString{});
-        parts.removeDuplicates();
-        return parts.join(". ");
+        return Card::description(cfg.style, preview->samples.value(index), expanded);
     }
     Q_INVOKABLE QString label(const QString& id) const {
         return id.mid(4);

@@ -151,6 +151,62 @@ double contrast(QColor a, QColor b) {
     double x = lum(a), y = lum(b);
     return std::max(x, y) / std::min(x, y);
 }
+const QList<FieldSpec>& cardFields() {
+    using enum CardField;
+    static const QList<FieldSpec> fields{{Meaning, "meaning", "Meaning in context", true, true},
+                                         {Usage, "usage", "Usage", true, true},
+                                         {Expansion, "expansion", "Acronym expansion", true, true},
+                                         {About, "about", "Background", true, true},
+                                         {Original, "original", "Literal meaning", true, true},
+                                         {Phrase, "phrase", "Word or phrase", true, true},
+                                         {Translation, "translation", "Full translation", false, true},
+                                         {Source, "source", "Original passage", false, true},
+                                         {Headword, "headword", "Dictionary word", false, true},
+                                         {Grammar, "grammar", "Part of speech", false, true},
+                                         {Pronunciation, "pronunciation", "Pronunciation", false, true},
+                                         {Note, "note", "Usage note", false, true},
+                                         {Definition, "definition", "Definition", false, true},
+                                         {Example, "example", "Example", false, true},
+                                         {Alternatives, "alternatives", "Other meanings", false, true},
+                                         {Word, "word", "Word under pointer", false, false}};
+    return fields;
+}
+CardLayout CardLayout::defaults(bool expanded) {
+    CardLayout layout;
+    for (const auto& spec : cardFields())
+        if (expanded ? spec.details : spec.compact)
+            layout.fields.append(spec.field);
+    return layout;
+}
+std::optional<CardLayout> CardLayout::parse(const QString& value) {
+    CardLayout layout;
+    const auto& specs = cardFields();
+    for (const auto& part : value.split(',')) {
+        const auto key = part.trimmed();
+        const auto it = std::find_if(specs.cbegin(), specs.cend(),
+                                     [&](const auto& spec) { return spec.key == key; });
+        if (it == specs.cend() || layout.fields.contains(it->field))
+            return {};
+        layout.fields.append(it->field);
+    }
+    return layout;
+}
+QString CardLayout::text() const {
+    QStringList keys;
+    for (const auto field : fields)
+        for (const auto& spec : cardFields())
+            if (spec.field == field)
+                keys.append(spec.key);
+    return keys.join(',');
+}
+bool CardLayout::needsEntry() const {
+    using enum CardField;
+    return fields.contains(Headword) || fields.contains(Grammar) || fields.contains(Pronunciation) ||
+           fields.contains(Definition) || fields.contains(Example) || fields.contains(Alternatives);
+}
+bool CardLayout::needsPassage() const {
+    return fields.contains(CardField::Translation) || fields.contains(CardField::Source);
+}
 namespace {
 template <typename T, typename F> void widgetFields(T& style, F field) {
     field(style.font, {"font", "Font", "Font family for the lookup card"});
@@ -164,6 +220,9 @@ template <typename T, typename F> void widgetFields(T& style, F field) {
     field(style.foreground, {"foreground", "Text"});
     field(style.background, {"background", "Background"});
     field(style.muted, {"muted", "Source text"});
+    field(style.compact,
+          {"compact", "Quick lookup", "Card fields in display order, separated by commas"});
+    field(style.details, {"details", "Details", "Card fields in display order, separated by commas"});
 }
 template <typename T, typename F> void generalFields(T& config, F field) {
     field(config.native, {"wayland", "Native Wayland", "Read windows that do not use X11"});
@@ -258,6 +317,11 @@ std::optional<Config> parse(QString text, QString& error, const QStringList& exc
             if constexpr (std::is_same_v<T, bool>) {
                 valid = value == "true" || value == "false";
                 dest = value == "true";
+            } else if constexpr (std::is_same_v<T, CardLayout>) {
+                const auto layout = CardLayout::parse(value);
+                valid = layout.has_value();
+                if (valid)
+                    dest = *layout;
             } else if constexpr (std::is_same_v<T, QColor>) {
                 dest = QColor(value);
                 valid = dest.isValid() && dest.alpha() == 255;
@@ -339,7 +403,10 @@ Profile Config::sectionProfile(const QString& section) const {
 QList<Setting> Config::settings(const QString& section) const {
     QList<Setting> result;
     const auto collect = [&](const auto& value, Setting spec) {
-        spec.value = QVariant::fromValue(value);
+        if constexpr (std::is_same_v<std::decay_t<decltype(value)>, CardLayout>)
+            spec.value = value.text();
+        else
+            spec.value = QVariant::fromValue(value);
         if (spec.value.metaType().id() == QMetaType::Bool)
             spec.choices = {"true", "false"};
         result.append(std::move(spec));

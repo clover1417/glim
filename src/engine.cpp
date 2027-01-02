@@ -276,22 +276,26 @@ void Engine::draw() {
     if (s.retry && !translated)
         g.contextual = "Chưa có bản dịch";
     const auto word = g.expansion.isEmpty() ? token.key() : g.expansion;
-    if (expanded || g.original.isEmpty()) {
+    const auto& layout = config.style.layout(expanded);
+    const bool dictionary = layout.needsEntry();
+    const bool fallback = g.original.isEmpty() && (layout.fields.contains(CardField::Meaning) ||
+                                                   layout.fields.contains(CardField::Original));
+    if (dictionary || fallback) {
         detail = explain(g);
         if (detail.meaning.isEmpty() && detailKey == word && !answer.meaning.isEmpty())
             detail = answer;
     }
-    // Definitions and recent words use the selected sentence. Only the expanded card
-    // needs the whole passage, with the underline on this occurrence of the word.
+    // Keep the selected sentence for history and word senses. Only the rendered
+    // copy needs the complete block and the absolute position of this occurrence.
     const auto anchor = target.native ? std::optional<QPoint>(pointer.global) : std::nullopt;
-    if (expanded) {
+    if (layout.needsPassage()) {
         auto passage = g;
         passage.before = s.block.text.left(token.start);
         passage.after = s.block.text.mid(token.end);
         passage.sentence = page.translated;
-        card.present(config.style, passage, true, detail, anchor);
+        card.present(config.style, passage, expanded, detail, anchor);
     } else
-        card.present(config.style, g, false, detail, anchor);
+        card.present(config.style, g, expanded, detail, anchor);
     if (timing) {
         const double elapsed = (clock.nsecsElapsed() - heldAt) / 1e6;
         if (!opened) {
@@ -316,8 +320,8 @@ void Engine::draw() {
             shownAt = clock.elapsed();
         shown = {g, detail};
     }
-    const bool missing = selected < s.page.glosses.size() && g.original.isEmpty();
-    if (!missing && !expanded)
+    const bool missing = selected < s.page.glosses.size() && fallback;
+    if (!missing && !dictionary)
         return;
     if (word.isEmpty() || detailKey == word || !detail.meaning.isEmpty() || !detail.head.isEmpty())
         return;

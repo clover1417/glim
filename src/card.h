@@ -18,6 +18,7 @@ class Card final : public QWidget {
     explicit Card(QWidget* parent = nullptr);
     ~Card() override;
     void paint(QPainter& painter) const;
+    static QString description(const Style& style, const Lookup& lookup, bool expanded);
     static QImage render(const Style& style, const Gloss& gloss, bool expanded,
                          const Definition& entry = {}, qreal ratio = 1.0, int availableWidth = 0);
     void present(const Style& style, const Gloss& gloss, bool expanded, const Definition& entry,

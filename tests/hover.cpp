@@ -329,12 +329,13 @@ int main(int argc, char** argv) {
           "isolate the test configuration");
     testReload();
     checkPaddedRuns();
+    QString error;
+    const QString settingsText =
+        "[app:Replay]\nmode=game\ndelay_ms=0\nprefetch=true\ninterval_ms=200\n";
     Config cfg;
+    const auto previous = configText(error);
+    check(previous && commit(*previous, settingsText, error, &cfg), "write replay profile");
     auto& profile = cfg.apps["Replay"];
-    profile.mode = "game";
-    profile.delay = 0;
-    profile.prefetch = true;
-    profile.interval = 200;
     draw(false);
     checkDesktop();
     focused = false;
@@ -357,6 +358,16 @@ int main(int argc, char** argv) {
     pointer.toggle = true;
     check(until([&] { return engine.status()["expanded"].toBool(); }), "toggle opens details");
     const auto expandedCard = visibleCard();
+    const auto custom = settingsText + "[widget]\ncompact=translation,source\ndetails=word\n";
+    Config arranged;
+    check(commit(settingsText, custom, error, &arranged) && engine.reload().isEmpty(),
+          "customize both cards while the shortcut is held");
+    const auto wordCard = visibleCard();
+    pointer.toggle = true;
+    check(until([&] { return !engine.status()["expanded"].toBool(); }), "return to quick lookup");
+    const auto quickCard = visibleCard();
+    check(commit(custom, settingsText, error) && engine.reload().isEmpty(),
+          "restore the default cards");
     QThread::msleep(420);
     pointer.held = false;
     check(until([&] { return !engine.status()["visible"].toBool(); }), "release dismisses");
@@ -376,6 +387,10 @@ int main(int argc, char** argv) {
         expected.present(cfg.style, passage, true, lookup.entry);
         check(!expandedCard.isNull() && expandedCard == expected.grab().toImage(),
               "F6 shows both sentences in both languages and underlines the selected word");
+        expected.present(arranged.style, passage, true, lookup.entry);
+        check(wordCard == expected.grab().toImage(), "live layout can reduce details to just the word");
+        expected.present(arranged.style, passage, false, lookup.entry);
+        check(quickCard == expected.grab().toImage(), "quick lookup can show the whole translation");
     }
     check(engine.status()["scans"] == scans && sent == 2,
           "prepared hover never rescans or retranslates");
