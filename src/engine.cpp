@@ -262,28 +262,36 @@ void Engine::draw() {
     if (!visible || selected < 0 || !pointer.held)
         return;
     auto& s = *visible;
+    const auto& token = s.block.words.at(selected);
+    const auto& page = selected < s.page.glosses.size() ? s.page : s.preview;
     Gloss g;
     if (s.settleUntil) {
-        const auto& token = s.block.words[selected];
         g.word = g.phrase = token.text;
         g.length = token.text.size();
         g.original = g.contextual = localEntry(token.key()).original;
         g.provisional = true;
-    } else if (selected < s.page.glosses.size())
-        g = s.page.glosses.at(selected);
-    else
-        g = s.preview.glosses.value(selected);
+    } else
+        g = page.glosses.value(selected);
     const bool translated = !g.contextual.isEmpty();
     if (s.retry && !translated)
         g.contextual = "Chưa có bản dịch";
-    const auto word = g.expansion.isEmpty() ? s.block.words[selected].key() : g.expansion;
+    const auto word = g.expansion.isEmpty() ? token.key() : g.expansion;
     if (expanded || g.original.isEmpty()) {
         detail = explain(g);
         if (detail.meaning.isEmpty() && detailKey == word && !answer.meaning.isEmpty())
             detail = answer;
     }
-    card.present(config.style, g, expanded, detail,
-                 target.native ? std::optional<QPoint>(pointer.global) : std::nullopt);
+    // Definitions and recent words use the selected sentence. Only the expanded card
+    // needs the whole passage, with the underline on this occurrence of the word.
+    const auto anchor = target.native ? std::optional<QPoint>(pointer.global) : std::nullopt;
+    if (expanded) {
+        auto passage = g;
+        passage.before = s.block.text.left(token.start);
+        passage.after = s.block.text.mid(token.end);
+        passage.sentence = page.translated;
+        card.present(config.style, passage, true, detail, anchor);
+    } else
+        card.present(config.style, g, false, detail, anchor);
     if (timing) {
         const double elapsed = (clock.nsecsElapsed() - heldAt) / 1e6;
         if (!opened) {

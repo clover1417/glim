@@ -36,6 +36,12 @@ bool until(std::function<bool()> test, int timeout = 10000) {
     }
     return false;
 }
+QImage visibleCard() {
+    for (auto* window : QApplication::topLevelWidgets())
+        if (auto* card = dynamic_cast<Card*>(window); card && card->isVisible())
+            return card->grab().toImage();
+    return {};
+}
 bool capturedCard() {
     const auto image = QApplication::clipboard()->image().convertToFormat(QImage::Format_RGB32);
     if (image.size() != frame.size())
@@ -265,6 +271,9 @@ void Screen::suspend() {}
 QStringList Screen::apps() const {
     return {};
 }
+const QString translation =
+    "Nó phải được xác định trên một bàn thí nghiệm thích hợp. Than ôi, phòng khám khiêm tốn này "
+    "của tôi không được trang bị cho nhiệm vụ này.";
 Translation::Translation() = default;
 void Translation::connect() {}
 void Translation::translate(const Block& b, std::function<void(const Page&)> done, Page* preview) {
@@ -277,10 +286,7 @@ void Translation::translate(const Block& b, std::function<void(const Page&)> don
         done({});
         return;
     }
-    done(interpret(b,
-                   Rendering::read("Nó phải được xác định trên một bàn thí nghiệm thích hợp. Than ôi, "
-                                   "phòng khám khiêm tốn này của tôi không được trang bị cho nhiệm vụ "
-                                   "này."),
+    done(interpret(b, Rendering::read(translation),
                    {{"humble", "khiêm tốn"},
                     {"clinic", "phòng khám"},
                     {"task", "nhiệm vụ"},
@@ -350,11 +356,27 @@ int main(int argc, char** argv) {
           "F8 copies the actual lookup, including when the compositor omits its surface");
     pointer.toggle = true;
     check(until([&] { return engine.status()["expanded"].toBool(); }), "toggle opens details");
+    const auto expandedCard = visibleCard();
     QThread::msleep(420);
     pointer.held = false;
     check(until([&] { return !engine.status()["visible"].toBool(); }), "release dismisses");
     check(engine.recent().size() == 1 && engine.recent().first().gloss.word == "humble",
           "a word the user stopped on is available to the preview");
+    const auto lookup = engine.recent().first();
+    auto passage = lookup.gloss;
+    const auto offset = prepared.indexOf(passage.word);
+    check(offset > passage.before.size() && prepared.contains("laboratory"),
+          "the hovered word keeps its own sentence for dictionary ranking");
+    passage.before = prepared.left(offset);
+    passage.after = prepared.mid(offset + passage.word.size());
+    passage.sentence = translation;
+    {
+        // Match the live popup's wrapping and scaling on small or high-DPI screens.
+        Card expected;
+        expected.present(cfg.style, passage, true, lookup.entry);
+        check(!expandedCard.isNull() && expandedCard == expected.grab().toImage(),
+              "F6 shows both sentences in both languages and underlines the selected word");
+    }
     check(engine.status()["scans"] == scans && sent == 2,
           "prepared hover never rescans or retranslates");
     frame.fill(QColor("#191927"));

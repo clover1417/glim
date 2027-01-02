@@ -27,6 +27,11 @@ struct Row {
     int gap;
 };
 
+int cardWidth(const Style& style, bool expanded, int available) {
+    const int limit = qRound(style.scale * (style.width + (expanded ? 90 : 0)));
+    return available > 0 ? std::min(limit, available) : limit;
+}
+
 QColor mixed(const QColor& a, const QColor& b) {
     return QColor::fromRgbF((a.redF() + b.redF()) / 2, (a.greenF() + b.greenF()) / 2,
                             (a.blueF() + b.blueF()) / 2);
@@ -72,10 +77,7 @@ Card::Face::Face(const Style& s, const Gloss& g, bool expanded, const Definition
     };
     const int em = s.size;
     padding = px(em);
-    int limit = px(s.width + (expanded ? 90 : 0));
-    if (availableWidth > 0)
-        limit = std::min(limit, std::max(availableWidth, 4 * padding));
-    const int inner = limit - 2 * padding;
+    const int inner = std::max(availableWidth, 4 * padding) - 2 * padding;
     QList<Row> rows;
     auto add = [&](const QString& text, int size, QFont::Weight weight, QColor color, int gap) {
         if (!text.isEmpty())
@@ -109,6 +111,13 @@ Card::Face::Face(const Style& s, const Gloss& g, bool expanded, const Definition
     int sentenceRow = -1;
     int rule = -1;
     if (expanded) {
+        const bool context = !g.before.isEmpty() || !g.after.isEmpty();
+        if (context || (!same(g.sentence, headline) && !same(g.sentence, g.usage)))
+            add(g.sentence, em, QFont::Normal, s.foreground, em / 2);
+        if (context) {
+            sentenceRow = rows.size();
+            add(g.before + g.word + g.after, em - 1, QFont::Normal, s.muted, 4);
+        }
         rule = rows.size();
         auto detail = g.word;
         detail.remove(QRegularExpression(R"([.,!?;:]+$)"));
@@ -131,12 +140,6 @@ Card::Face::Face(const Style& s, const Gloss& g, bool expanded, const Definition
                 add(entry.alternatives, em - 1, QFont::Normal, s.accent, 6);
         } else if (!g.others.isEmpty())
             add("Nghĩa khác: " + g.others, em - 1, QFont::Normal, s.foreground, 6);
-        if (!g.before.isEmpty() || !g.after.isEmpty()) {
-            sentenceRow = rows.size();
-            add(g.before + g.word + g.after, em - 1, QFont::Normal, s.muted, 12);
-        }
-        if (!same(g.sentence, headline) && !same(g.sentence, g.usage))
-            add(g.sentence, em - 1, QFont::Normal, s.foreground, 4);
     }
     int width = 0;
     for (const auto& row : rows)
@@ -193,7 +196,7 @@ void Card::Face::paint(QPainter& p) const {
 
 QImage Card::render(const Style& s, const Gloss& g, bool expanded, const Definition& entry, qreal ratio,
                     int availableWidth) {
-    const Face layout(s, g, expanded, entry, availableWidth);
+    const Face layout(s, g, expanded, entry, cardWidth(s, expanded, availableWidth));
     QImage out(layout.size * ratio, QImage::Format_ARGB32_Premultiplied);
     out.setDevicePixelRatio(ratio);
     out.fill(Qt::transparent);
@@ -241,7 +244,13 @@ void Card::present(const Style& s, const Gloss& g, bool expanded, const Definiti
     if (!screen)
         screen = QGuiApplication::primaryScreen();
     auto bounds = screen->availableGeometry().adjusted(8, 8, -8, -8);
-    face = std::make_unique<Face>(s, g, expanded, entry, bounds.width());
+    const int limit = cardWidth(s, expanded, bounds.width());
+    face = std::make_unique<Face>(s, g, expanded, entry, limit);
+    // Reflow a long bilingual passage into spare horizontal space before shrinking the text.
+    if (expanded && face->size.height() > bounds.height() && limit < bounds.width()) {
+        const auto wider = qCeil(qreal(limit) * face->size.height() / bounds.height());
+        face = std::make_unique<Face>(s, g, expanded, entry, std::min(wider, bounds.width()));
+    }
     const auto extent = face->size.scaled(face->size.boundedTo(bounds.size()), Qt::KeepAspectRatio);
     setFixedSize(extent);
     const int margin = qRound(s.margin * s.scale);
@@ -249,7 +258,14 @@ void Card::present(const Style& s, const Gloss& g, bool expanded, const Definiti
     bool up = (s.position == "above" || (s.position == "auto" && pos.y() > bounds.center().y()) ||
                below + height() > bounds.bottom()) &&
               above >= bounds.top();
-    spot = {QPoint(qBound(bounds.left(), pos.x() - width() / 3, bounds.right() - width() + 1),
+    int left = pos.x() - width() / 3;
+    if (expanded && above < bounds.top() && below + height() > bounds.bottom()) {
+        if (pos.x() + margin + width() <= bounds.right())
+            left = pos.x() + margin;
+        else if (pos.x() - margin - width() >= bounds.left())
+            left = pos.x() - margin - width();
+    }
+    spot = {QPoint(qBound(bounds.left(), left, bounds.right() - width() + 1),
                    qBound(bounds.top(), up ? above : below, bounds.bottom() - height() + 1)),
             extent};
     winId();
