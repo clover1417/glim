@@ -22,6 +22,9 @@ Item {
         property var samples: []
         function description() { return ""; }
         property bool wayland: false
+        property bool startup: false
+        property string startupError
+        function setStartup(enabled) { startup = enabled; }
         property bool canImport: false
         property bool imported: false
         property var fonts: ["Noto Sans"]
@@ -104,6 +107,19 @@ Item {
             });
             verify(form);
             waitForRendering(form);
+            const login = findChild(form, "startAtLogin");
+            verify(login);
+            compare(login.visible, data.profile === "default");
+            if (login.visible) {
+                editor.editable = false;
+                verify(login.enabled);
+                login.forceActiveFocus();
+                keyClick(Qt.Key_Space);
+                compare(editor.startup, true);
+                keyClick(Qt.Key_Space);
+                compare(editor.startup, false);
+                editor.editable = true;
+            }
             const controls = fields(form);
             tryVerify(() => {
                 let right = -1;

@@ -1,6 +1,7 @@
 #include "document.h"
 #include "lexicon.h"
 #include "meaning.h"
+#include <QCryptographicHash>
 #include <QKeySequence>
 #include <QRegularExpression>
 #include <algorithm>
@@ -27,6 +28,27 @@ bool rowBoundary(const QImage& image, QRect first, QRect second) {
         }
         if (std::max(lighter, darker) * 4 >= (right - left + 1) * 3)
             return true;
+    }
+    // Touching chat bubbles have no gap across the common width. Look for the two
+    // outside edges inset by the same padding from their respective last letters.
+    auto edge = [&](QRect row) {
+        const int y = row.center().y();
+        const int end = std::min(image.width() - 1, row.right() + 2 * row.height());
+        for (int x = row.right() + 3; x <= end; ++x) {
+            int step = 0;
+            for (int dy : {-row.height() / 4, 0, row.height() / 4}) {
+                const int diff = qGray(image.pixel(x, y + dy)) - qGray(image.pixel(x - 1, y + dy));
+                step += (diff >= 12) - (diff <= -12);
+            }
+            if (std::abs(step) == 3)
+                return x;
+        }
+        return -1;
+    };
+    if (std::abs(first.right() - second.right()) >= 4 && image.rect().contains(first) &&
+        image.rect().contains(second)) {
+        const int a = edge(first), b = edge(second);
+        return a >= 0 && b >= 0 && a != b && std::abs((a - first.right()) - (b - second.right())) <= 3;
     }
     return false;
 }
@@ -186,13 +208,16 @@ QVector<QRect> paragraph(const QVector<QRect>& lines, QPoint point, const QImage
             const int left = std::abs(next.left() - line.left());
             const int center = std::abs(next.center().x() - line.center().x());
             if (next.right() < line.left() || next.left() > line.right() || distance * 2 <= size ||
-                distance * 4 > size * 9 || next.top() <= 0 ||
+                distance * 5 > size * 13 || next.top() <= 0 ||
                 next.bottom() + 1 >= gray.height() * scale ||
                 std::min(line.height(), next.height()) * 3 < size * 2)
                 continue;
             // Short letters can leave more white space. Require closer alignment across it.
-            const bool aligned = loose(line, next) ? std::min(left, center) * 4 <= size
-                                                   : left < size * 3 / 2 || center < size;
+            const bool aligned =
+                loose(line, next)
+                    ? std::min(left, center) * 4 <= size ||
+                          (left <= size && std::min(line.width(), next.width()) >= 9 * size)
+                    : left < size * 3 / 2 || center < size;
             if (!aligned)
                 continue;
             auto pixels = [](QRect r) { return QRect(r.topLeft() / scale, r.size() / scale); };
@@ -257,6 +282,7 @@ QVector<QRect> divided(QRect line, const QVector<QRect>& words) {
 struct Line {
     QVector<Token> words;
     int unknown = 0, confidence = 0;
+    bool divided = false;
     bool betterThan(const Line& other) const {
         return unknown != other.unknown ? unknown < other.unknown : confidence > other.confidence;
     }
@@ -323,7 +349,9 @@ bool divider(const tesseract::PageIterator& it, const QImage& image, int left, i
 Line recognize(tesseract::TessBaseAPI& api, const QImage& gray, QRect area, int factor, int x) {
     Line line;
     const auto image = enlarged(gray.copy(area), factor);
-    line.words = readLine(api, image, area, factor, x).words;
+    auto result = readLine(api, image, area, factor, x);
+    line.divided = result.divided;
+    line.words = std::move(result.words);
     static const QRegularExpression readable("[\\p{L}\\p{N}]");
     line.words.removeIf([](const Token& word) { return !word.text.contains(readable); });
     for (const auto& word : std::as_const(line.words)) {
@@ -365,6 +393,69 @@ QVector<Token> run(const QVector<Token>& words, int x) {
 }
 } // namespace
 
+Join joinRows(const Block& block, int previousWords, const QVector<Token>& row, QRect above,
+              QRect below, int count) {
+    if (previousWords <= 0 || row.isEmpty() || block.words.empty())
+        return Join::Separate;
+    const auto& start = block.words[block.words.size() - previousWords];
+    const auto& last = block.words.last();
+    const auto& next = row.first();
+    const bool upper = next.text.front().isUpper();
+    const bool lower = next.text.front().isLower();
+    const bool finished = endsSentence(last.text);
+    const bool ending = endsSentence(row.last().text);
+    const bool spaced = loose(above, below);
+    const int h = std::max(above.height(), below.height());
+    const int gap = below.center().y() - above.center().y();
+    const bool aligned = std::abs(above.left() - below.left()) * 3 <= h;
+    const bool compact = previousWords <= 4 && row.size() <= 4;
+    const bool continues = isParticle(last.key()) || last.text.endsWith(',') ||
+                           last.text.endsWith('-') || (!finished && last.text.endsWith('.'));
+
+    // Repeated short captions, numbered objectives and speaker labels are independent hits.
+    static const QRegularExpression marker(R"(^(?:\d+[.)]|\[\d+/\d+\]|\p{L}+:\s*)$)");
+    if (marker.match(start.text).hasMatch() && marker.match(next.text).hasMatch())
+        return Join::Separate;
+    if (previousWords <= 3 && last.text.endsWith(':') && upper)
+        return Join::Separate;
+    if (!continues && !finished && !ending && compact && count >= 3 && aligned) {
+        auto capital = [](const Token& word) { return word.text.front().isUpper(); };
+        const bool titles =
+            std::all_of(block.words.cend() - previousWords, block.words.cend(), capital) &&
+            std::ranges::all_of(row, capital);
+        const bool actions = !isParticle(start.key()) && !isParticle(next.key()) &&
+                             localEntry(start.key(), "v").type == "v" &&
+                             localEntry(next.key(), "v").type == "v";
+        if (titles || actions)
+            return Join::Separate;
+    }
+    if (!continues && !finished && upper && previousWords == 1 && start.text.front().isUpper() &&
+        above.width() * 2 < below.width())
+        return Join::Separate;
+    // A short question can start a new chat message even with no visible separator.
+    static const QRegularExpression question(R"(^(?:who|what|where|when|why|how)$)");
+    if (aligned && !continues && !finished && !ending && previousWords <= 6 && row.size() <= 7 &&
+        question.match(start.text).hasMatch() && question.match(next.text).hasMatch() &&
+        isParticle(row.value(1).key()))
+        return Join::Separate;
+    if (!spaced)
+        return Join::Clear;
+    if (finished || restartsSentence(block.words, row))
+        return Join::Separate;
+    // At unusually large spacing a period on the next line says nothing about
+    // whether it belongs to this one. Require a syntactic link or repeated prose.
+    if (!continues && gap * 4 > h * 9 && (count < 3 || !lower || !aligned))
+        return Join::Separate;
+    if (continues || (lower && above.width() > below.width() && previousWords >= 2))
+        return Join::Clear;
+    if (count >= 3 && lower && !ending && aligned && previousWords >= 2 &&
+        block.words.first().text.front().isUpper())
+        return Join::Inferred;
+    const bool prose = !upper && previousWords >= 3 && row.size() >= 3 && gap <= 2 * h &&
+                       (count >= 3 || block.words.first().text.front().isUpper());
+    return prose || ending ? Join::Inferred : Join::Separate;
+}
+
 OcrLine readLine(tesseract::TessBaseAPI& api, const QImage& image, QRect area, int factor, int x,
                  int pad) {
     api.SetImage(image.constBits(), image.width(), image.height(), 1, image.bytesPerLine());
@@ -395,6 +486,7 @@ OcrLine readLine(tesseract::TessBaseAPI& api, const QImage& image, QRect area, i
         const int edge = std::max(1, (b - t) / 4);
         if (text.startsWith('|') &&
             divider(*it, image, l - edge, (text == "|" ? r : l) + edge, margin)) {
+            line.divided = true;
             if (pointer < l)
                 break;
             if (text == "|" && pointer < r + factor)
@@ -407,6 +499,7 @@ OcrLine readLine(tesseract::TessBaseAPI& api, const QImage& image, QRect area, i
                                                  !text.back().isLetterOrNumber())) &&
                          divider(*it, image, r - edge, r + edge, margin);
         if (end) {
+            line.divided = true;
             if (std::abs(pointer - r) <= factor)
                 return {{}, true};
             if (pointer > r) {
@@ -461,6 +554,15 @@ bool shows(tesseract::TessBaseAPI& api, const Frame& f, const Token& word) {
     return row.last() * 2 <= std::max(wanted.size(), seen.size());
 }
 
+// The capture can move or expand while its lines do not. Keep only a digest and
+// local word rectangles. The pointer, layout and sentence boundaries stay live.
+static QByteArray stripKey(const QImage& gray, QRect area) {
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(QByteArray::number(area.width()) + ':');
+    for (int y = area.top(); y <= area.bottom(); ++y)
+        hash.addData(QByteArrayView(gray.constScanLine(y) + area.left(), area.width()));
+    return hash.result();
+}
 Block readDocument(Recognizers& recognizers, const Frame& f) {
     const auto gray = normalized(f);
     const auto point = f.point - f.origin;
@@ -476,20 +578,36 @@ Block readDocument(Recognizers& recognizers, const Frame& f) {
         QRect area;
         Line reading{};
         bool verified = false, doubtful = false;
+        QByteArray key{};
+        bool reused = false;
     };
     std::vector<Piece> pieces;
     for (int i = 0; i < lines.size(); ++i)
         for (const auto& part : divided(lines[i], spaced))
             pieces.push_back({i, part.intersected(gray.rect())});
+    for (auto& piece : pieces) {
+        if (f.review || piece.area.isEmpty())
+            continue;
+        piece.key = stripKey(gray, piece.area);
+        if (const auto* words = recognizers.lines.object(piece.key)) {
+            piece.reading.words = *words;
+            for (auto& word : piece.reading.words)
+                word.box.translate(piece.area.topLeft());
+            piece.reused = true;
+        }
+    }
     // A review reads at another size, so an accidental spelling does not repeat.
     const int size = scale + std::min(f.review, 2);
     recognizers.share(int(pieces.size()), [&](tesseract::TessBaseAPI& engine, int i) {
-        auto& [line, area, reading, verified, doubtful] = pieces[i];
+        if (pieces[i].reused)
+            return;
+        auto& [line, area, reading, verified, doubtful, key, reused] = pieces[i];
         reading = recognize(engine, gray, area, size, point.x());
         const auto* word = lines[line].contains(point * scale) ? reading.at(point) : nullptr;
         const bool unsure = word && (!knownWord(word->key()) || word->confidence < 80);
         if (!reading.unknown && !unsure)
             return;
+        key.clear();
         const bool chord = unsure && reading.words.size() == 1 && word->text.contains('+');
         if (chord)
             area = area.adjusted(-2, -2, 2, 2).intersected(gray.rect());
@@ -554,6 +672,16 @@ Block readDocument(Recognizers& recognizers, const Frame& f) {
         }
         doubtful = !verified;
     });
+    for (const auto& piece : pieces) {
+        const auto& line = piece.reading;
+        if (piece.reused || piece.key.isEmpty() || line.divided || line.words.isEmpty() ||
+            std::ranges::any_of(line.words, [](const Token& w) { return w.confidence < 80; }))
+            continue;
+        auto words = line.words;
+        for (auto& word : words)
+            word.box.translate(-piece.area.topLeft());
+        recognizers.lines.insert(piece.key, new QVector<Token>(std::move(words)));
+    }
     Block block;
     int previousWords = 0;
     for (int i = 0; i < lines.size(); ++i) {
@@ -562,24 +690,14 @@ Block readDocument(Recognizers& recognizers, const Frame& f) {
             if (piece.line == i)
                 words += piece.reading.words;
         auto row = run(words, point.x());
-        if (i && !row.isEmpty() && !block.words.isEmpty() && loose(lines[i - 1], lines[i])) {
-            // A menu can be just as regularly spaced as prose. Across a wide gap, require
-            // an unfinished line and either a continuation or two full lines of text.
-            const auto above = lines[i - 1], below = lines[i];
-            const int gap = below.center().y() - above.center().y();
-            const bool startsNew =
-                row.first().text.front().isUpper() && !isParticle(block.words.last().key());
-            const bool prose = !startsNew && previousWords >= 3 && row.size() >= 3 &&
-                               gap <= 2 * std::max(above.height(), below.height()) &&
-                               (lines.size() >= 3 || block.words.first().text.front().isUpper());
-            const bool wrap = row.first().text.front().isLower() && above.width() > below.width() &&
-                              previousWords >= 2;
-            if (endsSentence(block.words.last().text) || restartsSentence(block.words, row) ||
-                !(wrap || prose || endsSentence(row.last().text))) {
+        if (i && !block.words.isEmpty()) {
+            auto join = joinRows(block, previousWords, row, lines[i - 1], lines[i], lines.size());
+            if (join == Join::Separate) {
                 if (block.indexAt(f.point) >= 0)
                     break;
                 block = {};
-            }
+            } else if (join == Join::Inferred)
+                block.inferred = true;
         }
         previousWords = row.size();
         for (auto& word : row) {

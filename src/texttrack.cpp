@@ -10,6 +10,7 @@ const QRgb* row(const QImage& im, int y) {
 }
 struct Shades {
     int peak, tolerance;
+    bool faint;
 };
 Shades inkLevel(const QImage& image, QRect r) {
     std::array<int, 256> hist{};
@@ -29,8 +30,8 @@ Shades inkLevel(const QImage& image, QRect r) {
     bool lightPeak = hi >= 175 && hist[hi] * 100 >= r.width() * r.height() * 2;
     int ink = lightPeak || hi - middle >= middle - lo ? hi : lo;
     if (lightPeak)
-        return {ink, 6};
-    return {ink, std::clamp(std::abs(ink - middle) / 12, 6, 18)};
+        return {ink, 6, hi - lo < 18};
+    return {ink, std::clamp(std::abs(ink - middle) / 12, 6, 18), hi - lo < 18};
 }
 } // namespace
 bool TextTrack::Patch::core(QRgb color) const {
@@ -50,7 +51,8 @@ TextTrack::TextTrack(const Block& block, const QImage& image, QPoint origin) : b
             if (box.isEmpty() || !area.contains(box))
                 continue;
             auto local = box.translated(-area.topLeft());
-            auto [ink, tol] = inkLevel(reference, local);
+            auto [ink, tol, faint] = inkLevel(reference, local);
+            lowContrast |= faint;
             Patch patch{local, ink, tol, 0, 0};
             if (ink >= 175) {
                 QHash<QRgb, int> count;
@@ -180,6 +182,17 @@ Change TextTrack::compare(const QImage& image, QPoint origin) const {
     if (patches.isEmpty() || !image.rect().translated(origin).contains(area))
         return Change::Gone;
     const auto delta = area.topLeft() - origin;
+    // A coloured caption can have the same luminance as the panel. In that case
+    // grayscale edges cannot establish that the letters are still there.
+    if (lowContrast) {
+        for (int y = 0; y < area.height(); ++y) {
+            const auto* before = row(reference, y);
+            const auto* after = row(image, delta.y() + y) + delta.x();
+            if (!std::equal(before, before + area.width(), after))
+                return Change::Altered;
+        }
+        return Change::Stable;
+    }
     int supported = 0, total = 0;
     bool altered = false;
     for (const auto& p : patches) {
@@ -219,6 +232,57 @@ Change TextTrack::compare(const QImage& image, QPoint origin) const {
         return Change::Altered;
     return extended(image, origin) ? Change::Growth : Change::Stable;
 }
+// A moving highlight can split a word off a line without erasing its letters.
+// OCR agreement anchors the reading, but only the new pixels can justify restoring
+// a missing word. Never carry text across a deletion or a change at the pointer.
+void TextTrack::recover(Block& next, const Block& earlier, QPoint point, const QImage& image,
+                        QPoint origin) const {
+    if (next.words.size() < 2 || earlier.words.size() < 3 || earlier.inferred ||
+        next.text == earlier.text || !next.isWeakReadOf(earlier) ||
+        !image.rect().translated(origin).contains(earlier.bounds))
+        return;
+    const int hit = next.indexAt(point);
+    const int offset = earlier.indexAt(next.words.first().box.center());
+    if (hit < 0 || offset < 0 || earlier.indexAt(point) != offset + hit ||
+        earlier.words[offset + hit].key() != next.words[hit].key())
+        return;
+    auto stillVisible = [&](QRect box) {
+        if (box.isEmpty())
+            return true;
+        if (!area.contains(box))
+            return false;
+        for (int y = box.top(); y <= box.bottom(); ++y) {
+            auto old = row(reference, y - area.top()) + box.left() - area.left();
+            auto now = row(image, y - origin.y()) + box.left() - origin.x();
+            if (!std::equal(old, old + box.width(), now))
+                return false;
+        }
+        return true;
+    };
+    int anchors = 0;
+    Block restored;
+    restored.game = next.game;
+    restored.partial = earlier.partial;
+    restored.quality = next.quality;
+    for (int i = 0; i < earlier.words.size(); ++i) {
+        const auto& old = earlier.words[i];
+        if (i >= offset && i < offset + next.words.size()) {
+            const auto& word = next.words[i - offset];
+            if (word.key() == old.key()) {
+                anchors += std::min(word.confidence, old.confidence) >= reliableTextQuality;
+                restored.append(word);
+                continue;
+            }
+        }
+        if (old.confidence < reliableTextQuality || !stillVisible(old.box) ||
+            !stillVisible(old.continuation))
+            return;
+        restored.append(old);
+        restored.quality = std::min(restored.quality, old.confidence);
+    }
+    if (anchors >= 2)
+        next = std::move(restored);
+}
 void TextTrack::separate(Block& next, const QImage& image, QPoint origin) const {
     if (next.words.isEmpty() || patches.isEmpty() || next.bounds.top() >= bounds.top() ||
         !bounds.intersects(next.bounds))
@@ -226,6 +290,7 @@ void TextTrack::separate(Block& next, const QImage& image, QPoint origin) const 
     Block result;
     result.game = next.game;
     result.partial = next.partial;
+    result.inferred = next.inferred;
     result.quality = next.quality;
     for (int i = 0; i < next.words.size();) {
         const QRect first = next.words[i].box;
@@ -235,7 +300,9 @@ void TextTrack::separate(Block& next, const QImage& image, QPoint origin) const 
             if (first.bottom() >= bounds.top() || !area.contains(box) ||
                 !image.rect().translated(origin).contains(box))
                 continue;
-            auto [peak, tolerance] = inkLevel(image, box.translated(-origin));
+            auto [peak, tolerance, faint] = inkLevel(image, box.translated(-origin));
+            if (faint)
+                continue;
             int hits = 0, points = 0;
             for (int y = box.top(); y <= box.bottom(); ++y) {
                 auto a = row(reference, y - area.top());

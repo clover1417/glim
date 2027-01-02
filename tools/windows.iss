@@ -17,3 +17,16 @@ Source: "..\dist\Glim\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdi
 
 [Icons]
 Name: "{userprograms}\Glim"; Filename: "{app}\bin\glimw.exe"
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Key, Command: String;
+begin
+  if CurUninstallStep = usUninstall then begin
+    Key := 'Software\Microsoft\Windows\CurrentVersion\Run';
+    if RegQueryStringValue(HKCU, Key, 'Glim', Command) and
+       (CompareText(Command, ExpandConstant('"{app}\bin\glimw.exe" serve')) = 0) then
+      RegDeleteValue(HKCU, Key, 'Glim');
+  end;
+end;

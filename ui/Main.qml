@@ -226,7 +226,6 @@ Controls.ApplicationWindow {
             StackLayout {
                 id: pages
                 objectName: "pages"
-                enabled: editor.editable
                 anchors.top: panes.beside ? parent.top : previewPane.bottom
                 anchors.left: parent.left
                 anchors.right: panes.beside ? previewPane.left : parent.right
@@ -244,8 +243,9 @@ Controls.ApplicationWindow {
                 PageScroll {
                     SettingsPage {}
                 }
-                AppearancePage {}
+                AppearancePage { enabled: editor.editable }
                 ApplicationsPage {
+                    enabled: editor.editable
                     id: apps
                     objectName: "applications"
                 }

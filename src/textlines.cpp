@@ -219,6 +219,77 @@ Region inkBand(const QImage& image, QPoint point, QRect known) {
     }
     return {mask, {best.box}};
 }
+QImage panelInk(const QImage& image, QPoint cursor) {
+    if (image.depth() != 32 || image.height() < 32)
+        return {};
+    const auto sample = QRect(cursor - QPoint(40, 12), QSize(81, 25)).intersected(image.rect());
+    if (sample.isEmpty())
+        return {};
+    // Measure the paper independently of text and drop shadows. Reject textured
+    // backgrounds early, including most moving scenes.
+    auto paper = [&](int x) {
+        std::array<QRgb, 9> values;
+        for (int i = 0; i < 9; ++i)
+            values[i] = image.pixel(x, image.height() * (2 * i + 1) / 18);
+        std::ranges::sort(values);
+        return values[2] == values[6] ? values[4] : QRgb{};
+    };
+    const auto left = paper(sample.left()), right = paper(sample.right());
+    if (!left || !right || std::abs(qGray(left) - qGray(right)) > 32)
+        return {};
+    // Choose the colour channel which separates letters from the panel most.
+    // A red or blue caption can have almost the same luminance as its background.
+    auto channel = [](QRgb c, int shift) { return int(c >> shift) & 255; };
+    int shift = 0, ink = 0, range = 0;
+    for (int bit : {0, 8, 16}) {
+        std::array<int, 256> hist{};
+        for (int y = sample.top(); y <= sample.bottom(); ++y) {
+            const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+            for (int x = sample.left(); x <= sample.right(); ++x)
+                ++hist[channel(row[x], bit)];
+        }
+        const int base = (channel(left, bit) + channel(right, bit)) / 2;
+        const int threshold = sample.width() * sample.height() / 40;
+        for (int direction : {-1, 1}) {
+            int count = 0;
+            for (int value = direction < 0 ? 0 : 255; value != base; value -= direction) {
+                if ((count += hist[value]) <= threshold)
+                    continue;
+                if (std::abs(value - base) > range) {
+                    ink = value;
+                    shift = bit;
+                    range = std::abs(value - base);
+                }
+                break;
+            }
+        }
+    }
+    if (range < 12 || (range >= 80 && left == right))
+        return {};
+    QVector<int> background(image.width());
+    int present = 0;
+    for (int x = 0; x < image.width(); ++x) {
+        const auto color = paper(x);
+        if (color)
+            ++present;
+        background[x] = color ? channel(color, shift) : -1;
+    }
+    if (present * 10 < image.width() * 9)
+        return {};
+    QImage result(image.size(), QImage::Format_RGB32);
+    for (int y = 0; y < image.height(); ++y) {
+        const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        auto* out = reinterpret_cast<QRgb*>(result.scanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            const int base = background[x], delta = ink - base;
+            const int value = base < 0 || std::abs(delta) < 6
+                                  ? 0
+                                  : std::clamp((channel(row[x], shift) - base) * 255 / delta, 0, 255);
+            out[x] = qRgb(value, value, value);
+        }
+    }
+    return result;
+}
 Region textLines(const QImage& image, QPoint cursor) {
     auto gray = image.convertToFormat(QImage::Format_Grayscale8);
     auto contrast = contrastAt(gray, cursor);

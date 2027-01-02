@@ -25,7 +25,7 @@ class Engine : public QObject {
         qint64 retry = 0;
         TextTrack track;
         qint64 used = 0, uncertainSince = 0, reviewed = 0, settleUntil = 0, confirmed = -1;
-        Block pending;
+        Look::Pending pending;
         int checkedWord = -1;
     };
     struct WordReview {

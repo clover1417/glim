@@ -2,6 +2,7 @@
 #include "card.h"
 #include "commands.h"
 #include "lookups.h"
+#include "startup.h"
 #include <QApplication>
 #include <QDesktopServices>
 #include <QFile>
@@ -78,6 +79,10 @@ class Editor final : public QObject {
     Q_PROPERTY(bool switching READ switching NOTIFY runtimeChanged)
     Q_PROPERTY(bool wayland READ wayland CONSTANT)
     Q_PROPERTY(bool example READ example NOTIFY samplesChanged)
+    Q_PROPERTY(bool startup READ startup NOTIFY startupChanged)
+    Q_PROPERTY(QString startupError READ startupError NOTIFY startupChanged)
+    Startup registration = startupState();
+    QString loginError;
     Preview* preview;
     Config cfg;
     QString text, problem, readerError, queued;
@@ -193,11 +198,39 @@ class Editor final : public QObject {
 
   public:
     explicit Editor(Preview* provider) : preview(provider) {
+        connect(qApp, &QGuiApplication::applicationStateChanged, this,
+                [this](Qt::ApplicationState state) {
+                    if (state != Qt::ApplicationActive)
+                        return;
+                    const auto current = startupState();
+                    if (registration != current) {
+                        registration = current;
+                        loginError.clear();
+                        emit startupChanged();
+                    }
+                });
         load();
         request("status", problem.isEmpty());
         file.addPath(QFileInfo(configPath()).absolutePath());
         connect(&file, &QFileSystemWatcher::fileChanged, this, &Editor::load);
         connect(&file, &QFileSystemWatcher::directoryChanged, this, &Editor::load);
+    }
+    bool startup() const {
+        return registration == Startup::On || registration == Startup::Pending;
+    }
+    QString startupError() const {
+        if (!loginError.isEmpty())
+            return loginError;
+        if (registration == Startup::Pending)
+            return "Waiting for approval in System Settings > General > Login Items.";
+        if (registration == Startup::Unavailable)
+            return "Open the installed Glim app to manage login items.";
+        return {};
+    }
+    Q_INVOKABLE void setStartup(bool enabled) {
+        loginError = setStartAtLogin(enabled);
+        registration = startupState();
+        emit startupChanged();
     }
     QStringList sections() const {
         return glim::profiles(cfg);
@@ -370,6 +403,7 @@ class Editor final : public QObject {
         }
     }
   signals:
+    void startupChanged();
     void changed();
     void samplesChanged();
     void previewChanged();

@@ -558,6 +558,16 @@ Block Reader::read(const Frame& f) {
         if (secret || !block.words.isEmpty())
             return block;
     }
+    if (!f.subtitle && !f.review) {
+        auto ink = panelInk(f.image, f.point - f.origin);
+        if (!ink.isNull()) {
+            auto panel = f;
+            panel.image = std::move(ink);
+            auto reading = f.desktop ? readDocument(*recognizers, panel) : readPicture(panel, {});
+            if (reading.quality >= reliableTextQuality && sensible(reading, f.point))
+                return reading;
+        }
+    }
     // Pictures and videos inside an application read like a game.
     Block flat;
     if (f.desktop) {
@@ -594,6 +604,8 @@ Block Reader::readPicture(const Frame& f, Block flat) {
         const bool enlargeGroup =
             !singleBand && !f.subtitle &&
             std::any_of(lines.cbegin(), lines.cend(), [](QRect r) { return r.height() < 26; });
+        int previousWords = 0;
+        QRect previous;
         for (auto r : lines) {
             if (!f.subtitle && r.top() <= point.y() && point.y() <= r.bottom()) {
                 r = cell(region.mask, r, point.x(), singleBand);
@@ -623,12 +635,22 @@ Block Reader::readPicture(const Frame& f, Block flat) {
                 strip =
                     strip.scaled(strip.size() * factor, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
                         .convertToFormat(QImage::Format_Grayscale8);
-            const auto lineStart = block.words.size();
             const auto line = readLine(*api, strip, r, factor, point.x(), pad);
             if (line.onDivider && r.contains(point)) {
                 divider = true;
                 break;
             }
+            if (!f.subtitle && !block.words.isEmpty()) {
+                const auto join = joinRows(block, previousWords, line.words, previous, r, lines.size());
+                if (join == Join::Separate) {
+                    if (block.indexAt(f.point) >= 0)
+                        break;
+                    block = {};
+                    reliable = 0;
+                } else if (join == Join::Inferred)
+                    block.inferred = true;
+            }
+            const auto lineStart = block.words.size();
             for (const auto& word : line.words) {
                 const auto& token = word.text;
                 if (!token.contains(QRegularExpression("[A-Za-z0-9]"))) {
@@ -678,6 +700,8 @@ Block Reader::readPicture(const Frame& f, Block flat) {
                     block.append(token, box);
                 block.words.back().confidence = confidence;
             }
+            previous = r;
+            previousWords = block.words.size() - lineStart;
         }
         api->Clear();
         if (divider || reliable * 2 < block.words.size() ||
@@ -731,6 +755,7 @@ Block Reader::readPicture(const Frame& f, Block flat) {
         if (first > 0 || last + 1 < block.words.size()) {
             Block intact;
             intact.partial = true;
+            intact.inferred = block.inferred;
             for (int i = first; i <= last; ++i)
                 intact.append(block.words[i]);
             block = std::move(intact);

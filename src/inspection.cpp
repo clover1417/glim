@@ -35,6 +35,8 @@ void Look::inspect(Reader& reader, const Camera& camera, const std::function<voi
     image = frame.image;
     const auto origin = frame.origin;
     area = image.rect().translated(origin);
+    if (!pending.block.words.empty())
+        pending.track.recover(block, pending.block, point, image, origin);
     if (tracking && !band)
         known.separate(block, image, origin);
     if (!band && block.indexAt(point) < 0)

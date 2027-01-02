@@ -23,7 +23,7 @@ class Offline {
     std::optional<Network> network;
     std::vector<float> middle; // The average of all word vectors.
     mutable QMutex lock;
-    mutable QCache<QString, Sentence> known{2048};
+    mutable QCache<QStringList, Sentence> known{2048};
 
     Sentence translate(const QStringList& words) const;
     QVector<int> align(const QStringList& words, const QStringList& translated) const;

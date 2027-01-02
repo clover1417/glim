@@ -77,7 +77,23 @@ cat > "$contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-plutil -lint "$contents/Info.plist"
+agents="$contents/Library/LaunchAgents"
+mkdir -p "$agents"
+label=io.github.clover1417.glim.reader
+cat > "$agents/$label.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>$label</string>
+    <key>BundleProgram</key><string>Contents/MacOS/glim</string>
+    <key>ProgramArguments</key><array><string>glim</string><string>login</string></array>
+    <key>RunAtLoad</key><true/>
+    <key>AbandonProcessGroup</key><true/>
+</dict>
+</plist>
+PLIST
+plutil -lint "$contents/Info.plist" "$agents/$label.plist"
 
 # Qt otherwise omits SVG image decoding for applications without a direct QtSvg link.
 plugins=$(qtpaths --query QT_INSTALL_PLUGINS)

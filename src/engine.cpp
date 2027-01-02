@@ -452,13 +452,15 @@ void Engine::prepare(bool band, bool automatic) {
     look.pressedAt = pressedAt;
     look.tracking = !slot.block.words.empty();
     look.known = slot.track;
+    if (manual && target.game && !look.tracking)
+        look.pending = slot.pending;
     look.settling = slot.settleUntil && now < slot.settleUntil;
-    look.recent = slot.pending.words.empty() && now - slot.reviewed < 240;
+    look.recent = slot.pending.block.words.empty() && now - slot.reviewed < 240;
     look.window = target.size;
     look.area = band ? subtitleArea(target.size) : searchArea(target.size, pointer.pos);
     if (look.tracking && !band && slot.region.contains(pointer.pos))
         look.area = slot.region;
-    if (band && !look.tracking && slot.region == look.area && slot.pending.words.isEmpty())
+    if (band && !look.tracking && slot.region == look.area && slot.pending.block.words.isEmpty())
         look.seen = slot.signature;
     if (manual && review.attempt) {
         look.covered = review.area;
@@ -580,8 +582,8 @@ void Engine::accept(Slot& slot, const Look& look) {
     bool uncertain = b.quality < reliableTextQuality || state == Change::Altered ||
                      (replacing && !improving &&
                       (sameWord || (change != Change::Gone && b.quality < slot.block.quality - 5)));
-    bool agrees =
-        !b.words.empty() && slot.pending.text == b.text && slot.pending.bounds.intersects(b.bounds);
+    bool agrees = !b.words.empty() && slot.pending.block.text == b.text &&
+                  slot.pending.block.bounds.intersects(b.bounds);
     if (!automatic && !band && !visible && slot.block.words.empty()) {
         const auto risk = readRisk(b, hit);
         // A stationary obstruction gives the same wrong spelling on
@@ -591,7 +593,7 @@ void Engine::accept(Slot& slot, const Look& look) {
                 review.point = pt;
             if (review.attempt < 3) {
                 ++review.attempt;
-                slot.pending = b;
+                slot.pending = {b, track};
                 requestReview();
                 return;
             }
@@ -608,9 +610,9 @@ void Engine::accept(Slot& slot, const Look& look) {
     }
     // A moving background can change the neighbouring words on every pass.
     // A stationary pointer only needs the common, spatially verified phrase.
-    if (!band && !agrees && slot.block.words.empty() && !slot.pending.words.empty() &&
+    if (!band && !agrees && slot.block.words.empty() && !slot.pending.block.words.empty() &&
         (uncertain || state == Change::Growth) && state != Change::Gone) {
-        auto confirmed = b.confirmedBy(slot.pending, pointer.pos);
+        auto confirmed = b.confirmedBy(slot.pending.block, pointer.pos);
         if (!confirmed.words.empty()) {
             b = std::move(confirmed);
             track = TextTrack(b, look.image, area.topLeft());
@@ -619,7 +621,7 @@ void Engine::accept(Slot& slot, const Look& look) {
     }
     if (b.words.empty() || state == Change::Gone ||
         ((state == Change::Growth || uncertain) && !agrees)) {
-        slot.pending = b;
+        slot.pending = {b, track};
         if (sameWord && state != Change::Gone)
             slot.uncertainSince = 0;
         else if (replacing && !holdThroughGap(slot, change)) {

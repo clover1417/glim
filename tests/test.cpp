@@ -5,6 +5,7 @@
 #include "desktop/shared.h"
 #include "desktop/sway.h"
 #endif
+#include "document.h"
 #include "explanation.h"
 #include "lexicon.h"
 #include "lookups.h"
@@ -12,6 +13,7 @@
 #include "phrases.h"
 #include "reader.h"
 #include "terminology.h"
+#include "texttrack.h"
 #include "translation.h"
 #include <QApplication>
 #include <QDir>
@@ -146,6 +148,120 @@ void paragraphEdges(Reader& reader) {
     readRows({"We ran back to the station. Farmers in the valley harvest their",
               "Farmers in the valley harvest their rice before the storm."},
              Layout::Previews);
+}
+void readingOrder(Reader& reader) {
+    check(!endsSentence("Dr.") && !endsSentence("J.") && endsSentence("finished.") &&
+              endsSentence("Why?"),
+          "titles and initials do not end a sentence");
+    auto boundary = [](const QString& first, const QString& second, int rows) {
+        auto a = line(first), b = line(second);
+        return joinRows(a, a.words.size(), b.words, a.bounds, b.bounds.translated(0, 34), rows);
+    };
+    check(boundary("Meet me at the office of Dr.", "Anderson this afternoon.", 2) == Join::Clear &&
+              boundary("The trail led to", "New York City.", 2) == Join::Clear,
+          "an unfinished sentence can wrap into a capitalized name");
+    check(boundary("1. Open the gate", "2. Cross the bridge", 2) == Join::Separate &&
+              boundary("Professor Lane:", "Look at the sky.", 2) == Join::Separate &&
+              boundary("Create folder", "Rename folder", 3) == Join::Separate,
+          "objectives, speaker names and actions remain separate");
+
+    const auto prose = [](const QString& first, const QString& second) {
+        auto a = line(first), b = line(second);
+        return joinRows(a, a.words.size(), b.words, a.bounds, b.bounds.translated(0, 27), 3);
+    };
+    check(prose("she never explained", "why she left") != Join::Separate &&
+              prose("The day we met", "Sarah we were") != Join::Separate,
+          "an embedded question or a name alone does not start another message");
+    auto note = line("meeting moved to noon");
+    auto other = line("my private number is 1234.");
+    check(joinRows(note, note.words.size(), other.words, note.bounds, other.bounds.translated(0, 45),
+                   2) == Join::Separate,
+          "a period alone cannot bridge a wide gap between unrelated rows");
+    QImage panel(900, 180, QImage::Format_RGB32);
+    QFont font("Noto Sans");
+    font.setPixelSize(22);
+    QPainter p(&panel);
+    p.setFont(font);
+    for (int x = 0; x < panel.width(); ++x) {
+        int level = 40 + x / 10;
+        p.fillRect(x, 0, 1, panel.height(), QColor(level, level, level));
+    }
+    p.setPen(QColor(155, 155, 155));
+    p.drawText(80, 73, "We followed the narrow path to the river");
+    p.drawText(80, 106, "and waited for the morning train.");
+    p.end();
+    for (bool desktop : {true, false}) {
+        const auto result = reader.read({panel, {}, {130, 66}, false, desktop, false});
+        check(result.text ==
+                  "We followed the narrow path to the river and waited for the morning train.",
+              "a shaded panel retains the words at its low contrast end");
+    }
+    panel.fill(QColor("#212332"));
+    p.begin(&panel);
+    p.setFont(font);
+    p.setPen(Qt::white);
+    const QStringList messages{"please send me the address", "got it thanks"};
+    for (int i = 0; i < 2; ++i) {
+        const auto y = 64 + 32 * i;
+        p.fillRect(64, y - 24, p.fontMetrics().horizontalAdvance(messages[i]) + 32, 32,
+                   QColor("#353746"));
+        p.drawText(80, y, messages[i]);
+    }
+    p.end();
+    Recognizers engines;
+    Frame frame{panel, {}, {114, 57}, false, true};
+    const auto first = readDocument(engines, frame);
+    check(first.text == messages[0], "adjacent messages with touching backgrounds stay apart");
+    check(!engines.lines.isEmpty(), "clear strips are reusable");
+    const auto key = engines.lines.keys().first();
+    auto* cached = engines.lines.object(key);
+    const auto original = *cached;
+    cached->first().confidence = 87;
+    frame.point = {116, 57};
+    const auto repeat = readDocument(engines, frame);
+    check(repeat.text == first.text && std::ranges::any_of(repeat.words,
+                                                           [&](const Token& word) {
+                                                               return word.text ==
+                                                                          original.first().text &&
+                                                                      word.confidence == 87;
+                                                           }),
+          "a second pointer position reuses the same strips");
+    frame.point = {114, 89};
+    check(readDocument(engines, frame).text == messages[1],
+          "moving to the second message changes context");
+    panel.fill(Qt::black);
+    frame.image = panel;
+    check(readDocument(engines, frame).words.isEmpty(), "a cleared panel cannot reuse cached words");
+}
+void movingHighlight() {
+    auto before = line("Cross the bridge now");
+    const auto point = before.words[2].box.center();
+    QImage frame(300, 60, QImage::Format_RGB32);
+    const QColor paper(100, 100, 100), ink(148, 67, 100);
+    frame.fill(paper);
+    QPainter p(&frame);
+    p.setPen(ink);
+    for (const auto& token : before.words)
+        p.drawText(token.box, Qt::AlignCenter, token.text);
+    p.end();
+    TextTrack track(before, frame, {});
+    Block clipped;
+    for (int i = 1; i < before.words.size(); ++i)
+        clipped.append(before.words[i]);
+    clipped.partial = true;
+    auto next = clipped;
+    frame.setPixelColor(point, Qt::red);
+    track.recover(next, before, point, frame, {});
+    check(next.text == before.text && next.indexAt(point) == 2,
+          "two matching anchors recover a dropped word that remains visible");
+    p.begin(&frame);
+    p.fillRect(before.words.first().box, paper);
+    p.end();
+    check(track.compare(frame, {}) != Change::Stable,
+          "an erased equal-luminance word invalidates the card");
+    next = clipped;
+    track.recover(next, before, point, frame, {});
+    check(next.text == clipped.text, "a removed word cannot return from an earlier frame");
 }
 void verticalStrokes(Reader& reader, Translation& offline) {
     const auto chat = QImage(QFileInfo(__FILE__).dir().filePath("../docs/discord.png"))
@@ -549,6 +665,18 @@ int main(int argc, char** argv) {
     offline.setOnline(false);
     Gloss g;
     offline.translate(b, [&](const Page& page) { g = page.glosses.value(4); });
+    check(offline.size() == 1, "a completed local translation enters the page cache");
+    offline.invalidatePages();
+    check(offline.size() == 0, "changed terminology invalidates cached local translations");
+    Block joined;
+    joined.append("Go -", {});
+    joined.append("home", {});
+    auto splitTokens = line("Go - home");
+    offline.translate(joined, [](const Page&) {});
+    offline.translate(splitTokens, [](const Page& page) {
+        check(page.glosses.size() == 3 && page.glosses.last().word == "home",
+              "equal text with different token boundaries retains the hovered meaning");
+    });
     check(!offline.requests && g.contextual == "bờ" && g.original == "ngân hàng" &&
               g.usage == "bờ sông" && g.phrase == "the bank of the river" &&
               g.before + g.word + g.after == b.text && g.phrase.mid(g.focus, g.length) == "bank",
@@ -667,6 +795,8 @@ int main(int argc, char** argv) {
     check(test.indexAt(test.words[2].box.center()) == 2 && test.indexAt({-20, -20}) < 0, "hit-testing");
     Reader reader;
     check(reader.available(), "Tesseract model");
+    readingOrder(reader);
+    movingHighlight();
     wrappedParagraph(reader);
     paragraphEdges(reader);
     verticalStrokes(reader, offline);

@@ -25,6 +25,7 @@ ColumnLayout {
 
     SettingGroup {
         title: "Shortcuts"
+        enabled: editor.editable
         SettingRow {
             label: lookup.label
             description: lookup.hint
@@ -65,6 +66,7 @@ ColumnLayout {
     }
     SettingGroup {
         title: "Reading"
+        enabled: editor.editable
         SettingRow {
             label: recognition.label
             ChoiceDelegate {
@@ -109,6 +111,23 @@ ColumnLayout {
             NumberDelegate {
                 id: interval
                 setting: root.profile + "/interval_ms"
+            }
+        }
+    }
+    SettingGroup {
+        visible: root.global
+        title: "Startup"
+        SettingRow {
+            id: login
+            label: Desktop.windows ? "Start Glim when I sign in"
+                : Desktop.mac ? "Open Glim at login" : "Start Glim at login"
+            description: editor.startupError || "Start the reader in the background."
+            Controls.Switch {
+                objectName: "startAtLogin"
+                checked: editor.startup
+                onToggled: editor.setStartup(checked)
+                Accessible.name: login.label
+                Accessible.description: login.description
             }
         }
     }

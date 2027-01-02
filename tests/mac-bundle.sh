@@ -17,10 +17,25 @@ if find "$app" \( -iname 'libjbig*.dylib' -o -iname 'liblzo*.dylib' \) -print | 
     exit 1
 fi
 bin="$app/Contents/MacOS/glim"
+agent="$app/Contents/Library/LaunchAgents/io.github.clover1417.glim.reader.plist"
+plutil -lint "$agent"
+test "$(plutil -extract BundleProgram raw "$agent")" = Contents/MacOS/glim
+test "$(plutil -extract ProgramArguments.1 raw "$agent")" = login
+test "$("$bin" startup)" = off
 capture=$(cd "${2:-build}" && pwd)/glim-mac-capture
 cd "$work"
 "$bin" config init
 "$bin" set general online=false
+# Exercise the bundled agent's arguments without granting login permissions on the runner.
+"$bin" login
+deadline=$((SECONDS + 30))
+until "$bin" status --json | jq -e '.pid and .enabled' >/dev/null; do
+    if ((SECONDS >= deadline)); then
+        "$bin" quit || true
+        exit 1
+    fi
+    sleep .25
+done
 DYLD_PRINT_LIBRARIES=1 "$bin" </dev/null 2>"$work/gui.log" &
 window=$!
 cleanup() {

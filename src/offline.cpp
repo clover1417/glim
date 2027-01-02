@@ -82,10 +82,9 @@ const Offline& Offline::shared() {
     return offline;
 }
 Offline::Sentence Offline::translate(const QStringList& words) const {
-    const auto key = words.join(' ');
     {
         const QMutexLocker guard(&lock);
-        if (const auto* found = known.object(key))
+        if (const auto* found = known.object(words))
             return *found;
     }
     auto input = pieces->encode(words);
@@ -116,7 +115,7 @@ Offline::Sentence Offline::translate(const QStringList& words) const {
     }
     close();
     const QMutexLocker guard(&lock);
-    known.insert(key, new Sentence(result));
+    known.insert(words, new Sentence(result));
     return result;
 }
 Rendering Offline::translate(const Block& block) const {
@@ -187,7 +186,7 @@ void Offline::prepare(QStringList phrases) const {
     {
         const QMutexLocker guard(&lock);
         phrases.removeIf([&](const QString& phrase) {
-            return known.contains(phrase.split(' ', Qt::SkipEmptyParts).join(' '));
+            return known.contains(phrase.split(' ', Qt::SkipEmptyParts));
         });
     }
     QtConcurrent::blockingMap(phrases, [&](const QString& phrase) { translate(phrase); });

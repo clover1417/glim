@@ -1,6 +1,7 @@
 #include "commands.h"
 #include "engine.h"
 #include "preferences.h"
+#include "startup.h"
 #include "tray.h"
 #include "tui/console.h"
 #include <QApplication>
@@ -145,6 +146,7 @@ static const char help[] = R"(Glim   English to Vietnamese screen lookup
   %1 on | off           Enable or pause the reader
   %1 [tui]              Live lookups, profiles and settings in a terminal
   %1 gui                Open graphical settings
+  %1 startup [on|off]   Check or change whether Glim starts at login
   %1 profiles           Show default and application shortcuts
   %1 set SECTION k=v    Edit default, widget, general or app:ID
   %1 remove ID          Remove a per-application override
@@ -216,6 +218,27 @@ int main(int argc, char** argv) {
         QTextStream(stderr) << msg << Qt::endl;
         return 1;
     };
+#ifdef Q_OS_MACOS
+    // Launch a separate reader so unregistering the agent cannot terminate a live session.
+    if (verb == "login")
+        return readerActive() || QProcess::startDetached(app->applicationFilePath(), {"serve"}) ? 0 : 1;
+#endif
+    if (verb == "startup") {
+        if (args.size() > 2) {
+            if (args.size() != 3 || (args[2] != "on" && args[2] != "off"))
+                return fail("Usage: glim startup [on|off]");
+            if (auto error = setStartAtLogin(args[2] == "on"); !error.isEmpty())
+                return fail(error);
+        }
+        const auto state = startupState();
+        if (state == Startup::Unavailable)
+            return fail("Open the installed Glim app to manage login items.");
+        out << (state == Startup::Pending ? "pending"
+                : state == Startup::On    ? "on"
+                                          : "off")
+            << Qt::endl;
+        return 0;
+    }
     if (verb == "tui" || (argc == 1 && tui::Console::attached()))
         return terminal();
     if (verb == "help" || verb == "--help" || verb == "-h") {

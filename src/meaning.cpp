@@ -392,7 +392,12 @@ QStringList contentWords(const QString& text) {
 }
 bool endsSentence(const QString& word) {
     static const QRegularExpression end(R"([.?!…]["”')\]]*$)");
-    return end.match(word).hasMatch();
+    if (!end.match(word).hasMatch())
+        return false;
+    // Honorifics, initials and dotted abbreviations continue into the following name or clause.
+    static const QRegularExpression prefix(
+        R"(^(?:(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|Gen|Capt|Lt|Rev|St)|[A-Z]|(?:[A-Za-z]\.)+[A-Za-z])\.$)");
+    return !prefix.match(word).hasMatch();
 }
 QString markup(const Block& block, const QHash<int, QString>& replacements) {
     static const QRegularExpression parts(R"(^(["'“‘(\[{]*)(.*?)([.,;:!?…"'”’)\]}]*)$)");

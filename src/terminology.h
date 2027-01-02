@@ -19,7 +19,11 @@ class Terminology {
   public:
     QString body;
     static QString cacheKey(const Block& b) {
-        return (b.game ? "game:" : "document:") + b.text;
+        // Glosses are indexed by token, so a detached separator changes the mapping.
+        QString key = b.game ? "game:" : "document:";
+        for (const auto& word : b.words)
+            key += QString::number(word.text.size()) + ':' + word.text;
+        return key;
     }
     QStringList keys;
     explicit Terminology(const Block& source);

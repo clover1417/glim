@@ -16,6 +16,10 @@ struct Look {
     QSize window;
     QRect area;
     TextTrack known;
+    struct Pending {
+        Block block;
+        TextTrack track;
+    } pending;
     std::optional<quint64> seen;
     QRect covered;
     QImage cover;

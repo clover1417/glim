@@ -150,8 +150,11 @@ qt_add_resources(glim_core defaults PREFIX "/" FILES assets/glim.conf assets/gli
     assets/gnome/metadata.json assets/gnome/extension.js assets/focus.js assets/pointer.js)
 install(TARGETS glim RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 if(APPLE)
-    target_sources(glim PRIVATE src/settingsmac.mm)
-    set_source_files_properties(src/settingsmac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_sources(glim PRIVATE src/settingsmac.mm src/startupmac.mm)
+    set_source_files_properties(src/settingsmac.mm src/startupmac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_link_libraries(glim PRIVATE "-framework ServiceManagement")
+else()
+    target_sources(glim PRIVATE src/startup.cpp)
 endif()
 if(WIN32)
     enable_language(RC)
@@ -222,6 +225,7 @@ if(BUILD_TESTING)
     set_tests_properties(glim-core glim-hover glim-motion ${MOTION_TESTS} glim-offline glim-settings ${PAGE_TESTS} PROPERTIES ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME glim-startup COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/startup.py" $<TARGET_FILE:glim>)
         add_test(NAME glim-linux-settings COMMAND "${QML_TEST_RUNNER}" -import "${CMAKE_CURRENT_SOURCE_DIR}/ui"
             -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui")
         set_tests_properties(glim-linux-settings PROPERTIES ENVIRONMENT

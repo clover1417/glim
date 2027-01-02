@@ -148,6 +148,8 @@ void Translation::translate(const Block& b, std::function<void(const Page&)> don
     if (!online || preview) {
         auto local = plan.offline(b, bases);
         if (!online) {
+            if (!local.glosses.isEmpty())
+                pages.insert(cacheKey, new Page(local));
             done(local);
             return;
         }

@@ -20,6 +20,7 @@ struct Block {
     QRect bounds;
     bool game = false;
     int quality = 100;
+    bool inferred = false; // Weak layout evidence, independent of letter confidence.
     bool partial = false;
     bool exact = false;    // Text from the application itself.
     bool verified = false; // Independent readings agree on the word under the pointer.

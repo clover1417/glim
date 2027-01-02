@@ -22,6 +22,7 @@ class TextTrack {
     bool supports(const QImage& image, QPoint delta) const;
     QRect area, bounds;
     QImage reference;
+    bool lowContrast = false;
     QVector<Patch> patches;
     bool extended(const QImage& current, QPoint origin) const;
 
@@ -32,6 +33,8 @@ class TextTrack {
         return area;
     }
     Change compare(const QImage& image, QPoint origin) const;
+    void recover(Block& next, const Block& earlier, QPoint point, const QImage& image,
+                 QPoint origin) const;
     void separate(Block& next, const QImage& image, QPoint origin) const;
 };
 } // namespace glim

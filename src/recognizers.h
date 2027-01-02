@@ -1,4 +1,6 @@
 #pragma once
+#include "dialogue.h"
+#include <QCache>
 #include <QThreadPool>
 #include <functional>
 #include <memory>
@@ -13,6 +15,8 @@ class Recognizers {
     QThreadPool pool;
 
   public:
+    // Unambiguous document strips, keyed by the exact pixels before scaling.
+    QCache<QByteArray, QVector<Token>> lines{96};
     Recognizers();
     ~Recognizers();
     bool available() const {

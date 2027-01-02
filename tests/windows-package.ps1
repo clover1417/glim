@@ -32,5 +32,36 @@ foreach ($root in "$env:RUNNER_TEMP\portable\Glim", $installed) {
     }
     & "$root\bin\glim.exe" --help
     if ($LASTEXITCODE) { throw "Glim did not start: $root" }
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    if ((& "$root\bin\glim.exe" startup) -ne 'off') { throw 'Startup must be opt-in' }
+    try {
+        if ((& "$root\bin\glim.exe" startup on) -ne 'on') { throw 'Cannot enable startup' }
+        $command = Get-ItemPropertyValue -Path $key -Name Glim
+        if ($command -ne ('"' + $root + '\bin\glimw.exe" serve')) { throw "Wrong startup command: $command" }
+        if ($root -eq $installed) {
+            $env:XDG_RUNTIME_DIR = "$env:RUNNER_TEMP\login"
+            $env:XDG_CONFIG_HOME = $env:XDG_RUNTIME_DIR
+            New-Item -ItemType Directory -Force $env:XDG_RUNTIME_DIR | Out-Null
+            try {
+                & "$root\bin\glim.exe" config init
+                & "$root\bin\glim.exe" set general online=false
+                Start-Process -FilePath "$root\bin\glimw.exe" -ArgumentList serve
+                $deadline = (Get-Date).AddSeconds(30)
+                do {
+                    Start-Sleep -Milliseconds 250
+                    $reader = & "$root\bin\glim.exe" status --json | ConvertFrom-Json
+                } until ($reader.pid -or (Get-Date) -gt $deadline)
+                if (-not $reader.enabled) { throw "Login launcher failed" }
+                & "$root\bin\glim.exe" startup off
+                $current = & "$root\bin\glim.exe" status --json | ConvertFrom-Json
+                if ($reader.pid -ne $current.pid) { throw "Changing startup interrupted the reader" }
+            } finally {
+                & "$root\bin\glim.exe" quit
+                Remove-Item Env:XDG_RUNTIME_DIR,Env:XDG_CONFIG_HOME
+            }
+        }
+    } finally {
+        if ((& "$root\bin\glim.exe" startup off) -ne 'off') { throw 'Cannot disable startup' }
+    }
 }
 Copy-Item build/glim-test-*.exe "$installed\bin"
