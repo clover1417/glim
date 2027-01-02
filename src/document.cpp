@@ -1,5 +1,6 @@
 #include "document.h"
 #include "lexicon.h"
+#include "meaning.h"
 #include <QKeySequence>
 #include <QRegularExpression>
 #include <algorithm>
@@ -10,6 +11,25 @@
 #include <tesseract/resultiterator.h>
 
 namespace glim {
+bool rowBoundary(const QImage& image, QRect first, QRect second) {
+    if (first.top() > second.top())
+        std::swap(first, second);
+    const int left = std::max(first.left(), second.left());
+    const int right = std::min(first.right(), second.right());
+    if (left >= right)
+        return false;
+    for (int y = first.bottom(); y < second.top(); ++y) {
+        int lighter = 0, darker = 0;
+        for (int x = left; x <= right; ++x) {
+            const int change = qGray(image.pixel(x, y + 1)) - qGray(image.pixel(x, y));
+            lighter += change >= 12;
+            darker += change <= -12;
+        }
+        if (std::max(lighter, darker) * 4 >= (right - left + 1) * 3)
+            return true;
+    }
+    return false;
+}
 namespace {
 // Interface text is usually 11 to 20 pixels high. The model expects about twice that.
 constexpr int scale = 2;
@@ -126,7 +146,25 @@ QVector<QRect> layout(tesseract::TessBaseAPI& api, const QImage& page, QVector<Q
     return pieces;
 }
 
-QVector<QRect> paragraph(const QVector<QRect>& lines, QPoint point, int bottom) {
+// Lists can clip a preview at the right edge and start the same sentence again below it.
+bool restartsSentence(const QVector<Token>& words, const QVector<Token>& row) {
+    const int start = std::max(0, int(words.size() - row.size()));
+    for (int i = start; i + 3 <= words.size(); ++i) {
+        if (i && !endsSentence(words[i - 1].text))
+            continue;
+        if (std::equal(words.cbegin() + i, words.cend(), row.cbegin(),
+                       [](const Token& a, const Token& b) { return a.text == b.text; }))
+            return true;
+    }
+    return false;
+}
+
+bool loose(QRect a, QRect b) {
+    const int distance = std::abs(a.center().y() - b.center().y());
+    return distance * 4 > std::max(a.height(), b.height()) * 7;
+}
+
+QVector<QRect> paragraph(const QVector<QRect>& lines, QPoint point, const QImage& gray) {
     int hit = -1;
     for (int i = 0; i < lines.size(); ++i) {
         // A word reaches as far as Block::indexAt lets it, measured from the box with its room.
@@ -145,13 +183,20 @@ QVector<QRect> paragraph(const QVector<QRect>& lines, QPoint point, int bottom) 
             const auto next = lines[i];
             const int size = std::max(line.height(), next.height());
             const int distance = std::abs(next.center().y() - line.center().y());
-            if (distance * 4 > size * 7)
-                break;
-            const bool aligned = std::abs(next.left() - line.left()) < size * 3 / 2 ||
-                                 std::abs(next.center().x() - line.center().x()) < size;
-            if (distance * 2 > size && aligned && next.top() > 0 && next.bottom() + 1 < bottom &&
-                std::min(line.height(), next.height()) * 3 >= size * 2)
-                return i;
+            const int left = std::abs(next.left() - line.left());
+            const int center = std::abs(next.center().x() - line.center().x());
+            if (next.right() < line.left() || next.left() > line.right() || distance * 2 <= size ||
+                distance * 4 > size * 9 || next.top() <= 0 ||
+                next.bottom() + 1 >= gray.height() * scale ||
+                std::min(line.height(), next.height()) * 3 < size * 2)
+                continue;
+            // Short letters can leave more white space. Require closer alignment across it.
+            const bool aligned = loose(line, next) ? std::min(left, center) * 4 <= size
+                                                   : left < size * 3 / 2 || center < size;
+            if (!aligned)
+                continue;
+            auto pixels = [](QRect r) { return QRect(r.topLeft() / scale, r.size() / scale); };
+            return rowBoundary(gray, pixels(line), pixels(next)) ? -1 : i;
         }
         return -1;
     };
@@ -169,7 +214,7 @@ QVector<QRect> paragraph(const QVector<QRect>& lines, QPoint point, int bottom) 
     QVector<QRect> group{lines[hit]};
     for (int step : {-1, 1})
         for (int from = hit, next; (next = neighbour(from, step)) >= 0; from = next) {
-            if (spacing(from, next) * 8 > pitch * 9)
+            if (spacing(from, next) * 8 > pitch * 9 + scale * 8)
                 break;
             step < 0 ? group.prepend(lines[next]) : group.append(lines[next]);
         }
@@ -423,7 +468,7 @@ Block readDocument(Recognizers& recognizers, const Frame& f) {
     const auto page = enlarged(gray, scale);
     api.SetImage(page.constBits(), page.width(), page.height(), 1, page.bytesPerLine());
     QVector<QRect> spaced;
-    const auto lines = paragraph(layout(api, page, spaced), point * scale, page.height());
+    const auto lines = paragraph(layout(api, page, spaced), point * scale, gray);
     api.SetPageSegMode(tesseract::PSM_SINGLE_LINE);
 
     struct Piece {
@@ -510,12 +555,34 @@ Block readDocument(Recognizers& recognizers, const Frame& f) {
         doubtful = !verified;
     });
     Block block;
+    int previousWords = 0;
     for (int i = 0; i < lines.size(); ++i) {
         QVector<Token> words;
         for (const auto& piece : pieces)
             if (piece.line == i)
                 words += piece.reading.words;
-        for (auto& word : run(words, point.x())) {
+        auto row = run(words, point.x());
+        if (i && !row.isEmpty() && !block.words.isEmpty() && loose(lines[i - 1], lines[i])) {
+            // A menu can be just as regularly spaced as prose. Across a wide gap, require
+            // an unfinished line and either a continuation or two full lines of text.
+            const auto above = lines[i - 1], below = lines[i];
+            const int gap = below.center().y() - above.center().y();
+            const bool startsNew =
+                row.first().text.front().isUpper() && !isParticle(block.words.last().key());
+            const bool prose = !startsNew && previousWords >= 3 && row.size() >= 3 &&
+                               gap <= 2 * std::max(above.height(), below.height()) &&
+                               (lines.size() >= 3 || block.words.first().text.front().isUpper());
+            const bool wrap = row.first().text.front().isLower() && above.width() > below.width() &&
+                              previousWords >= 2;
+            if (endsSentence(block.words.last().text) || restartsSentence(block.words, row) ||
+                !(wrap || prose || endsSentence(row.last().text))) {
+                if (block.indexAt(f.point) >= 0)
+                    break;
+                block = {};
+            }
+        }
+        previousWords = row.size();
+        for (auto& word : row) {
             word.box.translate(f.origin);
             block.append(word);
         }

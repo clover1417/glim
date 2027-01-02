@@ -109,8 +109,10 @@ struct Run {
                 std::max(12., std::min(height * 1.1, double(r.height()) * 1.1)) ||
             std::abs(r.center().y() - center) > height * .53)
             return false;
+        // A dot above an i is too small to anchor the taller letters of the next run.
         return r.height() >= height * .46 &&
-               (r.height() <= height * 1.94 || (r.height() < height * 2.6 && r.width() < height * 1.8));
+               (r.height() <= height * 1.94 ||
+                (height >= 5 && r.height() < height * 2.6 && r.width() < height * 1.8));
     }
     void append(QRect r) {
         bounds |= r;
@@ -244,10 +246,15 @@ Region textLines(const QImage& image, QPoint cursor) {
             std::find_if(runs.rbegin(), runs.rend(), [&](const Run& r) { return r.accepts(rect); });
         // A thin stem can extend a line, but shouldn't set its height or baseline.
         if (rect.width() * 10 < rect.height()) {
-            if (match != runs.rend() && match->count >= 2 && rect.height() >= match->height) {
+            if (match != runs.rend() && rect.height() >= match->height) {
                 const int gap = rect.left() - match->bounds.right() - 1;
-                if (gap >= 0 && gap <= rect.height() / 2 && rect.top() >= match->bounds.top() &&
-                    rect.bottom() <= match->bounds.bottom())
+                // At the start of a word like "all", only the first letter has width.
+                if (match->count == 1 && gap >= 0 && gap <= rect.height() / 4 &&
+                    rect.bottom() == match->bounds.bottom()) {
+                    match->bounds |= rect;
+                    ++match->count;
+                } else if (match->count >= 2 && gap >= 0 && gap <= (rect.height() + 1) / 2 &&
+                           rect.top() >= match->bounds.top() && rect.bottom() <= match->bounds.bottom())
                     match->bounds.setRight(rect.right());
             }
             continue;

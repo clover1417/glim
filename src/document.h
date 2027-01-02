@@ -8,6 +8,8 @@ struct OcrLine {
 };
 OcrLine readLine(tesseract::TessBaseAPI& api, const QImage& image, QRect area, int factor, int x,
                  int pad = 0);
+// A horizontal rule or the edge of a background behind a row of text.
+bool rowBoundary(const QImage& image, QRect first, QRect second);
 // Reads flat interface and document text. Tesseract finds the lines, so columns,
 // icons and buttons stay apart. Only the paragraph under the pointer is recognized.
 Block readDocument(Recognizers& recognizers, const Frame& frame);

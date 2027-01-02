@@ -3,6 +3,7 @@
 #include "document.h"
 #include "lexicon.h"
 #include "textlines.h"
+#include "texttrack.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QRegularExpression>
@@ -416,8 +417,16 @@ QVector<QRect> choose(const Region& region, const Frame& f) {
             int delta = dir * (next.center().y() - last.center().y());
             if (delta < height / 2)
                 continue;
-            if (delta > std::max(lines[choice].height(), last.height()) * (f.subtitle ? 2.15 : 1.58))
-                break;
+            if (delta > std::max(lines[choice].height(), last.height()) * (f.subtitle ? 2.15 : 1.58)) {
+                // A short row without descenders can exaggerate the gap in centered dialogue.
+                const bool centered = std::abs(next.center().x() - last.center().x()) * 4 <= height;
+                const auto above = dir > 0 ? last : next;
+                const bool aligned = std::abs(next.left() - last.left()) * 4 <= height &&
+                                     std::abs(next.height() - last.height()) * 8 <= height &&
+                                     above.width() >= 10 * height;
+                if (f.subtitle || delta > height * 1.85 || !(centered || aligned))
+                    break;
+            }
             if (!f.subtitle && (next.top() <= 0 || next.bottom() + 1 >= region.mask.height() ||
                                 std::min(last.height(), next.height()) < height * .72 ||
                                 std::abs(level - brightness(next)) > 41))
@@ -425,6 +434,8 @@ QVector<QRect> choose(const Region& region, const Frame& f) {
             if (std::abs(next.left() - last.left()) > height * 1.1 &&
                 std::abs(next.center().x() - last.center().x()) > height * 1.8)
                 continue;
+            if (!f.subtitle && rowBoundary(f.image, last, next))
+                break;
             // A badge beside a name can look like a short centered line above the paragraph.
             if (!f.subtitle && dir < 0 && next.left() > last.left() + height &&
                 next.width() * 2 < last.width() && std::ranges::any_of(lines, [&](QRect other) {
@@ -479,6 +490,63 @@ static bool sensible(const Block& block, QPoint point) {
         std::ranges::count_if(block.words, [](const Token& word) { return word.key().size() > 2; });
     const auto real = std::ranges::count_if(block.words, known);
     return real * 2 >= words && (real > 2 || known(block.words[hit]));
+}
+Block Reader::read(Frame& frame, QSize window, const std::function<QImage(QRect)>& capture) {
+    auto block = read(frame);
+    if (frame.subtitle || block.words.empty())
+        return block;
+
+    // A crop centred on the pointer may fit a paragraph only when hovering its middle.
+    // Look farther only on sides without room for another line at the observed spacing.
+    const auto first = block.words.first().box;
+    int pitch = 0;
+    for (const auto& word : std::as_const(block.words)) {
+        const auto box = word.continuation.isEmpty() ? word.box : word.continuation;
+        if (box.center().y() > first.bottom()) {
+            pitch = box.center().y() - first.center().y();
+            break;
+        }
+    }
+    if (!pitch)
+        return block;
+    const auto area = frame.image.rect().translated(frame.origin);
+    auto wider = area;
+    // Limit one follow-up to eight lines per side even on a very tall display.
+    const int reach = std::min(8 * pitch, 360);
+    if (block.bounds.top() - area.top() <= pitch + 3)
+        wider.setTop(std::min(area.top(), frame.point.y() - reach));
+    if (area.bottom() - block.bounds.bottom() <= pitch + 3)
+        wider.setBottom(std::max(area.bottom(), frame.point.y() + reach));
+    wider &= QRect(QPoint(), window);
+    if (wider == area || !wider.contains(area))
+        return block;
+
+    Frame next = frame;
+    next.origin = wider.topLeft();
+    next.image = capture(wider);
+    if (next.image.size() != wider.size())
+        return block;
+    // Never splice captures. The screen may have changed while we read the first one.
+    auto longer = read(next);
+    const int hit = block.indexAt(frame.point), selected = longer.indexAt(frame.point);
+    if (hit < 0 || selected < 0 || longer.words[selected].key() != block.words[hit].key() ||
+        !longer.words[selected].box.intersects(block.words[hit].box))
+        return {};
+    if (longer.words.size() > block.words.size() && block.isWeakReadOf(longer) &&
+        (!block.exact || longer.exact) && (block.partial || !longer.partial) &&
+        (block.quality < reliableTextQuality || longer.quality >= reliableTextQuality)) {
+        frame = std::move(next);
+        return longer;
+    }
+    // Fractional scaling resamples glyphs when the crop changes size. Check their strokes
+    // rather than requiring identical pixels. Games already check the latest frame in Look.
+    if (frame.desktop && longer.text != block.text) {
+        const TextTrack track(block, frame.image, frame.origin);
+        const auto change = track.compare(next.image, next.origin);
+        if (change == Change::Altered || change == Change::Gone)
+            return {};
+    }
+    return block;
 }
 Block Reader::read(const Frame& f) {
     if (!api || f.image.isNull())
@@ -839,7 +907,7 @@ Block Reader::readPicture(const Frame& f, Block flat) {
         }
     }
     // Menus inside a game read like a document.
-    if (f.fallback && !f.desktop && (best.words.isEmpty() || best.quality < 76))
+    if (f.fallback && !f.desktop && (best.words.isEmpty() || best.quality < reliableTextQuality))
         consider(readDocument(*recognizers, f));
     return best;
 }

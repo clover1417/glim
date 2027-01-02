@@ -13,6 +13,7 @@ struct Look {
     bool band = false, automatic = false, game = false;
     bool tracking = false, settling = false, recent = false;
     Frame frame;
+    QSize window;
     QRect area;
     TextTrack known;
     std::optional<quint64> seen;

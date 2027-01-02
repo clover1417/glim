@@ -4,7 +4,6 @@
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QFile>
-#include <QSet>
 #include <QTextStream>
 #include <algorithm>
 using namespace glim;
@@ -46,16 +45,16 @@ int main(int argc, char** argv) {
                            .convertToFormat(QImage::Format_RGB32);
     if (words.isEmpty() || image.isNull())
         return 1;
-    auto row = [&](const Word& word) {
+    auto row = [&](const Word& word, bool whole = false) {
         QString text;
         for (const auto& other : words)
             if (other.element == word.element &&
-                std::abs(other.box.center().y() - word.box.center().y()) < 5)
+                (whole || std::abs(other.box.center().y() - word.box.center().y()) < 5))
                 text += letters(other.text);
         return text;
     };
     Reader reader;
-    int count = 0, exact = 0, complete = 0, mixed = 0, shortcutErrors = 0;
+    int count = 0, exact = 0, complete = 0, blocks = 0, mixed = 0, shortcutErrors = 0;
     QVector<double> times;
     for (int i = 0; i < words.size(); i += step) {
         const auto& word = words[i];
@@ -65,7 +64,9 @@ int main(int argc, char** argv) {
         const auto area = searchArea(image.size(), point);
         QElapsedTimer clock;
         clock.start();
-        const auto block = reader.read({image.copy(area), area.topLeft(), point, false, true, true});
+        Frame frame{image.copy(area), area.topLeft(), point, false, true, true};
+        const auto block =
+            reader.read(frame, image.size(), [&](QRect rect) { return image.copy(rect); });
         times << clock.nsecsElapsed() / 1e6;
         const int hit = block.indexAt(point);
         const auto read = hit < 0 ? QString{} : block.words[hit].text;
@@ -77,20 +78,23 @@ int main(int argc, char** argv) {
         shortcutErrors += shortcut && !right;
         exact += right;
         complete += whole;
-        QSet<int> seen{word.element};
-        for (const auto& other : words) {
-            if (seen.contains(other.element) ||
-                std::abs(other.box.center().y() - point.y()) > area.height() / 2)
+        const bool full = text.contains(row(word, true));
+        blocks += full;
+        const auto captured = frame.image.rect().translated(frame.origin);
+        for (const auto& other : std::as_const(words)) {
+            const auto center = other.box.center().toPoint();
+            if (other.element == word.element || !captured.contains(center))
                 continue;
-            seen << other.element;
-            if (const auto foreign = row(other); foreign.size() > 5 && text.contains(foreign)) {
+            if (std::ranges::any_of(block.words, [&](const Token& token) {
+                    return token.box.contains(center) || token.continuation.contains(center);
+                })) {
                 ++mixed;
                 if (args.contains("--verbose"))
                     out << "mixed " << word.text << " with " << other.text << Qt::endl;
                 break;
             }
         }
-        if (args.contains("--verbose") && !(right && whole))
+        if (args.contains("--verbose") && (!right || !full))
             out << (right ? "line  " : "word  ") << word.text << " -> " << read << " | " << block.text
                 << Qt::endl;
     }
@@ -98,8 +102,9 @@ int main(int argc, char** argv) {
         return 1;
     std::sort(times.begin(), times.end());
     out << "words " << exact << "/" << count << ", full lines " << complete << "/" << count
-        << ", mixed with other elements " << mixed << ", median " << times[times.size() / 2] << " ms"
-        << Qt::endl;
-    return exact * 100 >= count * 99 && complete * 100 >= count * 98 && !mixed && !shortcutErrors ? 0
-                                                                                                  : 1;
+        << ", full blocks " << blocks << "/" << count << ", mixed with other elements " << mixed
+        << ", median " << times[times.size() / 2] << " ms" << Qt::endl;
+    const bool accurate =
+        exact * 100 >= count * 99 && complete * 100 >= count * 98 && blocks * 100 >= count * 99;
+    return accurate && !mixed && !shortcutErrors ? 0 : 1;
 }

@@ -27,11 +27,14 @@ void Look::inspect(Reader& reader, const Camera& camera, const std::function<voi
             return;
         }
     }
-    const auto origin = area.topLeft(), point = frame.point;
+    const auto point = frame.point;
     starting(!band && !automatic && game &&
-             signature(image.copy(QRect(point - origin - QPoint(10, 9), QSize(21, 19)))));
+             signature(image.copy(QRect(point - frame.origin - QPoint(10, 9), QSize(21, 19)))));
     frame.image = image;
-    block = reader.read(frame);
+    block = reader.read(frame, window, camera);
+    image = frame.image;
+    const auto origin = frame.origin;
+    area = image.rect().translated(origin);
     if (tracking && !band)
         known.separate(block, image, origin);
     if (!band && block.indexAt(point) < 0)

@@ -56,6 +56,97 @@ void wrappedParagraph(Reader& reader) {
                   "a short line in the margin does not cut off the next line of a paragraph");
         }
 }
+void paragraphEdges(Reader& reader) {
+    const QStringList rows{"The old bridge across the river", "was already closed when we",
+                           "finally arrived at the station", "after the long journey through",
+                           "the valley in the evening."};
+    QImage page(1000, 864, QImage::Format_RGB32);
+    for (int size : {22, 28}) {
+        page.fill(QColor("#212332"));
+        QPainter painter(&page);
+        QFont font("Noto Sans");
+        font.setPixelSize(size);
+        painter.setFont(font);
+        painter.setPen(Qt::white);
+        const int pitch = qRound(size * 1.75);
+        for (int i = 0; i < rows.size(); ++i)
+            painter.drawText(170, 320 + i * pitch, rows[i]);
+        painter.end();
+        for (bool desktop : {false, true})
+            for (int row : {0, 2, 4}) {
+                const QPoint point(170 + size * 2, 320 + row * pitch - size / 3);
+                const auto area = searchArea(page.size(), point);
+                Frame frame{page.copy(area), area.topLeft(), point, false, desktop, true};
+                int captures = 0;
+                const auto block = reader.read(frame, page.size(), [&](QRect rect) {
+                    check(++captures == 1 && page.rect().contains(rect),
+                          "only one wider capture inside the window");
+                    return page.copy(rect);
+                });
+                check(block.text == rows.join(' '), "hovering either end keeps the whole paragraph");
+                check(frame.image.rect().translated(frame.origin).contains(block.bounds) &&
+                          block.indexAt(point) >= 0,
+                      "the longer reading still maps to the captured pixels and pointer");
+            }
+    }
+
+    const QPoint point(226, 311);
+    const auto area = searchArea(page.size(), point);
+    Frame frame{page.copy(area), area.topLeft(), point, false, true, true};
+    const auto gone = reader.read(frame, page.size(), [](QRect rect) {
+        QImage blank(rect.size(), QImage::Format_RGB32);
+        blank.fill(Qt::black);
+        return blank;
+    });
+    check(gone.words.empty(), "a new empty frame invalidates the previous sentence");
+    const auto same = reader.read(frame, page.size(), [&](QRect rect) {
+        // A window at fractional scale resamples its glyphs when the crop changes size.
+        QImage crop(rect.size(), QImage::Format_RGB32);
+        crop.fill(QColor("#212332"));
+        QPainter painter(&crop);
+        painter.drawImage(area.topLeft() - rect.topLeft(), frame.image);
+        painter.end();
+        return crop.scaled(rect.size() * 1.25, {}, Qt::SmoothTransformation)
+            .scaled(rect.size(), {}, Qt::SmoothTransformation);
+    });
+    check(same.text == rows.mid(0, 2).join(' '), "resampling intact lines keeps the reading");
+
+    enum class Layout { Paragraph, Bubbles, Previews };
+    auto readRows = [&](const QStringList& text, Layout layout) {
+        page.fill(QColor("#212332"));
+        QPainter p(&page);
+        QFont font("Noto Sans");
+        font.setPixelSize(22);
+        p.setFont(font);
+        p.setPen(Qt::white);
+        for (int i = 0; i < text.size(); ++i) {
+            const int y = 320 + 39 * i;
+            if (layout == Layout::Bubbles)
+                p.fillRect(154, y - 25, 340, 33, QColor("#353746"));
+            p.drawText(170, y, text[i]);
+        }
+        p.end();
+        for (int i = 0; i < text.size(); ++i) {
+            const QPoint pos(186, 313 + i * 39);
+            const auto rect = searchArea(page.size(), pos);
+            Frame sample{page.copy(rect), rect.topLeft(), pos, false, true, true};
+            const auto block = reader.read(sample, page.size(), [&](QRect more) {
+                check(layout == Layout::Paragraph, "an isolated row needs no second capture");
+                return page.copy(more);
+            });
+            check(block.text == (layout == Layout::Paragraph ? text.join(' ') : text[i]),
+                  "aligned text wraps within a panel and stops at its edge");
+        }
+    };
+    readRows(
+        {"The first person to arrive was", "Sarah from the press office", "who waited at the station."},
+        Layout::Paragraph);
+    readRows({"please send me the address", "got it thanks"}, Layout::Bubbles);
+    readRows({"play", "skip"}, Layout::Bubbles);
+    readRows({"We ran back to the station. Farmers in the valley harvest their",
+              "Farmers in the valley harvest their rice before the storm."},
+             Layout::Previews);
+}
 void verticalStrokes(Reader& reader, Translation& offline) {
     const auto chat = QImage(QFileInfo(__FILE__).dir().filePath("../docs/discord.png"))
                           .convertToFormat(QImage::Format_RGB32);
@@ -577,6 +668,7 @@ int main(int argc, char** argv) {
     Reader reader;
     check(reader.available(), "Tesseract model");
     wrappedParagraph(reader);
+    paragraphEdges(reader);
     verticalStrokes(reader, offline);
     QImage pic(1100, 180, QImage::Format_RGB32);
     pic.fill(QColor("#191927"));

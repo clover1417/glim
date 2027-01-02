@@ -2,6 +2,7 @@
 #include "dialogue.h"
 #include "surface.h"
 #include <QImage>
+#include <functional>
 #include <memory>
 namespace tesseract {
 class TessBaseAPI;
@@ -30,6 +31,8 @@ class Reader {
     Reader();
     ~Reader();
     Block read(const Frame& frame);
+    // If a paragraph runs out of the crop, keep the frame that supplied the longer reading.
+    Block read(Frame& frame, QSize window, const std::function<QImage(QRect)>& capture);
     bool available() const;
     // See Accessible::enable.
     bool shareText();

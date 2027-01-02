@@ -101,7 +101,8 @@ int main(int argc, char** argv) {
         auto rect = sub ? subtitleArea(image.size()) : searchArea(image.size(), p);
         Reader reader;
         time.restart();
-        b = reader.read({image.copy(rect), rect.topLeft(), p, sub, args.contains("--desktop"), true});
+        Frame frame{image.copy(rect), rect.topLeft(), p, sub, args.contains("--desktop"), true};
+        b = reader.read(frame, image.size(), [&](QRect area) { return image.copy(area); });
         log << "OCR " << time.elapsed() << " ms: " << b.text << Qt::endl;
         for (auto& word : b.words)
             log << word.text << ":" << word.box.x() << " (" << word.confidence << ") ";

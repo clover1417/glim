@@ -454,6 +454,7 @@ void Engine::prepare(bool band, bool automatic) {
     look.known = slot.track;
     look.settling = slot.settleUntil && now < slot.settleUntil;
     look.recent = slot.pending.words.empty() && now - slot.reviewed < 240;
+    look.window = target.size;
     look.area = band ? subtitleArea(target.size) : searchArea(target.size, pointer.pos);
     if (look.tracking && !band && slot.region.contains(pointer.pos))
         look.area = slot.region;
