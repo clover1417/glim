@@ -31,9 +31,18 @@ cleanup() {
 }
 trap cleanup EXIT
 "$bin" on
-sleep 4
-kill -0 "$window"
-"$capture" --settings "$window" "${RUNNER_TEMP:-$work}/Glim-settings.png"
+# The reader can be ready before the settings window appears on a cold launch.
+deadline=$((SECONDS + 30))
+while true; do
+    kill -0 "$window"
+    "$capture" --settings "$window" "${RUNNER_TEMP:-$work}/Glim-settings.png" && break
+    result=$?
+    # Only a missing window (10) is transient. Keep capture and permission failures.
+    if ((result != 10 || SECONDS >= deadline)); then
+        exit "$result"
+    fi
+    sleep .5
+done
 "$bin" status --json | jq -e '.enabled and .ocr and .offline_model and .dictionary and (.online == false)'
 if grep -F "$homebrew/" "$work/gui.log" ||
     { test -n "$kde" && grep -F "${kde%/qml}/" "$work/gui.log"; } ||
