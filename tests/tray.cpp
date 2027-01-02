@@ -45,6 +45,11 @@ static Shown shown() {
     return {};
 }
 int main(int argc, char** argv) {
+    // The reader must never register or clear shortcuts on the user's desktop.
+    qunsetenv("DISPLAY");
+    qunsetenv("WAYLAND_DISPLAY");
+    qunsetenv("WAYLAND_SOCKET");
+    qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
     QTextStream out(stdout);
     int failed = 0;
