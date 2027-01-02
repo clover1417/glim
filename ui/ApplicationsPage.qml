@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
+import QtQuick.Controls.impl as Impl
 import org.kde.kirigami as Kirigami
 
 StackLayout {
@@ -29,6 +30,8 @@ StackLayout {
     onVisibleChanged: if (visible) editor.listApps()
     onQueryChanged: chooser.toTop()
     onProfileChanged: {
+        if (!visible)
+            return;
         if (profile) {
             detail.toTop();
             application.focusBack();
@@ -47,6 +50,7 @@ StackLayout {
 
     component AppRow: Controls.ItemDelegate {
         id: row
+        focusPolicy: Qt.StrongFocus
         required property string modelData
         property bool newApp: false
         readonly property bool protectedApp: !newApp && editor.excluded(modelData)
@@ -68,7 +72,7 @@ StackLayout {
             Kirigami.Icon {
                 Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
                 Layout.preferredHeight: Layout.preferredWidth
-                source: /^[\w.-]+$/.test(row.name) ? row.name : ""
+                source: Desktop.linux && /^[\w.-]+$/.test(row.name) ? row.name : ""
                 fallback: ""
                 visible: valid && status === Kirigami.Icon.Ready
             }
@@ -89,20 +93,25 @@ StackLayout {
                 Accessible.name: "Look up words in " + row.name
                 onToggled: editor.set(row.modelData + "/enabled", String(checked))
             }
-            Kirigami.Icon {
-                Layout.preferredWidth: Kirigami.Units.iconSizes.small
+            Impl.IconImage {
+                Layout.preferredWidth: Desktop.unit
                 Layout.preferredHeight: Layout.preferredWidth
-                source: row.newApp ? "list-add" : "go-next"
+                source: row.newApp ? Qt.resolvedUrl("add.svg") : Qt.resolvedUrl("next.svg")
+                color: row.palette.windowText
             }
         }
     }
 
     PageScroll {
         id: chooser
-        Controls.CheckBox {
-            text: "Read applications without a profile"
-            checked: !!editor.values["default/enabled"]
-            onToggled: editor.set("default/enabled", String(checked))
+        SettingRow {
+            id: defaults
+            label: "Read applications without a profile"
+            Controls.Switch {
+                Accessible.name: defaults.label
+                checked: !!editor.values["default/enabled"]
+                onToggled: editor.set("default/enabled", String(checked))
+            }
         }
         RowLayout {
             Layout.fillWidth: true
@@ -129,7 +138,8 @@ StackLayout {
                 }
             }
             Controls.ToolButton {
-                icon.name: "view-refresh"
+                icon.name: Desktop.linux ? "view-refresh" : ""
+                icon.source: "refresh.svg"
                 text: "Refresh"
                 onClicked: editor.listApps()
             }
@@ -159,10 +169,13 @@ StackLayout {
         }
         Controls.ItemDelegate {
             id: disclosure
+            focusPolicy: Qt.StrongFocus
             property bool expanded: false
             visible: !root.query && root.exclusions.length > 0
             Layout.fillWidth: true
-            icon.name: expanded ? "go-down" : "go-next"
+            icon.name: Desktop.linux ? (expanded ? "go-down" : "go-next") : ""
+            icon.source: expanded ? "down.svg" : "next.svg"
+            icon.color: palette.windowText
             text: "Default exclusions (" + root.exclusions.length + ")"
             Component.onCompleted: {
                 if ("expanded" in Accessible)

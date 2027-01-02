@@ -3,74 +3,107 @@ import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
-import org.kde.kirigami as Kirigami
 
 PageScroll {
-    Kirigami.FormLayout {
-        RowLayout {
-            Kirigami.FormData.label: "Font:"
-            ChoiceDelegate {
-                label: "Font"
-                setting: "widget/font"
-                choices: editor.fonts.map(name => [name, name])
+    ColumnLayout {
+        Layout.fillWidth: true
+        spacing: Desktop.unit
+
+        SettingGroup {
+            title: "Text and size"
+            SettingRow {
+                label: family.label
+                ChoiceDelegate {
+                    id: family
+                    label: "Font"
+                    setting: "widget/font"
+                    choices: editor.fonts.map(name => [name, name])
+                }
             }
-            NumberDelegate {
-                setting: "widget/size"
+            SettingRow {
+                label: size.label
+                NumberDelegate {
+                    id: size
+                    setting: "widget/size"
+                }
+            }
+            SettingRow {
+                label: widthField.label
+                NumberDelegate {
+                    id: widthField
+                    setting: "widget/width"
+                }
+            }
+            SettingRow {
+                label: scaleField.label
+                NumberDelegate {
+                    id: scaleField
+                    setting: "widget/scale"
+                }
             }
         }
-        NumberDelegate {
-            setting: "widget/width"
+        SettingGroup {
+            title: "Placement"
+            SettingRow {
+                label: placement.label
+                ChoiceDelegate {
+                    id: placement
+                    label: "Position"
+                    setting: "widget/position"
+                    choices: editor.specs.position.choices.map(id =>
+                        [id, ({auto: "Automatic", above: "Above pointer", below: "Below pointer"})[id]])
+                }
+            }
+            SettingRow {
+                label: distance.label
+                NumberDelegate {
+                    id: distance
+                    setting: "widget/margin"
+                }
+            }
         }
-        NumberDelegate {
-            setting: "widget/scale"
-        }
-        ChoiceDelegate {
-            label: "Position"
-            setting: "widget/position"
-            choices: editor.specs.position.choices.map(id =>
-                [id, ({auto: "Automatic", above: "Above pointer", below: "Below pointer"})[id]])
-        }
-        NumberDelegate {
-            setting: "widget/margin"
-        }
-        RowLayout {
-            Kirigami.FormData.label: "Colors:"
-            spacing: Kirigami.Units.smallSpacing
+        SettingGroup {
+            title: "Colors"
             Repeater {
                 model: [["accent", "Meaning"], ["foreground", "Text"], ["muted", "Source"], ["background", "Background"]]
-                delegate: Controls.ToolButton {
-                    id: swatch
+                delegate: SettingRow {
+                    id: colorRow
                     required property var modelData
-                    readonly property string value: editor.values["widget/" + modelData[0]]
-                    display: Controls.AbstractButton.IconOnly
-                    text: modelData[1] + " color"
-                    Accessible.name: text + ": " + value
-                    Controls.ToolTip.text: Accessible.name
-                    Controls.ToolTip.visible: hovered || visualFocus
-                    onClicked: {
-                        picker.role = modelData[0];
-                        picker.title = text;
-                        picker.selectedColor = value;
-                        picker.open();
-                    }
-                    contentItem: Item {
-                        implicitWidth: Kirigami.Units.iconSizes.smallMedium
-                        implicitHeight: implicitWidth
+                    readonly property string role: modelData[0]
+                    readonly property string value: editor.values["widget/" + role]
+                    label: modelData[1]
+                    Controls.Button {
+                        id: swatch
+                        text: colorRow.value.toUpperCase()
+                        font.capitalization: Font.MixedCase
+                        Accessible.name: colorRow.label + " color: " + text
+                        Layout.minimumWidth: Desktop.fieldWidth
+                        leftPadding: sample.width + Desktop.gap * 2
                         Rectangle {
-                            anchors.centerIn: parent
-                            width: parent.implicitWidth
+                            id: sample
+                            anchors.left: parent.left
+                            anchors.leftMargin: Desktop.gap
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Desktop.iconSize
                             height: width
-                            color: swatch.value
-                            border.color: Qt.alpha(Kirigami.Theme.textColor, 0.3)
+                            color: colorRow.value
+                            border.color: Desktop.divider(swatch)
+                            radius: Desktop.small
+                        }
+                        onClicked: {
+                            picker.role = colorRow.role;
+                            picker.title = colorRow.label + " color";
+                            picker.selectedColor = colorRow.value;
+                            picker.open();
                         }
                     }
                 }
             }
-            Controls.ToolButton {
-                text: "Reset colors"
-                icon.name: "edit-undo"
-                onClicked: editor.resetColors()
-            }
+        }
+        Controls.Button {
+            text: "Reset colors"
+            Layout.alignment: Qt.AlignRight
+            onClicked: editor.resetColors()
         }
     }
     ColorDialog {

@@ -140,11 +140,19 @@ set_target_properties(glim PROPERTIES AUTOMOC ON)
 target_link_libraries(glim PRIVATE glim_core Qt6::Quick Qt6::QuickControls2 ${TRAY_LIBRARY})
 target_compile_options(glim PRIVATE -Wall -Wextra -Wpedantic)
 qt_add_resources(glim settings PREFIX "/" FILES assets/credits.txt ui/Main.qml ui/SettingsPage.qml ui/CardPreview.qml ui/AppearancePage.qml
-    ui/PageScroll.qml ui/Section.qml
+    ui/PageScroll.qml ui/Section.qml ui/SettingGroup.qml ui/SettingRow.qml ui/Desktop.qml ui/qmldir ui/IconAction.qml
+    ui/Glim/qmldir ui/Glim/Switch.qml ui/Glim/Button.qml ui/Glim/ToolButton.qml ui/Glim/Surface.qml
+    ui/Glim/ComboBox.qml ui/Glim/SpinBox.qml ui/Navigation.qml
+    ui/search.svg ui/paint.svg ui/apps.svg ui/next.svg ui/back.svg ui/down.svg ui/refresh.svg
+    ui/add.svg ui/menu.svg ui/more.svg
     ui/ApplicationsPage.qml ui/ApplicationPage.qml ui/AboutPage.qml ui/KeyDelegate.qml ui/NumberDelegate.qml ui/ChoiceDelegate.qml)
 qt_add_resources(glim_core defaults PREFIX "/" FILES assets/glim.conf assets/glim.svg assets/glim-paused.svg assets/hyprland.lua
     assets/gnome/metadata.json assets/gnome/extension.js assets/focus.js assets/pointer.js)
 install(TARGETS glim RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(APPLE)
+    target_sources(glim PRIVATE src/settingsmac.mm)
+    set_source_files_properties(src/settingsmac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+endif()
 if(WIN32)
     enable_language(RC)
     add_executable(glimw WIN32 src/window.cpp assets/windows/glim.rc)
@@ -213,6 +221,12 @@ if(BUILD_TESTING)
     add_test(NAME glim-settings COMMAND "${QML_TEST_RUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui")
     set_tests_properties(glim-core glim-hover glim-motion ${MOTION_TESTS} glim-offline glim-settings ${PAGE_TESTS} PROPERTIES ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME glim-linux-settings COMMAND "${QML_TEST_RUNNER}" -import "${CMAKE_CURRENT_SOURCE_DIR}/ui"
+            -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui")
+        set_tests_properties(glim-linux-settings PROPERTIES ENVIRONMENT
+            "QT_QPA_PLATFORM=offscreen;QT_QUICK_CONTROLS_STYLE=Glim;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config")
+    endif()
     # Tools for tests/desktops/run.py, which needs a desktop to run in.
     add_executable(glim-test-page tests/desktops/page.cpp)
     target_link_libraries(glim-test-page PRIVATE Qt6::Widgets)

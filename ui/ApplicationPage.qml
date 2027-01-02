@@ -9,6 +9,7 @@ ColumnLayout {
     readonly property bool protectedApp: editor.excluded(profile)
     readonly property bool on: !!editor.values[profile + "/enabled"]
     signal back()
+    spacing: Desktop.gap
 
     function focusBack() {
         backButton.forceActiveFocus(Qt.TabFocusReason);
@@ -23,7 +24,8 @@ ColumnLayout {
         Layout.fillWidth: true
         Controls.ToolButton {
             id: backButton
-            icon.name: "go-previous"
+            icon.name: Desktop.linux ? "go-previous" : ""
+            icon.source: "back.svg"
             text: "Applications"
             onClicked: root.back()
         }

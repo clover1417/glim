@@ -7,13 +7,17 @@ Controls.ScrollView {
     id: root
 
     default property alias sections: body.data
-    property int inset: Kirigami.Units.gridUnit
-    implicitWidth: Kirigami.Units.gridUnit * 32
+    property int inset: Desktop.inset
+    implicitWidth: Desktop.formWidth + inset * 2
     contentWidth: availableWidth
     contentHeight: body.implicitHeight + inset * 2
     clip: true
     background: null
     padding: 0
+
+    onAvailableWidthChanged: Qt.callLater(revealFocus)
+    onAvailableHeightChanged: Qt.callLater(revealFocus)
+    onContentHeightChanged: Qt.callLater(revealFocus)
 
     function toTop() {
         contentItem.contentY = 0;
@@ -44,7 +48,7 @@ Controls.ScrollView {
             x: (root.availableWidth - width) / 2
             y: root.inset
             width: Math.max(0, Math.min(root.availableWidth - root.inset * 2, root.implicitWidth))
-            spacing: 0
+            spacing: Desktop.small
         }
     ]
 }

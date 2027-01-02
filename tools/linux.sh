@@ -67,7 +67,7 @@ if [ ! -e "$root/plugins/iconengines/libqsvgicon.so" ]; then
     exit 1
 fi
 "$(qmake6 -query QT_INSTALL_LIBEXECS)/qmlimportscanner" -rootPath "$source/ui" "$source/tools/style" -importPath "$modules" |
-    python3 -c 'import json, sys; print("\n".join({m["path"] for m in json.load(sys.stdin) if m.get("path")}))' |
+    python3 -c 'import json, sys; print("\n".join({m["path"] for m in json.load(sys.stdin) if m.get("type") == "module" and m.get("path")}))' |
     while read -r module; do
     [ -d "$module" ] || continue
     target=$root/qml/${module#"$modules"/}

@@ -13,6 +13,14 @@ Item {
         property var profiles: ["default", "app:Writer"]
         property var values: ({ "default/enabled": true, "app:Writer/enabled": false })
         property int revision: 0
+        property bool editable: true
+        property bool switching: false
+        property bool example: true
+        property string error
+        property string credits
+        property var runtime: ({ enabled: true })
+        property var samples: []
+        function description() { return ""; }
         property bool wayland: false
         property bool canImport: false
         property bool imported: false
@@ -64,6 +72,10 @@ Item {
         id: settings
         SettingsPage {}
     }
+    Component {
+        id: shell
+        Main {}
+    }
     TestCase {
         name: "Applications"
         when: windowShown
@@ -92,8 +104,34 @@ Item {
             });
             verify(form);
             waitForRendering(form);
-            compare(form.wideMode, true);
-            compare(form.implicitWidth <= page.width, true);
+            const controls = fields(form);
+            tryVerify(() => {
+                let right = -1;
+                let bottom = 0;
+                for (const key of ["hold", "expand", "screenshot", "delay_ms", "mode"]) {
+                    const field = controls[data.profile + "/" + key];
+                    const rect = field.mapToItem(form, 0, 0, field.width, field.height);
+                    if (rect.x < form.width / 3 || rect.y < bottom || rect.x + rect.width > form.width)
+                        return false;
+                    if (right >= 0 && Math.abs(right - rect.x - rect.width) > 1)
+                        return false;
+                    right = rect.x + rect.width;
+                    bottom = rect.y + rect.height;
+                }
+                return true;
+            }, 1000, "Shortcut, delay and recognition fields align in a separate column");
+        }
+        function fields(form) {
+            const controls = {};
+            function collect(item) {
+                if (item.setting)
+                    controls[item.setting] = item;
+                else
+                    for (const child of item.children)
+                        collect(child);
+            }
+            collect(form);
+            return controls;
         }
         function test_narrow_appearance() {
             editor.values = {
@@ -106,15 +144,7 @@ Item {
             });
             verify(form);
             waitForRendering(form);
-            const controls = {};
-            function collect(item) {
-                if (item.setting)
-                    controls[item.setting] = item;
-                else
-                    for (const child of item.children)
-                        collect(child);
-            }
-            collect(form);
+            const controls = fields(form);
             tryVerify(() => {
                 const bounds = {};
                 for (const [key, item] of Object.entries(controls)) {
@@ -126,8 +156,65 @@ Item {
                 const position = bounds["widget/position"];
                 const font = bounds["widget/font"];
                 return bounds["widget/margin"].y >= position.y + position.height
-                    && bounds["widget/size"].x >= font.x + font.width;
-            }, 1000, "Font and size fit together and pointer distance has a separate row");
+                    && bounds["widget/size"].y >= font.y + font.height;
+            }, 1000, "Text size and pointer distance have separate, visible rows");
+        }
+        function test_window_reflow() {
+            editor.values = {
+                "default/hold": "Alt", "default/mode": "auto", "widget/scale": 1, "widget/margin": 18,
+                "widget/font": "Noto Sans", "widget/position": "auto", "widget/accent": "blue",
+                "widget/foreground": "black", "widget/muted": "gray", "widget/background": "white"
+            };
+            const window = createTemporaryObject(shell, null);
+            verify(window);
+            const preview = findChild(window.contentItem, "previewPane");
+            const pages = findChild(window.contentItem, "pages");
+            verify(preview && pages);
+            window.width = Desktop.unit * 68;
+            window.height = Desktop.unit * 35;
+            tryVerify(() => preview.visible && pages.width > 0 && preview.width > 0 && preview.height > 0
+                && (Desktop.mac ? pages.y >= preview.height : preview.x >= pages.width));
+            for (const i of [1, 2, 0]) {
+                window.openPage(i);
+                tryCompare(pages, "currentIndex", i);
+                tryVerify(() => preview.visible && preview.height > 0);
+            }
+            const apps = findChild(pages, "applications");
+            window.openPage(2);
+            apps.profile = "app:Writer";
+            window.openPage(0);
+            editor.profiles = ["default"];
+            editor.changed();
+            compare(apps.profile, "");
+            verify(!window.activeFocusItem || window.activeFocusItem.visible);
+            const online = findChild(pages, "general/online");
+            window.requestActivate();
+            online.forceActiveFocus(Qt.TabFocusReason);
+            tryCompare(online, "activeFocus", true);
+            window.openPage(1);
+            keyClick(Qt.Key_Space);
+            verify(!editor.values["general/online"], "A hidden privacy switch must not take keyboard input");
+            window.openPage(0);
+            online.forceActiveFocus(Qt.TabFocusReason);
+            window.width = window.minimumWidth;
+            window.height = Desktop.unit * 24;
+            tryVerify(() => !window.sidebar && preview.width === window.width
+                && pages.y >= preview.height && pages.height > 0);
+            compare(pages.currentIndex, 0);
+            tryVerify(() => {
+                const y = online.mapToItem(pages, 0, 0).y;
+                return online.activeFocus && y >= 0 && y + online.height <= pages.height;
+            }, 1000, "The focused control must stay in view after resizing");
+            const messages = findChild(window.contentItem, "notices");
+            editor.error = "A configuration error. ".repeat(40);
+            tryVerify(() => messages.height > 0 && messages.contentHeight > messages.height);
+            verify(preview.height > 0 && pages.height > 0);
+            editor.error = "";
+            if (Desktop.linux) {
+                compare(window.color, Desktop.surface(window));
+                compare(preview.color, window.color);
+            }
+            window.close();
         }
         function test_manual_id_and_back() {
             keyClick(Qt.Key_Z);

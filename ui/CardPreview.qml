@@ -6,6 +6,14 @@ import org.kde.kirigami as Kirigami
 ColumnLayout {
     id: root
 
+    property bool side: false
+    readonly property bool compact: !side && !browse
+    readonly property bool tight: width < Desktop.unit * 25
+    property string profile: "default"
+    readonly property string instruction: !editor.runtime.enabled ? "Lookup is paused."
+        : editor.values[profile + "/enabled"] === false
+        ? (profile === "default" ? "Lookup requires an application profile." : "Lookup is off for this application.")
+        : "Point at a word and hold " + Desktop.keys(editor.values[profile + "/hold"] ?? "") + "."
     property bool browse: false
     property int index: 0
     readonly property bool above: editor.values["widget/position"] === "above"
@@ -42,50 +50,54 @@ ColumnLayout {
     RowLayout {
         id: tools
         Layout.fillWidth: true
-        Layout.margins: Kirigami.Units.largeSpacing
+        Layout.leftMargin: root.side ? 0 : Desktop.gap
+        Layout.rightMargin: Layout.leftMargin
+        Layout.topMargin: root.side ? Desktop.gap : 0
+        spacing: Desktop.small
         Controls.Label {
-            visible: !root.browse
-            Layout.leftMargin: Kirigami.Units.largeSpacing
-            text: "Preview"
+            visible: !root.browse && (!root.tight || root.count <= 1)
+            Layout.fillWidth: true
+            elide: Text.ElideRight
+            text: editor.example ? (root.side || root.tight ? "Preview" : root.instruction) : "Recent lookups"
             font.weight: Font.DemiBold
         }
         Controls.ToolButton {
             id: back
             visible: root.browse
             text: "Settings"
-            icon.name: "go-previous"
+            display: root.tight && root.count > 1 ? Controls.AbstractButton.IconOnly : Controls.AbstractButton.TextBesideIcon
+            icon.source: "back.svg"
             onClicked: root.toggleView()
         }
-        Item { Layout.fillWidth: true }
-        Controls.ToolButton {
+        Item { visible: root.browse; Layout.fillWidth: true }
+        IconAction {
             visible: root.count > 1
-            text: "Previous lookup"
-            icon.name: "go-previous"
-            display: Controls.AbstractButton.IconOnly
+            label: "Previous lookup"
+            image: "back.svg"
             onClicked: root.showEntry(root.index - 1)
         }
         Controls.Label {
             visible: root.count > 1
             text: (root.index + 1) + " of " + root.count
         }
-        Controls.ToolButton {
+        IconAction {
             visible: root.count > 1
-            text: "Next lookup"
-            icon.name: "go-next"
-            display: Controls.AbstractButton.IconOnly
+            label: "Next lookup"
+            image: "next.svg"
             onClicked: root.showEntry(root.index + 1)
         }
-        Item { Layout.fillWidth: true }
+        Item { visible: root.browse || (root.tight && root.count > 1); Layout.fillWidth: true }
         Controls.ToolButton {
             id: expand
             visible: !root.browse
             text: "Show details"
+            icon.source: "next.svg"
             onClicked: root.toggleView()
         }
         Controls.CheckBox {
             id: details
             visible: root.browse
-            text: "Show details"
+            text: root.tight ? "Details" : "Show details"
             checked: true
         }
     }
@@ -95,8 +107,9 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.minimumHeight: 0
-        Layout.leftMargin: Kirigami.Units.largeSpacing
-        Layout.bottomMargin: Layout.leftMargin
+        Layout.maximumHeight: root.side ? Math.max(content.implicitHeight, Desktop.unit * 15) : root.height
+        Layout.leftMargin: root.side ? 0 : Desktop.gap
+        Layout.bottomMargin: Desktop.small
         Layout.rightMargin: Layout.leftMargin
         clip: true
         contentWidth: availableWidth
@@ -105,7 +118,7 @@ ColumnLayout {
         GridLayout {
             id: content
             width: view.availableWidth
-            height: Math.max(implicitHeight, view.availableHeight)
+            height: Math.max(implicitHeight, root.side ? Math.min(Desktop.unit * 17, view.availableHeight) : view.availableHeight)
             columns: 1
             rowSpacing: editor.values["widget/margin"] * editor.values["widget/scale"]
             Controls.Label {
@@ -117,6 +130,7 @@ ColumnLayout {
                 Layout.alignment: Qt.AlignHCenter | (root.above ? Qt.AlignTop : Qt.AlignBottom)
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
+                font.pixelSize: root.side || root.browse ? Desktop.unit : Desktop.unit - Desktop.small
                 text: editor.samples[root.index] ?? ""
                 textFormat: Text.StyledText
             }
@@ -126,11 +140,12 @@ ColumnLayout {
                 Layout.column: 0
                 Layout.alignment: Qt.AlignHCenter | (root.above ? Qt.AlignBottom : Qt.AlignTop)
                 sourceSize: Qt.size(Math.max(1, content.width), 0)
-                source: root.visible ? "image://card/" + root.index + (root.expanded ? "/details/" : "/short/")
+                source: root.visible && root.count ? "image://card/" + root.index + (root.expanded ? "/details/" : "/short/")
                                        + editor.revision : ""
                 cache: false
-                fillMode: Image.Pad
-                smooth: false
+                fillMode: root.compact ? Image.PreserveAspectFit : Image.Pad
+                smooth: root.compact
+                Layout.maximumHeight: root.compact ? Math.max(Desktop.unit * 4, view.availableHeight) : implicitHeight
                 Layout.maximumWidth: content.width
                 Accessible.role: Accessible.Graphic
                 Accessible.name: editor.description(root.index, root.expanded)
@@ -146,4 +161,14 @@ ColumnLayout {
             }
         }
     }
+    Controls.Label {
+        visible: root.side && !root.browse && editor.example
+        Layout.fillWidth: true
+        Layout.bottomMargin: Desktop.gap
+        wrapMode: Text.Wrap
+        horizontalAlignment: Text.AlignHCenter
+        text: root.instruction
+        opacity: 0.8
+    }
+    Item { visible: root.side; Layout.fillHeight: true }
 }

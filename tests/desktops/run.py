@@ -310,8 +310,8 @@ class Session:
         if quick < 5:
             raise RuntimeError("test page did not resume pointer events after the title changes")
 
-    def picture(self, what):
-        path = Path(os.environ.get("GLIM_PICTURES", os.environ["HOME"])) / f"{self.name}-{what}.png"
+    def picture(self, what, suffix=""):
+        path = Path(os.environ.get("GLIM_PICTURES", os.environ["HOME"])) / f"{self.name}-{what}{suffix}.png"
         path.parent.mkdir(parents=True, exist_ok=True)
         done = subprocess.run(["glim-test-page", f"--{what}", path], stderr=self.log, timeout=20)
         return done.returncode == 0
@@ -557,6 +557,10 @@ def session(name):
             opened = settings.poll() is None
         if kind in ("x11", "windows"):
             opened = s.picture("screen") and opened
+            if opened:
+                for pane in ("appearance", "applications"):
+                    s.input("down", CTRL, "down", 15, "up", 15, "up", CTRL, "wait", 500)
+                    opened = s.picture("screen", "-" + pane) and settings.poll() is None and opened
         s.check("opens the settings", opened, f"exit code {settings.poll()}")
         settings.kill()
         subprocess.run(["glim", "quit"], check=True, stdout=s.log)

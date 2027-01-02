@@ -187,7 +187,24 @@ int main(int argc, char** argv) {
     QCoreApplication::setOrganizationName("glim");
     std::unique_ptr<QCoreApplication> app;
     if (ui) {
+#ifdef Q_OS_LINUX
+        // The portable build ships the portal plugin instead of the host's platform themes.
+        const auto theme = qgetenv("QT_QPA_PLATFORMTHEME");
+        const bool portable =
+            verb == "gui" && QFileInfo::exists(QFileInfo("/proc/self/exe").canonicalPath() +
+                                               "/../plugins/platformthemes/libqxdgdesktopportal.so");
+        if (portable)
+            qputenv("QT_QPA_PLATFORMTHEME", "xdgdesktopportal");
+#endif
         app = std::make_unique<QApplication>(argc, argv);
+#ifdef Q_OS_LINUX
+        if (portable) {
+            if (theme.isNull())
+                qunsetenv("QT_QPA_PLATFORMTHEME");
+            else
+                qputenv("QT_QPA_PLATFORMTHEME", theme);
+        }
+#endif
         QGuiApplication::setApplicationDisplayName("Glim");
         QGuiApplication::setDesktopFileName("glim");
         QApplication::setWindowIcon(QIcon(":/assets/glim.svg"));

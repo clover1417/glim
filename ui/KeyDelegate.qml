@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
-import org.kde.kirigami as Kirigami
 
 Controls.Button {
     id: root
@@ -31,12 +30,9 @@ Controls.Button {
                         : "Press a letter, digit, Space or F1 to F12 without modifiers.";
     }
 
-    Kirigami.FormData.label: label + ":"
-    Layout.minimumWidth: Kirigami.Units.gridUnit * 8
+    Layout.minimumWidth: Desktop.linux ? Desktop.unit * 2 : Desktop.fieldWidth
     function displayKeys(keys) {
-        if (Qt.platform.os !== "osx")
-            return keys;
-        return keys.replace(/\bAlt\b/g, "Option").replace(/\bMeta\b/g, "Command").replace(/\bCtrl\b/g, "Control");
+        return Desktop.keys(keys);
     }
     text: displayKeys(recording ? combo || "Press keys…" : (heldKey ? heldKey + "+" : "") + bindingText)
     Accessible.name: label + ": " + text

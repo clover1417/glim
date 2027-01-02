@@ -12,6 +12,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLockFile>
+#include <QOperatingSystemVersion>
 #include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -25,6 +26,9 @@
 #include <QtConcurrentRun>
 #include <utility>
 namespace glim {
+#ifdef Q_OS_MACOS
+void installSettingsToolbar(QQuickWindow* window);
+#endif
 namespace {
 class Preview : public QQuickImageProvider {
   public:
@@ -391,14 +395,17 @@ int preferences() {
     auto* provider = new Preview;
     Editor editor(provider);
     QQmlApplicationEngine engine;
-#ifdef Q_OS_LINUX
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE") &&
-        qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_CONF") &&
-        std::ranges::any_of(engine.importPathList(), [](const QString& folder) {
-            return QFile::exists(folder + "/org/kde/desktop/qmldir");
-        }))
-        QQuickStyle::setStyle("org.kde.desktop");
+        qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_CONF")) {
+#ifdef Q_OS_LINUX
+        engine.addImportPath("qrc:/ui");
+        QQuickStyle::setStyle("Glim");
+        QQuickStyle::setFallbackStyle("Fusion");
+#elif defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+        if (QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11)
+            QQuickStyle::setStyle("FluentWinUI3");
 #endif
+    }
     engine.addImageProvider("card", provider);
     engine.rootContext()->setContextProperty("editor", &editor);
     engine.load(QUrl("qrc:/ui/Main.qml"));
@@ -408,6 +415,9 @@ int preferences() {
     if (!window)
         return 1;
     provider->window = window;
+#ifdef Q_OS_MACOS
+    installSettingsToolbar(window);
+#endif
     // A screen's work area includes the title bar and borders of the settings window.
     const auto area = window->screen()->availableGeometry().marginsRemoved(window->frameMargins());
     window->resize(window->size().boundedTo(area.size()));

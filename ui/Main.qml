@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
@@ -6,138 +7,277 @@ import org.kde.kirigami as Kirigami
 Controls.ApplicationWindow {
     id: root
 
+    readonly property list<string> pageNames: Desktop.pages
+    property int pageIndex: 0
+    property bool nativeToolbar: false
     readonly property bool reviewing: preview.browse
-    title: reviewing ? (editor.example ? "Card Preview" : "Recent Lookups") : "Settings"
-    visible: true
-    width: Math.min(Kirigami.Units.gridUnit * 32, Screen.desktopAvailableWidth)
-    height: Math.min(Kirigami.Units.gridUnit * 42, Screen.desktopAvailableHeight)
-    minimumWidth: Kirigami.Units.gridUnit * 20
-    minimumHeight: Kirigami.Units.gridUnit * 18
+    readonly property bool sidebar: !reviewing && Desktop.windows &&
+        width >= Desktop.sidebarWidth + Desktop.minForm + Desktop.inset * 2
+    readonly property bool switcher: !reviewing && !Desktop.windows && !nativeToolbar
+    readonly property bool compact: width < Desktop.unit * 41
+    readonly property string pageTitle: pageNames[pageIndex]
+    readonly property int pageWidth: Desktop.formWidth + Desktop.inset * 2
 
-    header: Controls.TabBar {
-        id: tabs
-        visible: !root.reviewing
-        Repeater {
-            id: pages
-            model: ["Lookup", "Appearance", "Applications"]
-            Controls.TabButton {
-                required property string modelData
-                width: root.width / pages.model.length
-                text: modelData
-                Binding on palette.brightText {
-                    when: Qt.platform.os === "osx" || Qt.platform.os === "windows"
-                    value: root.palette.windowText
-                }
-            }
-        }
+    title: reviewing ? (editor.example ? "Card Preview" : "Recent Lookups")
+                    : Desktop.mac ? pageTitle : "Glim"
+    visible: true
+    color: Desktop.surface(root)
+    width: Math.min(Desktop.mac ? pageWidth : pageWidth + Desktop.previewWidth + (Desktop.windows ? Desktop.sidebarWidth : Desktop.unit),
+                    Screen.desktopAvailableWidth)
+    height: Math.min(Desktop.unit * (Desktop.mac ? 39 : Desktop.windows ? 35 : 32), Screen.desktopAvailableHeight)
+    minimumWidth: Desktop.minWindow
+    minimumHeight: Desktop.unit * 18
+
+    function openPage(index: int) {
+        if (reviewing)
+            preview.toggleView();
+        pageIndex = index;
+        if (activeFocusItem && !activeFocusItem.visible)
+            pages.forceActiveFocus(Qt.ShortcutFocusReason);
     }
     Shortcut {
         enabled: !root.reviewing
         sequence: "Ctrl+Tab"
-        onActivated: tabs.currentIndex = (tabs.currentIndex + 1) % tabs.count
+        onActivated: root.openPage((root.pageIndex + 1) % root.pageNames.length)
     }
     Shortcut {
         enabled: !root.reviewing
         sequence: "Ctrl+Shift+Tab"
-        onActivated: tabs.currentIndex = (tabs.currentIndex + tabs.count - 1) % tabs.count
+        onActivated: root.openPage((root.pageIndex + root.pageNames.length - 1) % root.pageNames.length)
     }
 
     ColumnLayout {
-        anchors.fill: parent
-        spacing: 0
-        Kirigami.InlineMessage {
-            Layout.fillWidth: true
-            Layout.margins: Kirigami.Units.largeSpacing
-            type: Kirigami.MessageType.Error
-            text: editor.error || editor.runtime.error || editor.runtime.warning || editor.runtime.screenshot_error || ""
-            visible: text.length > 0
+        id: navigation
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: root.sidebar ? Desktop.sidebarWidth : 0
+        visible: root.sidebar
+        enabled: visible
+        Controls.Label {
+            Layout.margins: Desktop.unit
+            text: "Glim"
+            font.weight: Font.DemiBold
         }
-        Kirigami.InlineMessage {
+        Navigation {
             Layout.fillWidth: true
-            Layout.margins: Kirigami.Units.largeSpacing
-            text: editor.runtime.notice || ""
-            visible: text.length > 0
-            showCloseButton: true
+            Layout.leftMargin: Desktop.small
+            Layout.rightMargin: Desktop.small
+            vertical: true
+            selected: root.pageIndex
+            onChosen: index => root.openPage(index)
         }
-        Item {
-            id: panes
-
-            readonly property bool beside: !root.reviewing && width >= Kirigami.Units.gridUnit * 42 && width > height
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-
-            Rectangle {
-                id: previewPane
-                anchors.top: parent.top
-                anchors.right: parent.right
-                width: panes.beside ? Math.floor(panes.width / 2) : panes.width
-                height: root.reviewing || panes.beside ? panes.height : Math.min(panes.height / 2, Kirigami.Units.gridUnit * 14)
-                Kirigami.Theme.inherit: false
-                Kirigami.Theme.colorSet: Kirigami.Theme.View
-                color: Kirigami.Theme.backgroundColor
-
-                CardPreview {
-                    id: preview
-                    anchors.fill: parent
-                }
-            }
-            StackLayout {
-                enabled: editor.editable
-                anchors.left: parent.left
-                anchors.bottom: parent.bottom
-                anchors.top: panes.beside ? parent.top : previewPane.bottom
-                anchors.right: panes.beside ? previewPane.left : parent.right
-                visible: !root.reviewing
-                currentIndex: tabs.currentIndex
-                PageScroll {
-                    inset: Kirigami.Units.smallSpacing
-                    SettingsPage {}
-                }
-                AppearancePage {}
-                ApplicationsPage {}
-            }
-        }
+        Item { Layout.fillHeight: true }
     }
 
-    footer: Controls.ToolBar {
-        visible: !root.reviewing
-        contentItem: RowLayout {
-            spacing: Kirigami.Units.smallSpacing
+    ColumnLayout {
+        anchors.left: navigation.right
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        spacing: 0
+
+        RowLayout {
+            id: actions
+            visible: !root.reviewing
+            Layout.fillWidth: true
+            Layout.leftMargin: root.compact ? Desktop.small : Desktop.inset
+            Layout.rightMargin: Desktop.gap
+            Layout.topMargin: root.compact ? Desktop.small : Desktop.gap
+            Layout.bottomMargin: Layout.topMargin
+            spacing: Desktop.gap
+            Image {
+                visible: Desktop.linux
+                source: "../assets/glim.svg"
+                sourceSize: Qt.size(Desktop.unit * 2, Desktop.unit * 2)
+                Layout.preferredHeight: Desktop.unit * 2
+                Layout.preferredWidth: Layout.preferredHeight
+            }
+            Controls.Label {
+                visible: Desktop.linux
+                text: "glim"
+                font.pixelSize: Desktop.unit
+                font.weight: Font.Bold
+            }
+            Item { visible: Desktop.linux; Layout.fillWidth: true }
+            Navigation {
+                Layout.fillWidth: false
+                visible: root.switcher && !root.compact
+                enabled: visible
+                selected: root.pageIndex
+                onChosen: index => root.openPage(index)
+            }
+            Item { visible: Desktop.linux && !root.compact; Layout.fillWidth: true }
+            Controls.ToolButton {
+                id: menuButton
+                visible: Desktop.windows && !root.sidebar
+                enabled: visible
+                text: "Pages"
+                display: Controls.AbstractButton.IconOnly
+                icon.source: "menu.svg"
+                onClicked: sections.open()
+                Controls.Menu {
+                    id: sections
+                    y: menuButton.height
+                    Repeater {
+                        model: root.pageNames
+                        Controls.MenuItem {
+                            required property string modelData
+                            required property int index
+                            text: modelData
+                            checkable: true
+                            autoExclusive: true
+                            checked: root.pageIndex === index
+                            onTriggered: root.openPage(index)
+                        }
+                    }
+                }
+            }
+            Controls.Label {
+                visible: Desktop.windows
+                Layout.fillWidth: true
+                text: root.pageTitle
+                elide: Text.ElideRight
+                font.pixelSize: root.compact ? Desktop.unit : Desktop.unit + Desktop.gap
+                font.weight: Font.DemiBold
+                Accessible.role: Accessible.Heading
+            }
             Controls.Switch {
-                Layout.leftMargin: Kirigami.Units.largeSpacing
-                text: "Enable lookup"
+                id: enable
+                objectName: "enableLookup"
+                text: Desktop.windows && root.compact ? "" : "Enable lookup"
+                Accessible.name: "Enable lookup"
+                Controls.ToolTip.text: checked ? "Pause lookup" : "Enable lookup"
+                Controls.ToolTip.visible: !text && (hovered || visualFocus)
                 checked: !!editor.runtime.enabled
                 enabled: !editor.switching
                 onToggled: editor.toggle()
             }
-            Item { Layout.fillWidth: true }
-            Controls.ToolButton {
+            Item {
+                visible: Desktop.mac
+                Layout.fillWidth: true
+            }
+            IconAction {
                 id: more
-                text: "More"
-                Accessible.name: "More options"
+                label: "More options"
+                Controls.ToolTip.visible: !menu.visible && (hovered || visualFocus)
+                image: Desktop.linux ? "menu.svg" : "more.svg"
                 onClicked: menu.open()
-                Controls.ToolTip.text: "Configuration file, privacy and credits"
-                Controls.ToolTip.visible: hovered || visualFocus
-                Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
                 Controls.Menu {
                     id: menu
                     x: more.width - width
-                    y: -height
+                    y: more.height
                     Controls.MenuItem {
                         text: "Open configuration file"
-                        icon.name: "document-open"
                         onTriggered: editor.openConfig()
                     }
                     Controls.MenuItem {
                         text: "Privacy and credits"
-                        icon.name: "help-about"
                         onTriggered: about.open()
                     }
                 }
             }
         }
-    }
+        Rectangle {
+            visible: !root.reviewing && !Desktop.windows
+            Layout.fillWidth: true
+            implicitHeight: Desktop.line
+            color: Desktop.divider(root)
+        }
+        Controls.ScrollView {
+            id: notices
+            objectName: "notices"
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(messages.implicitHeight, root.height / 5)
+            Layout.maximumHeight: Layout.preferredHeight
+            Layout.minimumHeight: 0
+            contentWidth: availableWidth
+            contentHeight: messages.implicitHeight
+            clip: true
+            ColumnLayout {
+                id: messages
+                width: notices.availableWidth
+                spacing: 0
+                Kirigami.InlineMessage {
+                    Layout.fillWidth: true
+                    Layout.margins: Desktop.small
+                    type: Kirigami.MessageType.Error
+                    text: editor.error || editor.runtime.error || editor.runtime.warning || editor.runtime.screenshot_error || ""
+                    visible: text.length > 0
+                }
+                Kirigami.InlineMessage {
+                    Layout.fillWidth: true
+                    Layout.margins: Desktop.small
+                    text: editor.runtime.notice || ""
+                    visible: text.length > 0
+                    showCloseButton: true
+                }
+            }
+        }
+        Item {
+            id: panes
+            readonly property bool beside: !root.reviewing && !Desktop.mac &&
+                width >= Desktop.minForm + Desktop.previewWidth + Desktop.inset * 2
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.alignment: Qt.AlignHCenter
+            Layout.maximumWidth: root.reviewing ? root.width : root.pageWidth + (Desktop.mac ? 0 : Desktop.previewWidth + Desktop.unit * 3)
+            Layout.minimumHeight: 0
 
+            StackLayout {
+                id: pages
+                objectName: "pages"
+                enabled: editor.editable
+                anchors.top: panes.beside ? parent.top : previewPane.bottom
+                anchors.left: parent.left
+                anchors.right: panes.beside ? previewPane.left : parent.right
+                anchors.bottom: parent.bottom
+                visible: !root.reviewing
+                currentIndex: root.pageIndex
+                onCurrentIndexChanged: transition.restart()
+                NumberAnimation on opacity {
+                    id: transition
+                    running: false
+                    from: 0.65
+                    to: 1
+                    duration: Desktop.duration
+                }
+                PageScroll {
+                    SettingsPage {}
+                }
+                AppearancePage {}
+                ApplicationsPage {
+                    id: apps
+                    objectName: "applications"
+                }
+            }
+            Rectangle {
+                id: previewPane
+                objectName: "previewPane"
+                anchors.top: parent.top
+                anchors.right: parent.right
+                width: panes.beside ? Math.min(Desktop.previewWidth + Desktop.unit * 3,
+                                              Math.max(Desktop.previewWidth, panes.width - root.pageWidth)) : panes.width
+                height: root.reviewing || panes.beside ? panes.height : Math.min(panes.height * 0.33, Desktop.unit * 12)
+                color: root.color
+                CardPreview {
+                    id: preview
+                    anchors.fill: parent
+                    anchors.rightMargin: panes.beside ? Desktop.inset : 0
+                    side: panes.beside
+                    profile: apps.visible && apps.profile ? apps.profile : "default"
+                }
+            }
+        }
+        Navigation {
+            visible: root.switcher && root.compact
+            enabled: visible
+            Layout.fillWidth: true
+            Layout.margins: Desktop.small
+            compact: true
+            selected: root.pageIndex
+            onChosen: index => root.openPage(index)
+        }
+    }
     AboutPage {
         id: about
         parent: Controls.Overlay.overlay
